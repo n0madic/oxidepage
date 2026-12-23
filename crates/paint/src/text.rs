@@ -3,17 +3,26 @@
 //! so glyph positions are shifted by the box's border + padding, matching
 //! `layout::geometry`.
 
-use oxidepage_base::{Point, Rect};
-use oxidepage_layout::{BoxId, LayoutEngine, TextBrush};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use oxidepage_base::{NodeId, Point, Rect};
+use oxidepage_dom::DomTree;
+use oxidepage_layout::{BoxId, IfcData, LayoutBox, LayoutEngine, TextBrush, inline_item_rect};
 use servo_arc::Arc as ServoArc;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
+use style::values::computed::text::TextDecorationLength;
+use style::values::computed::{Length, LengthPercentageOrAuto};
 use style::values::specified::text::TextDecorationLine;
 
+use crate::background;
 use crate::builder::PaintBuilder;
 use crate::convert;
 use crate::display_list::{
-    BorderRadii, Brush, Color, DisplayItem, FontId, FontResource, PositionedGlyph,
+    BorderRadii, Brush, Color, DisplayItem, FontId, FontResource, PlacedGlyphs, PositionedGlyph,
+    TextClip,
 };
 
 /// Which slice of an IFC to paint. CSS 2.1 Appendix E paints in-flow inline
@@ -41,7 +50,6 @@ pub(crate) fn paint_ifc(
     builder: &mut PaintBuilder<'_>,
     box_id: BoxId,
     abs_origin: Point,
-    fallback_style: Option<&ComputedValues>,
     phase: InlinePhase,
 ) {
     // `engine`/`dom` borrow the underlying objects for the builder's whole
@@ -54,62 +62,74 @@ pub(crate) fn paint_ifc(
         return;
     };
 
-    let content_origin = Point::new(
-        abs_origin.x + b.final_layout.border.left + b.final_layout.padding.left,
-        abs_origin.y + b.final_layout.border.top + b.final_layout.padding.top,
-    );
-
+    let content_origin = content_origin(b, abs_origin);
     let ifc_node = ifc_element(tree, box_id);
+    let root_style = root_style(builder, box_id);
     let mut positioned_owner = PositionedOwnerCache::default();
 
-    for line in ifc.layout.lines() {
-        for item in line.items() {
-            match item {
-                parley::PositionedLayoutItem::GlyphRun(glyph_run) => {
-                    let owner = glyph_run.style().brush.node();
-                    let in_positioned_inline = owner.is_some_and(|node| {
-                        positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
-                    });
-                    let run_phase = if in_positioned_inline {
-                        InlinePhase::Positioned
-                    } else {
-                        InlinePhase::InFlow
-                    };
-                    if run_phase != phase {
-                        continue;
-                    }
-                    paint_glyph_run(
-                        builder,
-                        dom,
-                        &ifc.text,
-                        content_origin,
-                        &glyph_run,
-                        fallback_style,
-                    );
+    let mut backgrounds = inline_text_backgrounds(
+        builder,
+        ifc,
+        content_origin,
+        ifc_node,
+        phase,
+        &mut positioned_owner,
+    )
+    .into_iter()
+    .peekable();
+
+    let items = ifc.layout.lines().flat_map(|line| line.items());
+    for (ordinal, item) in items.enumerate() {
+        // Before the phase check: the first item of an in-flow element can
+        // itself be a positioned one.
+        while let Some(background) = backgrounds.next_if(|b| b.before_item == ordinal) {
+            background.paint(builder);
+        }
+        match item {
+            parley::PositionedLayoutItem::GlyphRun(glyph_run) => {
+                let owner = glyph_run.style().brush.node();
+                let in_positioned_inline = owner.is_some_and(|node| {
+                    positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
+                });
+                let run_phase = if in_positioned_inline {
+                    InlinePhase::Positioned
+                } else {
+                    InlinePhase::InFlow
+                };
+                if run_phase != phase {
+                    continue;
                 }
-                parley::PositionedLayoutItem::InlineBox(ibox) => {
-                    // An atomic inline is a box of its own carrying its
-                    // `position` into the stacking order. It paints in the
-                    // phase of its innermost positioned-inline ancestor
-                    // (self-inclusive, like a glyph run's owner): an <img>
-                    // inside a `position: relative` span is a positioned
-                    // descendant and must stack with that span's text, not
-                    // with the in-flow content (CSS 2.1 Appendix E).
-                    let child = BoxId::from(taffy::NodeId::from(ibox.id));
-                    let owner = tree.box_(child).dom_node;
-                    let in_positioned_inline = owner.is_some_and(|node| {
-                        positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
-                    });
-                    let box_phase = if in_positioned_inline {
-                        InlinePhase::Positioned
-                    } else {
-                        InlinePhase::InFlow
-                    };
-                    if box_phase != phase {
-                        continue;
-                    }
-                    builder.paint_inline_box(child);
+                paint_glyph_run(
+                    builder,
+                    dom,
+                    &ifc.text,
+                    content_origin,
+                    &glyph_run,
+                    root_style.as_ref(),
+                );
+            }
+            parley::PositionedLayoutItem::InlineBox(ibox) => {
+                // An atomic inline is a box of its own carrying its
+                // `position` into the stacking order. It paints in the
+                // phase of its innermost positioned-inline ancestor
+                // (self-inclusive, like a glyph run's owner): an <img>
+                // inside a `position: relative` span is a positioned
+                // descendant and must stack with that span's text, not
+                // with the in-flow content (CSS 2.1 Appendix E).
+                let child = BoxId::from(taffy::NodeId::from(ibox.id));
+                let owner = tree.box_(child).dom_node;
+                let in_positioned_inline = owner.is_some_and(|node| {
+                    positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
+                });
+                let box_phase = if in_positioned_inline {
+                    InlinePhase::Positioned
+                } else {
+                    InlinePhase::InFlow
+                };
+                if box_phase != phase {
+                    continue;
                 }
+                builder.paint_inline_box(child);
             }
         }
     }
@@ -122,7 +142,7 @@ pub(crate) fn paint_ifc(
 /// common case), instead of re-walking every in-flow IFC for nothing.
 pub(crate) fn ifc_has_positioned_inline(
     engine: &LayoutEngine,
-    dom: &oxidepage_dom::DomTree,
+    dom: &DomTree,
     box_id: BoxId,
 ) -> bool {
     let tree = engine.tree();
@@ -159,10 +179,7 @@ pub(crate) fn ifc_has_positioned_inline(
 /// the walk run all the way to the document root, so any `<span>` under any
 /// positioned ancestor would be mis-flagged as positioned-inline and painted in
 /// the wrong phase. Mirrors `layout::geometry`'s `containing_element`.
-fn ifc_element(
-    tree: &oxidepage_layout::LayoutTree,
-    box_id: BoxId,
-) -> Option<oxidepage_dom::NodeId> {
+fn ifc_element(tree: &oxidepage_layout::LayoutTree, box_id: BoxId) -> Option<NodeId> {
     let mut current = Some(box_id);
     while let Some(id) = current {
         let b = tree.box_(id);
@@ -179,15 +196,24 @@ fn ifc_element(
 /// an IFC can hold many runs.
 #[derive(Default)]
 struct PositionedOwnerCache {
-    answers: std::collections::HashMap<oxidepage_dom::NodeId, bool>,
+    answers: HashMap<NodeId, bool>,
 }
 
 impl PositionedOwnerCache {
+    /// The phase the inline element `node` paints in.
+    fn phase_of(&mut self, dom: &DomTree, node: NodeId, ifc_node: Option<NodeId>) -> InlinePhase {
+        if self.is_inside_positioned_inline(dom, node, ifc_node) {
+            InlinePhase::Positioned
+        } else {
+            InlinePhase::InFlow
+        }
+    }
+
     fn is_inside_positioned_inline(
         &mut self,
-        dom: &oxidepage_dom::DomTree,
-        node: oxidepage_dom::NodeId,
-        ifc_node: Option<oxidepage_dom::NodeId>,
+        dom: &DomTree,
+        node: NodeId,
+        ifc_node: Option<NodeId>,
     ) -> bool {
         if let Some(cached) = self.answers.get(&node) {
             return *cached;
@@ -200,7 +226,7 @@ impl PositionedOwnerCache {
             }
             if dom
                 .primary_style(id)
-                .is_some_and(|s| s.get_box().clone_position() != Position::Static)
+                .is_some_and(|s| *s.get_box().get_position() != Position::Static)
             {
                 answer = true;
                 break;
@@ -212,26 +238,49 @@ impl PositionedOwnerCache {
     }
 }
 
-fn paint_glyph_run(
+/// The style of the text directly inside `box_id`'s IFC: the box's own or, for
+/// an anonymous box — an inline run beside block siblings, a multicol flow —
+/// that of the element around it, which is what its text inherits from.
+fn root_style(builder: &PaintBuilder<'_>, box_id: BoxId) -> Option<ServoArc<ComputedValues>> {
+    let tree = builder.engine().tree();
+    let b = tree.box_(box_id);
+    builder
+        .style_for(b.dom_node, b.pseudo)
+        .or_else(|| builder.dom().primary_style(ifc_element(tree, box_id)?))
+}
+
+/// The style a glyph run paints with: its own element's or, for a run without
+/// one (an anonymous box's text, a pseudo-element's), [`root_style`].
+fn run_style(
+    dom: &DomTree,
+    glyph_run: &parley::GlyphRun<'_, TextBrush>,
+    root_style: Option<&ServoArc<ComputedValues>>,
+) -> Option<ServoArc<ComputedValues>> {
+    glyph_run
+        .style()
+        .brush
+        .node()
+        .and_then(|node| dom.primary_style(node))
+        .or_else(|| root_style.cloned())
+}
+
+/// The content-box origin of `box_id`: what parley coordinates are relative to.
+fn content_origin(b: &LayoutBox, abs_origin: Point) -> Point {
+    Point::new(
+        abs_origin.x + b.final_layout.border.left + b.final_layout.padding.left,
+        abs_origin.y + b.final_layout.border.top + b.final_layout.padding.top,
+    )
+}
+
+/// The glyphs of one shaped run in display-list coordinates, with its font
+/// recorded as a resource. Painted text and text clips are both built from this,
+/// so a background shows through exactly where the glyphs would be.
+fn place_glyphs(
     builder: &mut PaintBuilder<'_>,
-    dom: &oxidepage_dom::DomTree,
-    ifc_text: &str,
     content_origin: Point,
     glyph_run: &parley::GlyphRun<'_, TextBrush>,
-    fallback_style: Option<&ComputedValues>,
-) {
+) -> PlacedGlyphs {
     let run = glyph_run.run();
-    let brush_node = glyph_run.style().brush.node();
-
-    // The span's computed style drives text color and decorations.
-    let span_style: Option<ServoArc<ComputedValues>> =
-        brush_node.and_then(|n| dom.primary_style(n));
-    let color = match span_style.as_deref().or(fallback_style) {
-        Some(s) => convert::absolute_to_color(&convert::current_color(s)),
-        None => Color::BLACK,
-    };
-
-    // Font resource + id.
     let font = run.font();
     let font_id = FontId {
         blob: font.data.id(),
@@ -241,58 +290,380 @@ fn paint_glyph_run(
         id: font_id,
         data: font.data.clone(),
     });
-
-    let normalized_coords: Vec<f32> = run.normalized_coords().iter().map(|c| c.to_f32()).collect();
-
-    let glyphs: Vec<PositionedGlyph> = glyph_run
-        .positioned_glyphs()
-        .map(|g| PositionedGlyph {
-            id: g.id,
-            x: content_origin.x + g.x,
-            y: content_origin.y + g.y,
-        })
-        .collect();
-
-    let debug_text = {
-        let range = run.text_range();
-        ifc_text.get(range).map(str::to_string)
-    };
-
-    builder.push(DisplayItem::GlyphRun {
+    PlacedGlyphs {
         font: font_id,
         size: run.font_size(),
-        color,
+        normalized_coords: run.normalized_coords().iter().map(|c| c.to_f32()).collect(),
+        glyphs: glyph_run
+            .positioned_glyphs()
+            .map(|g| PositionedGlyph {
+                id: g.id,
+                x: content_origin.x + g.x,
+                y: content_origin.y + g.y,
+            })
+            .collect(),
+    }
+}
+
+/// The underline and line-through of one run, as bars.
+fn decoration_bars(
+    content_origin: Point,
+    glyph_run: &parley::GlyphRun<'_, TextBrush>,
+    style: &ComputedValues,
+) -> Vec<Rect> {
+    let text = style.get_text();
+    let lines = *text.get_text_decoration_line();
+    let advance = glyph_run.advance();
+    let mut bars = Vec::new();
+    if advance <= 0.0 {
+        return bars;
+    }
+    let run = glyph_run.run();
+    let metrics = run.font_metrics();
+    // Percentages of both properties are of 1em.
+    let em = Length::new(run.font_size());
+    let thickness = match text.get_text_decoration_thickness() {
+        TextDecorationLength::LengthPercentage(lp) => Some(lp.resolve(em).px()),
+        TextDecorationLength::Auto | TextDecorationLength::FromFont => None,
+    };
+    let mut bar = |below_baseline: f32, thickness: f32| {
+        if thickness > 0.0 {
+            bars.push(Rect::from_xywh(
+                content_origin.x + glyph_run.offset(),
+                content_origin.y + glyph_run.baseline() + below_baseline,
+                advance,
+                thickness,
+            ));
+        }
+    };
+    if lines.contains(TextDecorationLine::UNDERLINE) {
+        let offset = match style.get_inherited_text().get_text_underline_offset() {
+            LengthPercentageOrAuto::LengthPercentage(lp) => Some(lp.resolve(em).px()),
+            LengthPercentageOrAuto::Auto => None,
+        };
+        bar(
+            offset.unwrap_or(-metrics.underline_offset),
+            thickness.unwrap_or(metrics.underline_size),
+        );
+    }
+    if lines.contains(TextDecorationLine::LINE_THROUGH) {
+        bar(
+            -metrics.strikethrough_offset,
+            thickness.unwrap_or(metrics.strikethrough_size),
+        );
+    }
+    bars
+}
+
+fn paint_glyph_run(
+    builder: &mut PaintBuilder<'_>,
+    dom: &DomTree,
+    ifc_text: &str,
+    content_origin: Point,
+    glyph_run: &parley::GlyphRun<'_, TextBrush>,
+    root_style: Option<&ServoArc<ComputedValues>>,
+) {
+    let style = run_style(dom, glyph_run, root_style);
+    let style = style.as_deref();
+    if !style.is_none_or(convert::is_visible) {
+        return;
+    }
+
+    let PlacedGlyphs {
+        font,
+        size,
         normalized_coords,
         glyphs,
-        debug_text,
+    } = place_glyphs(builder, content_origin, glyph_run);
+    builder.push(DisplayItem::GlyphRun {
+        font,
+        size,
+        color: style.map_or(Color::BLACK, convert::text_fill_color),
+        normalized_coords,
+        glyphs,
+        debug_text: ifc_text
+            .get(glyph_run.run().text_range())
+            .map(str::to_string),
     });
 
-    // Decorations (underline / line-through) as thin fills of the text color.
-    if let Some(style) = span_style.as_deref() {
-        let lines = style.get_text().clone_text_decoration_line();
-        let baseline = glyph_run.baseline();
-        let x = content_origin.x + glyph_run.offset();
-        let advance = glyph_run.advance();
-        let metrics = run.font_metrics();
-        let mut decoration = |top_from_baseline: f32, thickness: f32| {
-            if thickness > 0.0 && advance > 0.0 {
-                builder.push(DisplayItem::Fill {
-                    rect: Rect::from_xywh(
-                        x,
-                        content_origin.y + baseline - top_from_baseline,
-                        advance,
-                        thickness,
-                    ),
-                    radii: BorderRadii::ZERO,
-                    brush: Brush::Solid(color),
-                });
-            }
-        };
-        if lines.contains(TextDecorationLine::UNDERLINE) {
-            decoration(metrics.underline_offset, metrics.underline_size);
-        }
-        if lines.contains(TextDecorationLine::LINE_THROUGH) {
-            decoration(metrics.strikethrough_offset, metrics.strikethrough_size);
+    // Decorations (underline / line-through) as thin fills. Their initial color
+    // is `currentColor` — `color`, not the glyphs' fill color.
+    if let Some(style) = style {
+        let color = convert::resolve_color(
+            style.get_text().get_text_decoration_color(),
+            &convert::current_color(style),
+        );
+        for rect in decoration_bars(content_origin, glyph_run, style) {
+            builder.push(DisplayItem::Fill {
+                rect,
+                radii: BorderRadii::ZERO,
+                brush: Brush::Solid(color),
+            });
         }
     }
+}
+
+/// Adds one run to a text clip, unless it is hidden. Its color does not matter:
+/// the usual companion of `background-clip: text` is a transparent one.
+fn clip_glyph_run(
+    builder: &mut PaintBuilder<'_>,
+    clip: &mut TextClip,
+    content_origin: Point,
+    glyph_run: &parley::GlyphRun<'_, TextBrush>,
+    root_style: Option<&ServoArc<ComputedValues>>,
+) {
+    let style = run_style(builder.dom(), glyph_run, root_style);
+    let style = style.as_deref();
+    if !builder.has_text_clip_budget() || !style.is_none_or(convert::is_visible) {
+        return;
+    }
+    let placed = place_glyphs(builder, content_origin, glyph_run);
+    if !builder.charge_text_clip(placed.glyphs.len()) {
+        return;
+    }
+    clip.runs.push(placed);
+    if let Some(style) = style {
+        clip.bars
+            .extend(decoration_bars(content_origin, glyph_run, style));
+    }
+}
+
+/// The text `background-clip: text` shows the background of `box_id` through:
+/// its own and that of its in-flow and floated descendants (CSS Backgrounds 4
+/// §background-clip).
+///
+/// Two kinds of descendant are left out, because a clip in this box's space
+/// cannot follow them: one with its own `transform` (Chrome leaves those out as
+/// well), and the flow of a multi-column container, whose columns are translated
+/// at paint time.
+pub(crate) fn block_text_clip(builder: &mut PaintBuilder<'_>, box_id: BoxId) -> Arc<TextClip> {
+    let mut clip = TextClip::default();
+    clip_box_text(builder, &mut clip, box_id);
+    Arc::new(clip)
+}
+
+/// Adds the text of `root` and its in-flow descendants to `clip`.
+fn clip_box_text(builder: &mut PaintBuilder<'_>, clip: &mut TextClip, root: BoxId) {
+    let tree = builder.engine().tree();
+    let mut stack = vec![root];
+    while let Some(box_id) = stack.pop().filter(|_| builder.has_text_clip_budget()) {
+        let b = tree.box_(box_id);
+        if let Some(ifc) = b.ifc.as_ref() {
+            let origin = content_origin(b, builder.origin(box_id));
+            let style = root_style(builder, box_id);
+            for line in ifc.layout.lines() {
+                for item in line.items() {
+                    if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                        clip_glyph_run(builder, clip, origin, &run, style.as_ref());
+                    }
+                }
+            }
+        }
+        if b.multicol.is_some() {
+            continue;
+        }
+        stack.extend(b.children.iter().copied().filter(|&child| {
+            let child = tree.box_(child);
+            !matches!(child.position, Position::Absolute | Position::Fixed)
+                && child.transform.is_none()
+        }));
+    }
+}
+
+/// One line's worth of the background an inline element shows through its text.
+struct InlineTextBackground {
+    /// Paints right before this item of the IFC (counted over all its lines),
+    /// the first one of the element on that line: above whatever precedes the
+    /// element, below its own content.
+    before_item: usize,
+    style: ServoArc<ComputedValues>,
+    /// The positioning area. Wider than what the element covers of the line when
+    /// it is broken across several.
+    area: Rect,
+    clip: Arc<TextClip>,
+}
+
+impl InlineTextBackground {
+    fn paint(&self, builder: &mut PaintBuilder<'_>) {
+        let edges = background::Edges {
+            border: taffy::Rect::zero(),
+        };
+        background::paint(
+            builder,
+            self.area,
+            edges,
+            BorderRadii::ZERO,
+            &self.style,
+            true,
+            Some(&self.clip),
+        );
+    }
+}
+
+/// A text-clipped inline element, being collected.
+struct ClippedInline {
+    style: ServoArc<ComputedValues>,
+    /// What it covers of each line it appears on, in line order.
+    fragments: Vec<InlineFragment>,
+}
+
+struct InlineFragment {
+    line: usize,
+    first_item: usize,
+    /// Relative to the IFC's content box.
+    rect: Rect,
+    clip: TextClip,
+}
+
+/// The text-clipped inline elements of one IFC, found while walking its items.
+#[derive(Default)]
+struct ClippedInlines {
+    /// Outer before inner: an element is met no later than what it contains.
+    found: Vec<ClippedInline>,
+    index: HashMap<NodeId, usize>,
+    /// The elements of `found` around an item, by the item's owner. An IFC can
+    /// hold many runs of the same few owners.
+    around: HashMap<NodeId, Rc<[usize]>>,
+}
+
+impl ClippedInlines {
+    /// The text-clipped inline elements from `start` up to the IFC's own
+    /// element, outermost first, that paint in `phase`.
+    fn around(
+        &mut self,
+        dom: &DomTree,
+        start: NodeId,
+        ifc_node: Option<NodeId>,
+        phase: InlinePhase,
+        positioned: &mut PositionedOwnerCache,
+    ) -> Rc<[usize]> {
+        if let Some(cached) = self.around.get(&start) {
+            return Rc::clone(cached);
+        }
+        let mut chain = Vec::new();
+        let mut current = Some(start);
+        while let Some(node) = current.filter(|&node| Some(node) != ifc_node) {
+            if let Some(style) = dom.primary_style(node)
+                && background::is_clipped_to_text(&style)
+                && positioned.phase_of(dom, node, ifc_node) == phase
+            {
+                chain.push((node, style));
+            }
+            current = dom.flat_tree_parent(node);
+        }
+        let around: Rc<[usize]> = chain
+            .into_iter()
+            .rev()
+            .map(|(node, style)| {
+                *self.index.entry(node).or_insert_with(|| {
+                    self.found.push(ClippedInline {
+                        style,
+                        fragments: Vec::new(),
+                    });
+                    self.found.len() - 1
+                })
+            })
+            .collect();
+        self.around.insert(start, Rc::clone(&around));
+        around
+    }
+}
+
+/// The backgrounds the inline elements of one IFC show through their text, in the
+/// order [`paint_ifc`] comes to them.
+///
+/// `TODO:` every other background of a non-atomic inline element is still not
+/// painted, nor are its borders: layout gives it no padding or border of its own.
+fn inline_text_backgrounds(
+    builder: &mut PaintBuilder<'_>,
+    ifc: &IfcData,
+    content_origin: Point,
+    ifc_node: Option<NodeId>,
+    phase: InlinePhase,
+    positioned: &mut PositionedOwnerCache,
+) -> Vec<InlineTextBackground> {
+    let dom = builder.dom();
+    // Nearly every IFC stops here, so ask before walking its items.
+    let any = ifc.contributors.iter().any(|&node| {
+        dom.primary_style(node)
+            .is_some_and(|style| background::is_clipped_to_text(&style))
+    });
+    if !any || !builder.paints_backgrounds() {
+        return Vec::new();
+    }
+    let tree = builder.engine().tree();
+    let mut inlines = ClippedInlines::default();
+
+    let items = ifc
+        .layout
+        .lines()
+        .enumerate()
+        .flat_map(|(index, line)| line.items().map(move |item| (index, line, item)));
+    for (ordinal, (line_index, line, item)) in items.enumerate() {
+        // An atomic inline paints its own background as a box, so only the
+        // elements *around* it are looked for here.
+        let start = match &item {
+            parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.node(),
+            parley::PositionedLayoutItem::InlineBox(ibox) => tree
+                .box_(BoxId::from(taffy::NodeId::from(ibox.id)))
+                .dom_node
+                .and_then(|node| dom.flat_tree_parent(node)),
+        };
+        let Some(start) = start else { continue };
+        let around = inlines.around(dom, start, ifc_node, phase, positioned);
+        if around.is_empty() || !builder.has_text_clip_budget() {
+            continue;
+        }
+        let rect = inline_item_rect(line.metrics(), &item);
+        for &index in around.iter() {
+            let fragments = &mut inlines.found[index].fragments;
+            if fragments.last().is_none_or(|last| last.line != line_index) {
+                fragments.push(InlineFragment {
+                    line: line_index,
+                    first_item: ordinal,
+                    rect,
+                    clip: TextClip::default(),
+                });
+            }
+            let Some(fragment) = fragments.last_mut() else {
+                continue;
+            };
+            fragment.rect = fragment.rect.union(&rect);
+            match &item {
+                parley::PositionedLayoutItem::GlyphRun(run) => {
+                    clip_glyph_run(builder, &mut fragment.clip, content_origin, run, None);
+                }
+                parley::PositionedLayoutItem::InlineBox(ibox) => {
+                    let child = BoxId::from(taffy::NodeId::from(ibox.id));
+                    clip_box_text(builder, &mut fragment.clip, child);
+                }
+            }
+        }
+    }
+
+    let mut backgrounds = Vec::new();
+    for ClippedInline { style, fragments } in inlines.found {
+        // `box-decoration-break: slice`: the background is laid out over the
+        // fragments joined end to end, and each line shows its slice.
+        let total: f32 = fragments.iter().map(|f| f.rect.size.width).sum();
+        let mut before = 0.0;
+        for fragment in fragments {
+            let InlineFragment { rect, clip, .. } = fragment;
+            backgrounds.push(InlineTextBackground {
+                before_item: fragment.first_item,
+                style: style.clone(),
+                area: Rect::from_xywh(
+                    content_origin.x + rect.origin.x - before,
+                    content_origin.y + rect.origin.y,
+                    total,
+                    rect.size.height,
+                ),
+                clip: Arc::new(clip),
+            });
+            before += rect.size.width;
+        }
+    }
+    // Stable, so an outer background stays below an inner one it starts with.
+    backgrounds.sort_by_key(|background| background.before_item);
+    backgrounds
 }

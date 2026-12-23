@@ -849,7 +849,7 @@ pub(crate) fn check_visibility(
         if check_visibility_css {
             let visible = dom
                 .primary_style(this)
-                .is_some_and(|s| s.get_inherited_box().clone_visibility() == Visibility::Visible);
+                .is_some_and(|s| *s.get_inherited_box().get_visibility() == Visibility::Visible);
             if !visible {
                 return false;
             }
@@ -859,7 +859,7 @@ pub(crate) fn check_visibility(
             while let Some(n) = cur {
                 if dom
                     .primary_style(n)
-                    .is_some_and(|s| s.get_effects().clone_opacity() <= 0.0)
+                    .is_some_and(|s| *s.get_effects().get_opacity() <= 0.0)
                 {
                     return false;
                 }

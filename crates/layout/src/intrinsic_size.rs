@@ -1,13 +1,12 @@
-//! Pre-layout pass resolving `min-content`/`max-content` size keywords
-//! (`crate::tree::IntrinsicSizeKeyword`, flagged at construction time by
-//! `construct::intrinsic_size_keywords_for`) to concrete pixel `Dimension`s.
+//! Pre-layout pass resolving `min-content`/`max-content` on the `min-*` and
+//! `max-*` properties (`crate::tree::IntrinsicSizeKeyword`, flagged at
+//! construction time by `construct::intrinsic_size_keywords_for`) to concrete
+//! pixel lengths.
 //!
-//! Taffy has no per-call hook for a keyword-driven size: `get_core_container_style`/
-//! `get_flexbox_child_style`/`get_grid_child_style` all return a reference to
-//! the style physically stored on the box, and its built-in layout algorithms
-//! read `Dimension` values straight off it. So the only way to make taffy see
-//! a min-content/max-content-derived size is to measure it ourselves and
-//! overwrite the stored style before its real layout pass runs.
+//! Taffy resolves the same keywords itself on `width`, `height` and
+//! `flex-basis`, but its min/max fields hold only a length, a percentage or
+//! `auto`. So the only way to make it honour one there is to measure it
+//! ourselves and overwrite the stored style before the real layout pass runs.
 //!
 //! This pass is writing-mode-blind, like the rest of layout (ADR-0006 §7):
 //! `writing-mode` never reaches `taffy_impl`/`construct`, only `getComputedStyle`'s
@@ -20,7 +19,6 @@
 //! That is expected collateral of the v1 scope decision, not a fixable
 //! regression in this pass.
 
-use taffy::prelude::TaffyAuto as _;
 use taffy::{
     AvailableSpace, BoxSizing, CoreStyle as _, LayoutInput, LayoutPartialTree as _, RequestedAxis,
     ResolveOrZero as _, RunMode, Size, SizingMode,
@@ -54,40 +52,8 @@ fn resolve_recursive(tree: &mut LayoutTree, box_id: BoxId) {
             IntrinsicSizeKeyword::MaxContent => AvailableSpace::MaxContent,
         };
         let is_width = match target {
-            IntrinsicSizeTarget::Width
-            | IntrinsicSizeTarget::MinWidth
-            | IntrinsicSizeTarget::MaxWidth => true,
-            IntrinsicSizeTarget::Height
-            | IntrinsicSizeTarget::MinHeight
-            | IntrinsicSizeTarget::MaxHeight => false,
-            IntrinsicSizeTarget::FlexBasis => {
-                // flex-basis's axis is the containing flex container's main
-                // axis: row/row-reverse → width, column/column-reverse →
-                // height. A basis on a box no longer in a flex container
-                // (e.g. detached mid-mutation) has nothing to resolve against.
-                let Some(parent) = tree.box_(box_id).parent else {
-                    continue;
-                };
-                let is_column = matches!(
-                    tree.box_(parent).style.flex_direction,
-                    taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
-                );
-                // A column main axis needs the item's own *cross*-axis
-                // (width) size first — typically stretched to the
-                // container's cross size by the flex algorithm this pass
-                // runs ahead of — to correctly measure wrapping content's
-                // block-axis min/max-content size (e.g. floats that wrap
-                // once stretched to their real width). That's a genuine
-                // circular dependency this pass can't resolve; leave
-                // `flex_basis` on `AUTO`, which already falls back to the
-                // normal auto-height-with-stretched-width block algorithm —
-                // coincidentally correct for content whose intrinsic block
-                // size doesn't itself depend on the *inline* axis.
-                if is_column {
-                    continue;
-                }
-                true
-            }
+            IntrinsicSizeTarget::MinWidth | IntrinsicSizeTarget::MaxWidth => true,
+            IntrinsicSizeTarget::MinHeight | IntrinsicSizeTarget::MaxHeight => false,
         };
         // Reset the target field to `AUTO` — and clear the cache — before
         // measuring. Otherwise this box's *own* previously-resolved value
@@ -100,16 +66,8 @@ fn resolve_recursive(tree: &mut LayoutTree, box_id: BoxId) {
         // identical across reflows for these synthetic measurement inputs,
         // so it can't tell this reset apart from the last call without help.
         {
-            let style = &mut tree.box_mut(box_id).style;
-            match target {
-                IntrinsicSizeTarget::Width => style.size.width = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::Height => style.size.height = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::MinWidth => style.min_size.width = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::MinHeight => style.min_size.height = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::MaxWidth => style.max_size.width = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::MaxHeight => style.max_size.height = taffy::Dimension::AUTO,
-                IntrinsicSizeTarget::FlexBasis => style.flex_basis = taffy::Dimension::AUTO,
-            }
+            let auto = taffy::LengthPercentageAuto::auto();
+            set_target(&mut tree.box_mut(box_id).style, target, auto);
         }
         tree.box_mut(box_id).cache.clear();
 
@@ -146,6 +104,10 @@ fn resolve_recursive(tree: &mut LayoutTree, box_id: BoxId) {
                 sizing_mode: SizingMode::ContentSize,
                 axis,
                 known_dimensions: Size::NONE,
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
                 parent_size: Size::NONE,
                 available_space,
                 vertical_margins_are_collapsible: taffy::Line::FALSE,
@@ -179,19 +141,20 @@ fn resolve_recursive(tree: &mut LayoutTree, box_id: BoxId) {
             output.size.height
         } - border_padding)
             .max(0.0);
-        let style = &mut tree.box_mut(box_id).style;
-        match target {
-            IntrinsicSizeTarget::Width => style.size.width = taffy::Dimension::length(px),
-            IntrinsicSizeTarget::Height => style.size.height = taffy::Dimension::length(px),
-            IntrinsicSizeTarget::MinWidth => style.min_size.width = taffy::Dimension::length(px),
-            IntrinsicSizeTarget::MinHeight => {
-                style.min_size.height = taffy::Dimension::length(px);
-            }
-            IntrinsicSizeTarget::MaxWidth => style.max_size.width = taffy::Dimension::length(px),
-            IntrinsicSizeTarget::MaxHeight => {
-                style.max_size.height = taffy::Dimension::length(px);
-            }
-            IntrinsicSizeTarget::FlexBasis => style.flex_basis = taffy::Dimension::length(px),
-        }
+        let length = taffy::LengthPercentageAuto::length(px);
+        set_target(&mut tree.box_mut(box_id).style, target, length);
+    }
+}
+
+fn set_target(
+    style: &mut taffy::Style<style::Atom>,
+    target: IntrinsicSizeTarget,
+    value: taffy::LengthPercentageAuto,
+) {
+    match target {
+        IntrinsicSizeTarget::MinWidth => style.min_size.width = value,
+        IntrinsicSizeTarget::MinHeight => style.min_size.height = value,
+        IntrinsicSizeTarget::MaxWidth => style.max_size.width = value,
+        IntrinsicSizeTarget::MaxHeight => style.max_size.height = value,
     }
 }

@@ -519,7 +519,7 @@ impl style::device::servo::FontMetricsProvider for ParleyFontMetricsProvider {
             .map(text::query_font_family);
         query.set_families(families);
         query.set_attributes(Attributes {
-            width: text::font_width(font_styles.font_stretch),
+            width: text::font_width(font_styles.font_width),
             weight: text::font_weight(font_styles.font_weight),
             style: text::font_style(font_styles.font_style),
         });

@@ -230,6 +230,34 @@ fn print_background_false_drops_the_background_fill() {
 }
 
 #[test]
+fn print_background_false_drops_text_clipped_backgrounds_too() {
+    let page = load_html_page(
+        "<!DOCTYPE html><body style='margin:0;font:20px Ahem'>\
+           <div style='background:#ff0000;background-clip:text'>X</div>\
+           <p>X<span style='background:#00ff00;background-clip:text'>X</span></p>\
+         </body>",
+        PageOptions {
+            viewport: Some(VIEWPORT),
+            ..PageOptions::default()
+        },
+    )
+    .unwrap();
+    let pdf = |print_background| {
+        let options = PaintOptions {
+            print_background,
+            ..PaintOptions::default()
+        };
+        String::from_utf8_lossy(&page.pdf(&PdfOptions::default(), &options)).into_owned()
+    };
+    let (with, without) = (pdf(true), pdf(false));
+    for fill in ["1 0 0 rg", "0 1 0 rg"] {
+        assert!(with.contains(fill), "{fill}: {with}");
+        assert!(!without.contains(fill), "{fill}: {without}");
+    }
+    assert!(without.contains("Tj"), "the text itself stays: {without}");
+}
+
+#[test]
 fn a_short_document_is_exactly_one_page() {
     // Regression: layout reported the bare content extent as the last boundary
     // while the exporter's document box is floored by the viewport, so the

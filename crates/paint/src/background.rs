@@ -3,15 +3,17 @@
 //! filled in by WP-L.
 //!
 //! v1 scope: the positioning area is the padding box and the clip is the
-//! border box (the CSS defaults); per-layer `background-origin`/`clip`
-//! keywords and true tiling of explicitly-sized gradients are deferred.
+//! border box (the CSS defaults), or the element's text for `background-clip:
+//! text`; the other per-layer `background-origin`/`clip` keywords and true
+//! tiling of explicitly-sized gradients are deferred.
 
 use std::f32::consts::{FRAC_PI_2, PI, SQRT_2};
+use std::sync::Arc;
 
 use oxidepage_base::{Point, Rect, Size};
 use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
-use style::values::computed::background::BackgroundRepeat;
+use style::values::computed::background::{BackgroundClip, BackgroundRepeat};
 use style::values::computed::image::{EndingShape, Gradient, Image, LineDirection};
 use style::values::computed::{Length, LengthPercentage};
 use style::values::generics::image::{Circle, Ellipse, GradientItem, ShapeExtent};
@@ -22,7 +24,7 @@ use crate::builder::PaintBuilder;
 use crate::convert;
 use crate::display_list::{
     BorderRadii, Brush, Color, DisplayItem, ExtendMode, GradientStop, LinearGradient,
-    RadialGradient, TileMode,
+    RadialGradient, TextClip, TileMode,
 };
 
 /// The border edge widths of a box, for deriving the padding box (the default
@@ -32,8 +34,45 @@ pub(crate) struct Edges {
     pub border: taffy::Rect<f32>,
 }
 
+/// Whether `style` paints any part of its background through its own text, so
+/// the caller has to collect that text for [`paint`].
+#[must_use]
+pub(crate) fn is_clipped_to_text(style: &ComputedValues) -> bool {
+    let bg = style.get_background();
+    bg.background_clip.0.contains(&BackgroundClip::Text)
+        && (bg
+            .background_image
+            .0
+            .iter()
+            .any(|i| !matches!(i, Image::None))
+            || !convert::background_color(style).is_transparent())
+}
+
+/// Runs `paint` inside the clip a layer with `background-clip: clip` needs.
+///
+/// Without text to show it through, a text-clipped layer paints nothing at all —
+/// never the unclipped slab.
+fn clipped(
+    builder: &mut PaintBuilder<'_>,
+    clip: BackgroundClip,
+    text: Option<&Arc<TextClip>>,
+    paint: impl FnOnce(&mut PaintBuilder<'_>),
+) {
+    if clip != BackgroundClip::Text {
+        paint(builder);
+        return;
+    }
+    let Some(text) = text.filter(|text| !text.is_empty()) else {
+        return;
+    };
+    builder.push(DisplayItem::PushTextClip(Arc::clone(text)));
+    paint(builder);
+    builder.push(DisplayItem::PopClip);
+}
+
 /// Paints the background of a styled box: the color at the bottom, then each
-/// background layer (bottom-to-top; layer 0 is topmost, painted last).
+/// background layer (bottom-to-top; layer 0 is topmost, painted last). `text` is
+/// the element's text, needed iff [`is_clipped_to_text`].
 pub(crate) fn paint(
     builder: &mut PaintBuilder<'_>,
     border_box: Rect,
@@ -41,22 +80,27 @@ pub(crate) fn paint(
     radii: BorderRadii,
     style: &ComputedValues,
     paint_color: bool,
+    text: Option<&Arc<TextClip>>,
 ) {
     let bg = style.get_background();
     let current = convert::current_color(style);
+    let images = &bg.background_image.0;
 
     if paint_color {
-        let color = convert::absolute_to_color(&bg.background_color.resolve_to_absolute(&current));
+        let color = convert::background_color(style);
         if !color.is_transparent() {
-            builder.push(DisplayItem::Fill {
-                rect: border_box,
-                radii,
-                brush: Brush::Solid(color),
+            // The color belongs to the bottom layer and takes its clip.
+            let clip = *pick(&bg.background_clip.0, images.len().saturating_sub(1));
+            clipped(builder, clip, text, |builder| {
+                builder.push(DisplayItem::Fill {
+                    rect: border_box,
+                    radii,
+                    brush: Brush::Solid(color),
+                });
             });
         }
     }
 
-    let images = &bg.background_image.0;
     if images.is_empty() {
         return;
     }
@@ -68,6 +112,7 @@ pub(crate) fn paint(
         let repeat = pick(&bg.background_repeat.0, i);
         let pos_x = pick(&bg.background_position_x.0, i);
         let pos_y = pick(&bg.background_position_y.0, i);
+        let clip = *pick(&bg.background_clip.0, i);
         let tile_mode = tile_mode_of(repeat);
         let repeats = tile_mode != TileMode::Stretch;
 
@@ -87,10 +132,12 @@ pub(crate) fn paint(
                 } else {
                     (tile, BorderRadii::ZERO)
                 };
-                builder.push(DisplayItem::Fill {
-                    rect,
-                    radii: layer_radii,
-                    brush,
+                clipped(builder, clip, text, |builder| {
+                    builder.push(DisplayItem::Fill {
+                        rect,
+                        radii: layer_radii,
+                        brush,
+                    });
                 });
             }
             Image::Url(url) => {
@@ -105,17 +152,19 @@ pub(crate) fn paint(
                 // Every background layer is clipped to its background-clip
                 // area, including a single no-repeat tile. `cover` commonly
                 // makes that tile larger than the box on one axis.
-                builder.push(DisplayItem::PushClip {
-                    rect: border_box,
-                    radii,
+                clipped(builder, clip, text, |builder| {
+                    builder.push(DisplayItem::PushClip {
+                        rect: border_box,
+                        radii,
+                    });
+                    builder.push(DisplayItem::Image {
+                        dst: tile,
+                        image: id,
+                        tile: tile_mode,
+                        radii: BorderRadii::ZERO,
+                    });
+                    builder.push(DisplayItem::PopClip);
                 });
-                builder.push(DisplayItem::Image {
-                    dst: tile,
-                    image: id,
-                    tile: tile_mode,
-                    radii: BorderRadii::ZERO,
-                });
-                builder.push(DisplayItem::PopClip);
             }
             _ => {} // none / unsupported
         }

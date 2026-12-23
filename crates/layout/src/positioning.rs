@@ -1,24 +1,26 @@
 //! Out-of-flow positioning: gives absolutely positioned boxes the containing
 //! block CSS asks for.
 //!
-//! Taffy has no containing-block chain — it lays an `Absolute` child out
-//! against its *direct parent*, which is what ADR-0006 §5 shipped in v1. CSS
-//! instead resolves `position: absolute` against the nearest *positioned*
-//! ancestor (and `position: fixed` against the viewport), so any page that
-//! nests an absolutely positioned element deeper than its `position: relative`
-//! wrapper — an overlay, a dropdown, a decorative underline — lands in the
-//! wrong place, usually on top of its neighbours.
+//! CSS resolves `position: absolute` against the nearest *positioned* ancestor
+//! (and `position: fixed` against the viewport), not against the DOM parent.
+//! Taffy can walk that chain itself, but it knows neither our transforms nor
+//! the multicol flow box as containing blocks, and it reports a box it moved
+//! through a side list, while paint, geometry, hit testing and multicol all
+//! read the box tree. So the box tree carries the answer.
 //!
-//! [`hoist_out_of_flow`] therefore re-parents each out-of-flow box onto its
-//! real containing block *before* layout, so taffy resolves both its insets and
-//! its percentage sizes against that box. A box whose containing block already
+//! [`hoist_out_of_flow`] re-parents each out-of-flow box onto its real
+//! containing block *before* layout, and `construct::taffy_style_for` tells
+//! taffy that every box contains its own `Absolute` children — so taffy
+//! resolves insets and percentage sizes against exactly that parent. A box whose containing block already
 //! is its parent (the overwhelmingly common `position: relative` wrapper) is
 //! left exactly where it was.
 //!
-//! Hoisting loses one thing taffy gave us for free: the *static position* — the
-//! place a box with `auto` insets would have taken in the flow, which taffy
-//! approximates with its parent's content-box origin. [`restore_static_positions`]
-//! puts it back after layout, on each axis whose insets are both `auto`.
+//! Hoisting loses one thing: the *static position* — the place a box with
+//! `auto` insets would have taken in the flow. A box left where it was gets it
+//! from the pass that laid out its parent. For a hoisted one
+//! [`restore_static_positions`] approximates it after layout with the content
+//! origin of the parent it was built under, on each axis whose insets are both
+//! `auto`.
 
 use taffy::Position;
 

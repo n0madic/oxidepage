@@ -1,6 +1,11 @@
 # ADR-0037: A layout deadline, with a `catch_unwind` boundary
 
-- Status: accepted
+- Status: accepted; of the two older `catch_unwind` boundaries it names only
+  `webfont::decode_caught` is left, and since taffy 0.17 neither the memory nor
+  the `u16` panic of an overlarge `repeat(auto-fill, …)` exists any more (see
+  the note in ADR-0036). The boundary still catches foreign panics: a parley
+  assertion on an inline box with opposite infinite margins and padding is the
+  one its test uses
 - Date: 2026-08-15
 - Builds on: ADR-0006 (layout via taffy + `stylo_taffy`), ADR-0008 D1 (the
   `catch_unwind` trust boundary around a hostile web font), ADR-0015 (no more

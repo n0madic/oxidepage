@@ -1,6 +1,10 @@
 # ADR-0036: A UA limit on overlarge grids
 
-- Status: accepted
+- Status: accepted; only the track clamp (D3, D4) is still in the code. Since
+  `stylo_taffy` 0.3.0-beta.8 the conversion saturates instead of panicking, so
+  the guard and the mirror (D1, D2) are gone. Since taffy 0.17 grid occupancy is
+  stored sparsely and a grid stops at 10 000 tracks, which closes D5: its
+  `20000px` reproduction takes 28 MB instead of 411 MB
 - Date: 2026-08-14
 - Builds on: ADR-0006 (layout via taffy + `stylo_taffy`), ADR-0008 D1 (the
   `catch_unwind` trust boundary around a hostile web font)

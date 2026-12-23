@@ -101,6 +101,25 @@ pub fn emit_rounded_rect<S: PathSink + ?Sized>(sink: &mut S, rect: Rect, radii: 
     sink.close();
 }
 
+/// How often [`emit_text_clip_bars`] traces each bar.
+const BAR_TURNS: usize = 4;
+
+/// Emits the bars of a [`TextClip`](crate::display_list::TextClip) into the path
+/// that already holds its glyph outlines, for a **nonzero** fill or clip.
+///
+/// A glyph's contours run one way in TrueType and the other in CFF, so a bar
+/// crossing a descender would cancel its winding and punch a hole where the two
+/// overlap. Tracing the bar several times makes its own winding larger than any
+/// outline's (a variable font's overlapping contours reach 2 or 3), so the union
+/// is what is left whichever way the outline runs.
+pub fn emit_text_clip_bars<S: PathSink + ?Sized>(sink: &mut S, bars: &[Rect]) {
+    for bar in bars {
+        for _ in 0..BAR_TURNS {
+            emit_rounded_rect(sink, *bar, &BorderRadii::ZERO);
+        }
+    }
+}
+
 /// Walks backend-neutral [`PathCommand`]s into `sink`. Quadratics are forwarded
 /// to [`PathSink::quad_to`] with the current point, so sinks without a native
 /// quadratic can elevate them to cubics. Shared by the raster and PDF glyph

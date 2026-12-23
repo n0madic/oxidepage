@@ -161,7 +161,7 @@ fn anonymous_box_style_inherits_from_parent() {
     let anon = engine.anonymous_box_style(&parent);
     // Anonymous boxes inherit inherited properties from their parent. (Their
     // computed `display` stays `inline` — no UA rule targets the Servo
-    // anonymous-box pseudo — but stylo_taffy maps inside:Flow to
+    // anonymous-box pseudo — but layout maps inside:Flow to
     // taffy::Display::Block, which is what layout consumes; blitz-dom
     // behaves identically.)
     assert_eq!(
@@ -224,6 +224,32 @@ fn font_faces_are_discovered() {
     assert!(
         faces.iter().any(|f| f.family == "Media Font"),
         "media-nested @font-face discovered"
+    );
+}
+
+/// `font-width` is the descriptor's name now and `font-stretch` its legacy
+/// alias; both reach the face, as a percentage and as a keyword.
+#[test]
+fn font_face_width_reads_both_descriptor_names() {
+    let tree = parse("<div>hi</div>");
+    let mut engine = StyleEngine::new(&tree, Viewport::default());
+    let div = find_element(&tree, "div");
+    let css = r#"
+        @font-face { font-family: A; src: local(x); font-width: 75% 100%; }
+        @font-face { font-family: B; src: local(x); font-stretch: expanded; }
+        @font-face { font-family: C; src: local(x); }
+    "#;
+    let sheet = engine.make_stylesheet(css, tree.url_extra_data());
+    engine.add_sheet_for_node(&tree, div, sheet);
+
+    let widths: Vec<(String, f32)> = engine
+        .font_faces()
+        .into_iter()
+        .map(|face| (face.family, face.stretch))
+        .collect();
+    assert_eq!(
+        widths,
+        [("A".into(), 75.0), ("B".into(), 125.0), ("C".into(), 100.0)]
     );
 }
 

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="match" href="text-fill-color-ref.html">
+<style>
+  body { margin: 0; font: 20px/40px Ahem }
+</style></head>
+<body>
+  <div style="color: red; -webkit-text-fill-color: green">XX</div>
+  <div style="background: blue; background-clip: text; color: red; -webkit-text-fill-color: transparent">XX</div>
+  <!-- Inherited, and currentcolor follows the element that uses it. -->
+  <div style="-webkit-text-fill-color: currentcolor; color: red"><span style="color: green">XX</span></div>
+</body></html>

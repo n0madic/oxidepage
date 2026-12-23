@@ -201,7 +201,7 @@ pub(crate) fn body_is_potentially_scrollable(
     let scrolls = |n: NodeId| {
         dom.primary_style(n).is_some_and(|s| {
             let not_visible = |o: Overflow| !matches!(o, Overflow::Visible | Overflow::Clip);
-            not_visible(s.clone_overflow_x()) || not_visible(s.clone_overflow_y())
+            not_visible(*s.get_overflow_x()) || not_visible(*s.get_overflow_y())
         })
     };
     layout.tree().box_for_node(body).is_some()

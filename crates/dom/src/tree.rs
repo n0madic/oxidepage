@@ -29,6 +29,7 @@ use style::Atom;
 use style::attr::{AttrIdentifier, AttrValue};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::selector_parser::{ServoElementSnapshot, SnapshotMap};
+use style::servo::selector_parser::SnapshotFlags;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::values::GenericAtomIdent;
@@ -121,9 +122,10 @@ fn init_stylo_prefs() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        style_config::set_pref!("layout.grid.enabled", true);
-        style_config::set_pref!("layout.columns.enabled", true);
+        style_config::set_pref!("layout.css.columns.enabled", true);
         style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
+        style_config::set_pref!("layout.css.background-clip.text.enabled", true);
+        style_config::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
         style_config::set_pref!("layout.threads", 1);
     });
 }
@@ -188,9 +190,9 @@ fn build_snapshot(el: &ElementData) -> ServoElementSnapshot {
         state: Some(el.stylo.element_state),
         attrs: Some(attrs),
         changed_attrs,
-        class_changed: true,
-        id_changed: true,
-        other_attributes_changed: true,
+        flags: SnapshotFlags::CLASS_CHANGED
+            | SnapshotFlags::ID_CHANGED
+            | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED,
     }
 }
 
@@ -2060,21 +2062,20 @@ impl DomTree {
     /// its host when it is a shadow root fragment, else its DOM parent.
     #[must_use]
     pub fn flat_tree_parent(&self, node: NodeId) -> Option<NodeId> {
-        if let Some(slot) = self.assigned_slot(node) {
-            return Some(slot);
+        let Some(parent) = self.node(node).parent else {
+            return self.shadow_host(node);
+        };
+        // Only the light children of a shadow host leave their DOM parent, and
+        // an unassigned one has no flat parent at all. This runs once per
+        // ancestor in every walk up the tree, hence no lookup it can avoid.
+        if self
+            .node(parent)
+            .as_element()
+            .is_some_and(|el| el.shadow_root().is_some())
+        {
+            return self.assigned_slot(node);
         }
-        if let Some(parent) = self.node(node).parent {
-            // An unassigned light child of a shadow host has no flat parent.
-            if self
-                .node(parent)
-                .as_element()
-                .is_some_and(|el| el.shadow_root().is_some())
-            {
-                return None;
-            }
-            return Some(parent);
-        }
-        self.shadow_host(node)
+        Some(parent)
     }
 
     // === Traversal ===

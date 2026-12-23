@@ -1,5 +1,4 @@
-//! The UA limit on overlarge grids: `taffy_style_for()`'s guarded conversion
-//! and per-axis track clamp (CSS Grid 2 §"Limiting Large Grids").
+//! The UA limit on overlarge grids: `taffy_style_for()`'s per-axis track clamp (CSS Grid 2 §"Limiting Large Grids").
 //!
 //! Every assertion is on layout output, never on wall-clock time — the point of
 //! the clamp is that the work is bounded, but a timing assertion flakes on a
@@ -71,9 +70,8 @@ fn control_grid_under_the_cap_is_untouched() {
 
 #[test]
 fn huge_repeat_count_does_not_panic() {
-    // `repeat(70000, 1px)` overflows the `u16` that
-    // `stylo_taffy::convert::track_repeat` unwraps into: before the guard this
-    // panicked out of `LayoutEngine::reflow` and took the thread with it.
+    // `repeat(70000, 1px)` overflows taffy's `u16` count: the conversion has to
+    // saturate, as a panic there would cost the page its layout.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div id=grid style='display: grid; grid-template-columns: repeat(70000, 1px)'>\
@@ -85,8 +83,7 @@ fn huge_repeat_count_does_not_panic() {
 
 #[test]
 fn huge_named_span_does_not_panic() {
-    // The other `try_into().unwrap()`: a named span's count in
-    // `stylo_taffy::convert::grid_line`.
+    // The other narrowing in the conversion: a named span's count.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div style='display: grid; grid-template-columns: [foo] 10px [foo] 10px'>\
@@ -96,9 +93,9 @@ fn huge_named_span_does_not_panic() {
 }
 
 #[test]
-fn giving_up_on_a_template_keeps_the_container_placed() {
-    // A container whose own template cannot be converted through upstream
-    // still has a valid placement in *its* parent grid.
+fn an_overlarge_template_keeps_the_container_placed() {
+    // A container whose own template exceeds the limit still has a valid
+    // placement in *its* parent grid.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div style='display: grid; width: 300px; grid-template-columns: 100px 100px 100px'>\
@@ -110,12 +107,10 @@ fn giving_up_on_a_template_keeps_the_container_placed() {
 }
 
 #[test]
-fn the_saturating_mirror_keeps_every_non_grid_property() {
-    // The mirror exists because `to_taffy_style` is one struct literal: a panic
-    // inside it loses `position`/`inset`/`size` along with the grid values, and
-    // `LayoutBox::position` — captured from stylo separately — would still say
-    // `absolute` while taffy laid the box out in flow. The container below must
-    // land exactly where the same markup with a representable template does.
+fn an_overlarge_template_keeps_every_non_grid_property() {
+    // The conversion is all or nothing: losing the grid values must not lose
+    // `position`/`inset`/`size` with them. The container below must land exactly
+    // where the same markup with a representable template does.
     let template = |columns: &str| {
         format!(
             "<body style='margin: 0'>\
@@ -143,10 +138,8 @@ fn the_saturating_mirror_keeps_every_non_grid_property() {
 
 #[test]
 fn explicit_track_count_is_clamped_per_axis() {
-    // Both sides of the `u16` that upstream's `repeat()` count narrows into:
-    // 20000 converts and is clamped, 70000 would panic the conversion and goes
-    // through the saturating mirror. Neither may fall off a cliff at 65536 —
-    // the limit is one rule, not two.
+    // Both sides of the `u16` that the `repeat()` count narrows into. Neither
+    // may fall off a cliff at 65536 — the limit is one rule, not two.
     for repeat in ["repeat(20000, 1px)", "repeat(70000, 1px)"] {
         assert_eq!(
             inline_grid_width(&format!("grid-template-columns: {repeat}"), ""),
@@ -176,9 +169,9 @@ fn the_track_budget_spans_the_whole_axis() {
 
 #[test]
 fn a_far_line_clamps_instead_of_wrapping() {
-    // `grid-column: 1 / 100000` narrows to `-31072` under upstream's `as i16`,
-    // which places the item at an unrelated negative line rather than a large
-    // one. Clamped, the item spans the capped number of implicit tracks.
+    // `grid-column: 1 / 100000` wrapped into an `i16` would be line `-31072`,
+    // an unrelated negative line rather than a large one. Clamped, the item
+    // spans the capped number of implicit tracks.
     let width = inline_grid_width(
         "grid-auto-columns: 1px",
         "<i style='grid-column: 1 / 100000'></i>",
@@ -208,4 +201,27 @@ fn a_huge_span_is_clamped() {
         "<i style='grid-column: span 50000'></i>",
     );
     assert_eq!(width, MAX_TRACKS);
+}
+
+#[test]
+fn an_absolute_child_is_placed_in_its_grid_area() {
+    // CSS Grid §9: with a grid container as its containing block, an absolutely
+    // positioned box resolves its insets against the area its grid lines name.
+    let (dom, _s, layout) = setup(
+        "<body style='margin: 0'>\
+         <div style='position: relative; display: grid; width: 300px; \
+         grid-template-columns: 100px 80px 120px; grid-template-rows: 40px 60px'>\
+         <div id=abs style='position: absolute; grid-column: 2 / 3; grid-row: 2 / 3; \
+         inset: 5px'></div></div></body>",
+    );
+    let rect = layout.border_box(find_by_id(&dom, "abs")).unwrap();
+    assert_eq!(
+        (
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height
+        ),
+        (105.0, 45.0, 70.0, 50.0)
+    );
 }

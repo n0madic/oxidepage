@@ -1,5 +1,5 @@
-//! Flexbox WPT-tail fixes: `taffy_style_for()` seam fixes (`width: stretch`,
-//! RTL-aware `justify-content: left|right`, `safe`/`unsafe`
+//! Flexbox behaviour a stylo → taffy conversion can get wrong (`width:
+//! stretch`, RTL-aware `justify-content: left|right`, `safe`/`unsafe`
 //! overflow-alignment), `first_baselines` wiring for `align-items: baseline`,
 //! and the `order` property.
 
@@ -167,11 +167,8 @@ fn flex_order_affects_hit_test_paint_order() {
 
 #[test]
 fn flex_basis_min_content_shrinks_to_content() {
-    // `stylo_taffy::convert::dimension()` collapses `min-content` to `AUTO`
-    // (upstream TODO). `intrinsic_size::resolve_intrinsic_size_keywords` must
-    // measure it and overwrite `style.flex_basis` before taffy's real layout
-    // pass runs. Two floated 50px children never wrap, so min-content width
-    // is the wider one: 50px.
+    // Two floated 50px children each fit a line of their own, so the
+    // min-content width is the wider one: 50px.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div style='display: flex; width: 75px; height: 75px'>\
@@ -187,11 +184,9 @@ fn flex_basis_min_content_shrinks_to_content() {
 #[test]
 fn width_max_content_ignores_specified_width() {
     // `flex-basis`, when not `auto`/`content`, is authoritative over a
-    // separately-set `width` on the same flex item (CSS Flexbox §9.2).
-    // Resolving `flex-basis: max-content` must use `SizingMode::ContentSize`
-    // (content only), not `InherentSize` (which would read the item's own
-    // `width: 300px` as its "inherent size" and return that unchanged instead
-    // of the true max-content width of its children: 50 + 50 = 100px).
+    // separately-set `width` on the same flex item (CSS Flexbox §9.2): the
+    // basis is the max-content width of the children, 50 + 50 = 100px, and the
+    // item's own `width: 300px` must not stand in for it.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div style='display: flex; width: 75px; height: 75px'>\
@@ -231,10 +226,8 @@ fn flex_item_own_height_does_not_inflate_its_content_size_suggestion() {
     // CSS Flexbox §4.5: a column flex item's own height must not influence its
     // content size suggestion, so the `height: 100%` child measures against an
     // indefinite basis (i.e. as `auto`) and the item keeps its 100px
-    // flex-basis. Taffy folds `size.height` into the percentage basis it hands
-    // children (`container_percentage_resolution_height`) even under
-    // `SizingMode::ContentSize`, which resolved the child against 200px and
-    // dragged the automatic minimum size — and the item — back up to 200.
+    // flex-basis. Resolving the child against the item's 200px instead drags
+    // the automatic minimum size, and with it the item, back up to 200.
     let (dom, _s, layout) = setup(
         "<body style='margin: 0'>\
          <div style='display: flex; flex-direction: column; width: 100px'>\
@@ -316,4 +309,47 @@ fn align_items_baseline_scroll_container_uses_bottom_margin_edge() {
         .y;
     assert_eq!(scroller_top, 0.0);
     assert_eq!(plain_top, 34.0);
+}
+
+#[test]
+fn wrap_reverse_overflow_is_scrollable_from_the_far_edge() {
+    // `wrap-reverse` stacks lines from the cross-end edge, so two 100px lines
+    // in a 50px box overflow *upwards* — and that overflow is the scrollable
+    // kind, as it is for `column-reverse` on the main axis.
+    for (flow, expected) in [
+        ("row wrap-reverse", (100.0, 200.0)),
+        ("column wrap-reverse", (200.0, 100.0)),
+    ] {
+        let html = format!(
+            "<body style='margin: 0'>\
+             <div id=box style='display: flex; flex-flow: {flow}; overflow: auto; \
+             width: 50px; height: 50px'>\
+             <div style='flex: none; width: 100px; height: 100px'></div>\
+             <div style='flex: none; width: 100px; height: 100px'></div></div></body>"
+        );
+        let (dom, _s, layout) = setup(&html);
+        let size = layout.scroll_size(find_by_id(&dom, "box")).unwrap();
+        assert_eq!(size, expected, "flex-flow: {flow}");
+    }
+}
+
+#[test]
+fn nested_column_flex_is_not_exponential() {
+    // Each level used to be measured twice per measurement of its parent, so
+    // sixty levels ran out the ten-second budget. The assertion is that the
+    // reflow in `setup` completes at all.
+    let html = format!(
+        "<body style='margin: 0'>{}<div id=leaf style='height: 7px'></div>{}</body>",
+        "<div style='display: flex; flex-direction: column'>".repeat(60),
+        "</div>".repeat(60)
+    );
+    let (dom, _s, layout) = setup(&html);
+    assert_eq!(
+        layout
+            .border_box(find_by_id(&dom, "leaf"))
+            .unwrap()
+            .size
+            .height,
+        7.0
+    );
 }

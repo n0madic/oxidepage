@@ -205,6 +205,42 @@ pub struct PositionedGlyph {
     pub y: f32,
 }
 
+/// The glyphs of one shaped run, placed: what a backend needs to find their
+/// outlines, and nothing about how they are painted.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PlacedGlyphs {
+    pub font: FontId,
+    pub size: f32,
+    /// Normalized variable-font coordinates (empty for static fonts).
+    pub normalized_coords: Vec<f32>,
+    pub glyphs: Vec<PositionedGlyph>,
+}
+
+/// The region a [`DisplayItem::PushTextClip`] clips to: the union of the glyph
+/// outlines and of the lines drawn under and through them.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct TextClip {
+    pub runs: Vec<PlacedGlyphs>,
+    /// Underlines and line-throughs.
+    pub bars: Vec<Rect>,
+}
+
+impl TextClip {
+    /// True when the region is certainly empty (nothing painted through it can
+    /// show). A run of spaces has glyphs without outlines, so a backend can
+    /// still find nothing to clip to.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.runs.is_empty() && self.bars.is_empty()
+    }
+
+    /// The glyphs held, over all runs.
+    #[must_use]
+    pub fn glyph_count(&self) -> usize {
+        self.runs.iter().map(|run| run.glyphs.len()).sum()
+    }
+}
+
 /// How an image fills its destination rect.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TileMode {
@@ -372,11 +408,16 @@ pub enum DisplayItem {
         /// Source text for golden review; ignored by rasterizers.
         debug_text: Option<String>,
     },
-    /// Push a rounded-rect clip (paired with [`DisplayItem::PopClip`]).
+    /// Push a rounded-rect clip (paired with [`DisplayItem::PopClip`]). An empty
+    /// rect hides everything up to its pop.
     PushClip {
         rect: Rect,
         radii: BorderRadii,
     },
+    /// Push a clip shaped like text (paired with [`DisplayItem::PopClip`] as
+    /// well): `background-clip: text`. Shared, because every layer of one
+    /// background is clipped to the same text.
+    PushTextClip(Arc<TextClip>),
     PopClip,
     /// Push an opacity/transform group (paired with [`DisplayItem::PopLayer`]).
     /// `transform` carries the element's CSS transform (ADR-0013 D2); backends

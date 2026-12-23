@@ -4,8 +4,8 @@
 //! through QuickJS's interrupt callback and therefore covers *only* the time a
 //! task spends in JavaScript. Layout runs in Rust, where nothing polls that
 //! callback, so a hostile document that makes the layout pass itself expensive
-//! (deeply nested intrinsic sizing, pathological float/line interactions, an
-//! overlarge `repeat(auto-fill, …)` grid) wedges the page thread with no way
+//! (deeply nested intrinsic sizing, pathological float/line interactions)
+//! wedges the page thread with no way
 //! back out.
 //!
 //! This module is the missing half. Its shape is copied from `ScriptBudget`
@@ -37,8 +37,8 @@ pub(crate) const STRIDE: u32 = 512;
 pub enum LayoutAborted {
     /// The flush outran its wall-clock budget.
     Deadline { limit: Duration },
-    /// A panic raised by the layout pass itself — today, taffy's own overflow
-    /// guards on an overlarge grid (ADR-0036 D5).
+    /// A panic raised by the layout pass itself: an assertion in taffy or
+    /// parley that a page's values managed to break.
     EnginePanic(String),
 }
 
@@ -170,8 +170,8 @@ pub fn catch<T>(f: impl FnOnce() -> T) -> Result<T, LayoutAborted> {
 /// panic".
 ///
 /// A foreign panic is **not** resumed: unwinding it further kills the page
-/// thread, and taffy's `u16` overflow guard on an overlarge grid
-/// (ADR-0036 D5) is precisely the panic this boundary exists to contain.
+/// thread, and an assertion in taffy or parley that a page's values managed to
+/// break is precisely the panic this boundary exists to contain.
 fn classify(payload: Box<dyn Any + Send>) -> LayoutAborted {
     match payload.downcast::<LayoutAborted>() {
         Ok(aborted) => *aborted,

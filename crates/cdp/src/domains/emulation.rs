@@ -197,9 +197,8 @@ fn set_emulated_media(connection: &Arc<Connection>, request: &Request) -> Comman
     // any *other* value is still refused rather than silently ignored.
     //
     // One caveat, recorded in ADR-0033's limits rather than hidden: stylo
-    // reports `prefers-reduced-motion` and `forced-colors` as *not matching* in
-    // `matchMedia`, so a driver that sets one of these and then asserts the
-    // query holds will disagree with the page. That is a pre-existing gap in
+    // reports `forced-colors` as *not matching* in `matchMedia`, so a driver
+    // that sets it and then asserts the query holds will disagree with the page. That is a pre-existing gap in
     // media-feature support, not something accepting the no-op introduces.
     for feature in &params.features {
         let honest = matches!(

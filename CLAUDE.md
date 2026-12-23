@@ -28,9 +28,9 @@ cargo test -p oxidepage-paint --features svg,webp
 
 # CI also runs these two, which nothing else covers:
 cargo audit                                    # RustSec gate over Cargo.lock
-cargo +1.89.0 check --workspace --all-targets  # the declared MSRV
+cargo +1.96.0 check --workspace --all-targets  # the declared MSRV
 
-# Size-optimized binary (16.5 MiB vs release's 23.4 MiB, <1% slower):
+# Size-optimized binary (17.0 MiB vs release's 24.3 MiB, <1% slower):
 cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
 ```
 
@@ -160,7 +160,7 @@ The cached display list is keyed on a `PaintStamp` (dom/style/element-scroll/ima
 
 **Reflow must never re-enter JS** — callers hold `RefCell` borrows on dom/style/layout.
 
-**Reflow can fail, and a failure throws the whole tree away** (ADR-0037). `LayoutEngine::reflow` returns `Result<(), LayoutAborted>`: a 10 s wall-clock deadline is polled on a stride (`layout::budget::checkpoint`, at taffy's `compute_box_layout` funnel and at every unbounded loop the crate owns), and a `catch_unwind` around the whole pass turns both a tripped deadline and a panic *inside* layout — taffy's `u16` grid guards — into that error instead of a dead page thread. There is no half-laid-out state to salvage, and that is exactly the unwind-safety argument: the box tree, the build snapshot and the success stamp are all discarded, so recovery is a full rebuild (the restyle set was already drained before the abort was possible). Adding a new unbounded loop in `layout` means adding a `checkpoint()`; adding one that can be reached from a `Drop` impl is a panic-during-unwind, i.e. an abort. `aborted_stamp` makes a retry at the same stamp fail fast, so a bad page burns one budget, not one per caller — and `set_budget` clears that gate when the limit *changes*, which is the only way a static document ever recovers from an abort. Upward the abort travels out-of-band — `Page::take_layout_abort()`, overwritten in full by every flush — because a geometry getter answers zeros (the `display: none` answer, never half a rectangle) and paint keeps the **previous** display list rather than caching a blank one. An artifact built from an aborted flush (screenshot, PDF, layout metrics, a CLI dump) must report the failure, not ship the empty result.
+**Reflow can fail, and a failure throws the whole tree away** (ADR-0037). `LayoutEngine::reflow` returns `Result<(), LayoutAborted>`: a 10 s wall-clock deadline is polled on a stride (`layout::budget::checkpoint`, at taffy's `compute_box_layout` funnel and at every unbounded loop the crate owns), and a `catch_unwind` around the whole pass turns both a tripped deadline and a panic *inside* layout — an assertion in taffy or parley — into that error instead of a dead page thread. There is no half-laid-out state to salvage, and that is exactly the unwind-safety argument: the box tree, the build snapshot and the success stamp are all discarded, so recovery is a full rebuild (the restyle set was already drained before the abort was possible). Adding a new unbounded loop in `layout` means adding a `checkpoint()`; adding one that can be reached from a `Drop` impl is a panic-during-unwind, i.e. an abort. `aborted_stamp` makes a retry at the same stamp fail fast, so a bad page burns one budget, not one per caller — and `set_budget` clears that gate when the limit *changes*, which is the only way a static document ever recovers from an abort. Upward the abort travels out-of-band — `Page::take_layout_abort()`, overwritten in full by every flush — because a geometry getter answers zeros (the `display: none` answer, never half a rectangle) and paint keeps the **previous** display list rather than caching a blank one. An artifact built from an aborted flush (screenshot, PDF, layout metrics, a CLI dump) must report the failure, not ship the empty result.
 
 **`unsafe` is denied workspace-wide.** `crates/dom/src/stylo.rs` is the single `#![allow(unsafe_code)]` module (stylo mutates through `&self`; soundness rests on interior mutability plus stylo's exclusive per-node access). A `NodeRef` is a pointer-sized handle valid only inside an `enter_active_tree` scope.
 
@@ -198,5 +198,5 @@ JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindi
 
 - **P6 "Absent beats fake":** APIs we do not implement are **not installed**. Feature detection must work. No always-failing stubs, no silent no-ops — deliberate, documented exceptions only.
 - **P7 "Conformance is automated":** correctness is measured against WPT, not against recollection of the spec.
-- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (stylo ↔ selectors/cssparser, stylo ↔ stylo_taffy ↔ taffy move in lockstep; rquickjs is pinned to `=0.12.0` for the nested-module `meta()` path). Read the comment before bumping.
+- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (stylo ↔ selectors/cssparser/html5ever ↔ `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the `rust-version` floor; rquickjs is pinned to `=0.12.0` for the nested-module `meta()` path). Read the comment before bumping.
 - Testing has no shared helper crate: tests that need HTTP hand-roll a loopback server on `127.0.0.1:0`. Net tests reach it via `ResourcePolicy::permissive_localhost()`; the default policy blocks private hosts, and **CI never touches the real internet**.

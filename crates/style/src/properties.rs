@@ -1,14 +1,9 @@
 //! CSS property enumeration and the CSSOM property-name ↔ IDL-attribute
 //! mapping (design doc §10, ADR-0005).
-//!
-//! `LonghandId`/`ShorthandId` are `#[repr(u16)]` with contiguous discriminants
-//! `0..N`, so we enumerate them by transmuting the index — the same trick stylo
-//! itself uses internally. Hence the scoped `unsafe` allow.
-#![allow(unsafe_code)]
 
 use std::sync::LazyLock;
 
-use style::properties::{LonghandId, PropertyId, ShorthandId, property_counts};
+use style::properties::{NonCustomPropertyId, PropertyId};
 
 /// Whether `name` names a property exposed to author content (enabled).
 fn is_enabled(name: &str) -> bool {
@@ -18,9 +13,9 @@ fn is_enabled(name: &str) -> bool {
 /// The enabled longhand names, sorted — a compile-time constant computed once
 /// (the indexed properties a computed `CSSStyleDeclaration` walks per read).
 static LONGHAND_NAMES_SORTED: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-    let mut names: Vec<&'static str> = (0..property_counts::LONGHANDS as u16)
-        // SAFETY: `LonghandId` is `#[repr(u16)]` with discriminants `0..LONGHANDS`.
-        .map(|i| unsafe { std::mem::transmute::<u16, LonghandId>(i) }.name())
+    let mut names: Vec<&'static str> = NonCustomPropertyId::iter()
+        .filter(|id| id.as_longhand().is_some())
+        .map(NonCustomPropertyId::name)
         .filter(|name| is_enabled(name))
         .collect();
     names.sort_unstable();
@@ -34,19 +29,17 @@ pub fn longhand_names_sorted() -> &'static [&'static str] {
     &LONGHAND_NAMES_SORTED
 }
 
-/// All enabled longhand and shorthand property names — the set for which
-/// `CSSStyleDeclaration` exposes camel-cased/dashed accessors.
+/// All enabled property names — longhands, shorthands and the legacy name
+/// aliases of both (`word-wrap`, `font-stretch`, `-webkit-border-radius`) — the
+/// set for which `CSSStyleDeclaration` exposes camel-cased/dashed accessors.
+///
+/// The `-moz-` aliases parse in a sheet but get no accessor: only Gecko has
+/// them, and `'MozTransform' in style` is how pages tell it apart.
 #[must_use]
 pub fn supported_property_names() -> Vec<&'static str> {
-    let longhands = (0..property_counts::LONGHANDS as u16)
-        // SAFETY: `LonghandId` is `#[repr(u16)]` with discriminants `0..LONGHANDS`.
-        .map(|i| unsafe { std::mem::transmute::<u16, LonghandId>(i) }.name());
-    let shorthands = (0..property_counts::SHORTHANDS as u16)
-        // SAFETY: `ShorthandId` is `#[repr(u16)]` with discriminants `0..SHORTHANDS`.
-        .map(|i| unsafe { std::mem::transmute::<u16, ShorthandId>(i) }.name());
-    longhands
-        .chain(shorthands)
-        .filter(|name| is_enabled(name))
+    NonCustomPropertyId::iter()
+        .map(NonCustomPropertyId::name)
+        .filter(|name| !name.starts_with("-moz-") && is_enabled(name))
         .collect()
 }
 
@@ -111,5 +104,8 @@ mod tests {
         let all = supported_property_names();
         assert!(all.contains(&"display"));
         assert!(all.contains(&"margin"), "shorthands are included");
+        assert!(all.contains(&"font-stretch"), "aliases are included");
+        assert!(!longhands.contains(&"font-stretch"), "but are no longhand");
+        assert!(!all.iter().any(|name| name.starts_with("-moz-")));
     }
 }

@@ -29,7 +29,7 @@
 use std::cell::RefCell;
 
 use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
+    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation, StyleSheetParser,
     Token,
 };
@@ -200,8 +200,7 @@ pub fn set_extras(rule: &ServoArc<Locked<PageRule>>, extras: PageExtras) {
 // === Values ===
 
 /// A non-negative absolute or font-relative length, in CSS px.
-fn parse_length<'i>(input: &mut Parser<'i, '_>) -> Result<(f32, String), ParseError<'i, ()>> {
-    let location = input.current_source_location();
+fn parse_length(input: &mut Parser<'_>) -> Result<(f32, String), ParseError<()>> {
     let (px, text) = match *input.next()? {
         Token::Dimension {
             value, ref unit, ..
@@ -216,26 +215,25 @@ fn parse_length<'i>(input: &mut Parser<'i, '_>) -> Result<(f32, String), ParseEr
                 "pt" => PX_PER_IN / 72.0,
                 "pc" => PX_PER_IN / 6.0,
                 "em" | "rem" => PX_PER_EM,
-                _ => return Err(location.new_custom_error(())),
+                _ => return Err(ParseError::custom(())),
             };
             (value * factor, format!("{value}{unit}"))
         }
         Token::Number { value: 0.0, .. } => (0.0, "0px".to_owned()),
-        _ => return Err(location.new_custom_error(())),
+        _ => return Err(ParseError::custom(())),
     };
     if px < 0.0 {
-        return Err(location.new_custom_error(()));
+        return Err(ParseError::custom(()));
     }
     Ok((px, text))
 }
 
-fn parse_orientation<'i>(input: &mut Parser<'i, '_>) -> Result<Orientation, ParseError<'i, ()>> {
-    let location = input.current_source_location();
+fn parse_orientation(input: &mut Parser<'_>) -> Result<Orientation, ParseError<()>> {
     let ident = input.expect_ident()?;
     match ident.to_ascii_lowercase().as_str() {
         "portrait" => Ok(Orientation::Portrait),
         "landscape" => Ok(Orientation::Landscape),
-        _ => Err(location.new_custom_error(())),
+        _ => Err(ParseError::custom(())),
     }
 }
 
@@ -248,9 +246,7 @@ fn orientation_keyword(orientation: Orientation) -> &'static str {
 
 /// css-page-3 `size`: `<length [0,∞]>{1,2} | auto | [ <page-size> ||
 /// [ portrait | landscape ] ]`, with its canonical serialization.
-fn parse_size_value<'i>(
-    input: &mut Parser<'i, '_>,
-) -> Result<(PageSize, String), ParseError<'i, ()>> {
+fn parse_size_value(input: &mut Parser<'_>) -> Result<(PageSize, String), ParseError<()>> {
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok((PageSize::Auto, "auto".to_owned()));
     }
@@ -269,10 +265,9 @@ fn parse_size_value<'i>(
             ),
         });
     }
-    let named = |i: &mut Parser<'i, '_>| -> Result<NamedSize, ParseError<'i, ()>> {
-        let location = i.current_source_location();
+    let named = |i: &mut Parser<'_>| -> Result<NamedSize, ParseError<()>> {
         let ident = i.expect_ident()?;
-        NamedSize::from_ident(ident).ok_or_else(|| location.new_custom_error(()))
+        NamedSize::from_ident(ident).ok_or_else(|| ParseError::custom(()))
     };
     let mut size = None;
     let mut orientation = None;
@@ -301,15 +296,14 @@ fn parse_size_value<'i>(
             Ok((PageSize::Named { size, orientation }, text))
         }
         (None, Some(o)) => Ok((PageSize::Orientation(o), orientation_keyword(o).to_owned())),
-        (None, None) => Err(input.new_custom_error(())),
+        (None, None) => Err(ParseError::custom(())),
     }
 }
 
 /// Parses a `size` value from text (`CSSStyleDeclaration.setProperty`).
 #[must_use]
 pub fn parse_size(text: &str) -> Option<(PageSize, String)> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     parser.parse_entirely(parse_size_value).ok()
 }
 
@@ -341,15 +335,13 @@ fn page_context(url_data: &UrlExtraData) -> ParserContext<'_> {
 #[must_use]
 pub fn parse_selectors(text: &str, url_data: &UrlExtraData) -> Option<PageSelectors> {
     let context = page_context(url_data);
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
-    parse_prelude(&context, &mut parser).ok()
+    parse_prelude(&context, &mut Parser::new(text)).ok()
 }
 
-fn parse_prelude<'i>(
+fn parse_prelude(
     context: &ParserContext<'_>,
-    input: &mut Parser<'i, '_>,
-) -> Result<PageSelectors, ParseError<'i, ()>> {
+    input: &mut Parser<'_>,
+) -> Result<PageSelectors, ParseError<()>> {
     if input.is_exhausted() {
         return Ok(PageSelectors::default());
     }
@@ -368,12 +360,12 @@ impl<'i> DeclarationParser<'i> for SizeScan {
     type Declaration = ();
     type Error = ();
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _start: &ParserState,
-    ) -> Result<(), ParseError<'i, ()>> {
+    ) -> Result<(), ParseError<()>> {
         if !is_side_descriptor(&name) {
             // Not ours: skip it, stylo has already read it.
             while input.next().is_ok() {}
@@ -422,9 +414,9 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for SizeScan {
 
 /// Parses a `@page` body: stylo reads every property it knows into the block,
 /// then a second pass over the same tokens picks out `size`.
-fn parse_body<'i>(
-    context: &ParserContext<'_>,
-    input: &mut Parser<'i, '_>,
+fn parse_body(
+    context: &mut ParserContext<'_>,
+    input: &mut Parser<'_>,
 ) -> (PropertyDeclarationBlock, PageExtras) {
     let start = input.state();
     let block = parse_property_declaration_list(context, input, &[]);
@@ -451,7 +443,7 @@ struct Found {
 /// Walks a rule list, recording every `@page` and descending into the group
 /// rules stylo keeps a nested list for.
 struct Scanner<'a, 'b> {
-    context: &'a ParserContext<'b>,
+    context: &'a mut ParserContext<'b>,
     path: Vec<SourceLocation>,
     found: Vec<Found>,
 }
@@ -480,11 +472,11 @@ impl<'i> AtRuleParser<'i> for Scanner<'_, '_> {
     type AtRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Prelude, ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude, ParseError<()>> {
         if name.eq_ignore_ascii_case("page") {
             return parse_prelude(self.context, input).map(Prelude::Page);
         }
@@ -492,7 +484,7 @@ impl<'i> AtRuleParser<'i> for Scanner<'_, '_> {
         if is_group_rule(&name) {
             Ok(Prelude::Group)
         } else {
-            Err(input.new_custom_error(()))
+            Err(ParseError::custom(()))
         }
     }
 
@@ -500,12 +492,12 @@ impl<'i> AtRuleParser<'i> for Scanner<'_, '_> {
         Err(())
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         prelude: Prelude,
         start: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         let location = start.source_location();
         match prelude {
             Prelude::Page(selectors) => {
@@ -535,17 +527,17 @@ impl<'i> QualifiedRuleParser<'i> for Scanner<'_, '_> {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(&mut self, input: &mut Parser<'i, 't>) -> Result<(), ParseError<'i, ()>> {
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<(), ParseError<()>> {
         while input.next().is_ok() {}
         Ok(())
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         _: (),
         _: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         // A style rule's body: a `@page` nested in one is invalid.
         while input.next().is_ok() {}
         Ok(())
@@ -619,15 +611,14 @@ pub fn splice_into(
     if !contains_page_keyword(css) {
         return;
     }
-    let context = page_context(url_data);
+    let mut context = page_context(url_data);
     let mut scanner = Scanner {
-        context: &context,
+        context: &mut context,
         path: Vec::new(),
         found: Vec::new(),
     };
     {
-        let mut input = ParserInput::new(css);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(css);
         for item in StyleSheetParser::new(&mut parser, &mut scanner) {
             let _ = item;
         }
@@ -693,14 +684,13 @@ pub fn parse_rule(lock: &SharedRwLock, text: &str, url_data: &UrlExtraData) -> O
     {
         return None;
     }
-    let context = page_context(url_data);
+    let mut context = page_context(url_data);
     let mut scanner = Scanner {
-        context: &context,
+        context: &mut context,
         path: Vec::new(),
         found: Vec::new(),
     };
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     let mut count = 0;
     for item in StyleSheetParser::new(&mut parser, &mut scanner) {
         count += 1;
@@ -820,8 +810,7 @@ pub struct PageStyle {
 }
 
 fn parse_margin(text: &str) -> Option<MarginValue> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     parser
         .parse_entirely(|input| {
             if let Ok(p) = input.try_parse(|i| i.expect_percentage()) {
@@ -904,10 +893,7 @@ pub fn decl_set_css_text(
     let Some(page) = page_of(rule) else {
         return false;
     };
-    let context = page_context(url_data);
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
-    let (block, extras) = parse_body(&context, &mut parser);
+    let (block, extras) = parse_body(&mut page_context(url_data), &mut Parser::new(text));
     {
         let mut write = lock.write();
         let block_lock = page.write_with(&mut write).block.clone();

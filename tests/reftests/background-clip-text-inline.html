@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="match" href="background-clip-text-inline-ref.html">
+<style>
+  body { margin: 0; font: 20px/40px Ahem }
+  span { background-clip: text; color: transparent }
+</style></head>
+<body>
+  <!-- One gradient over both lines joined end to end: 40px + 40px. -->
+  <div>X<span style="background-image: linear-gradient(90deg, red 50%, blue 50%)">XX<br>XX</span>X</div>
+  <!-- An inner background over an outer one. -->
+  <div><span style="background-color: red">X<span style="background-color: green">X</span>X</span></div>
+</body></html>

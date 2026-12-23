@@ -14,7 +14,12 @@
 //!   is expressed in surface-local coordinates.
 //! * Hard caps on layer and per-surface clip nesting depth. Past the cap the
 //!   layer / clip effect is skipped (drawn without it) rather than allocated,
-//!   which degrades gracefully instead of exhausting memory.
+//!   which degrades gracefully instead of exhausting memory. A text clip is the
+//!   exception: drawn without it, a background is a slab over the text it was
+//!   meant to fill, so its content is skipped instead.
+//!
+//! A clip that leaves no pixel visible allocates nothing either: painting is
+//! suppressed until it is popped.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,12 +27,13 @@ use std::rc::Rc;
 use oxidepage_base::{Rect, Transform2D};
 use oxidepage_paint::{
     BorderEdge, BorderRadii, Brush, Color as PaintColor, DecodedImage, DisplayItem, DisplayList,
-    FontId, ImageData, ImageId, PositionedGlyph, ResourceTable, TileMode, border_edge_quads,
-    uniform_border_geometry,
+    FontId, ImageData, ImageId, PositionedGlyph, ResourceTable, TextClip, TileMode,
+    border_edge_quads, emit_text_clip_bars, uniform_border_geometry,
 };
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Pattern,
-    Pixmap, PixmapPaint, Point, RadialGradient, Shader, SpreadMode, Transform,
+    Color, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
+    PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Shader, SpreadMode,
+    Transform,
 };
 
 use crate::glyphs::GlyphCache;
@@ -127,6 +133,17 @@ struct Clip {
     bytes: usize,
 }
 
+/// What a display-list clip push did, so its pop undoes exactly that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipMarker {
+    /// Pushed a mask onto the surface.
+    Masked,
+    /// Nothing: past a cap, the content is drawn without this clip.
+    Skipped,
+    /// Suppressed painting, because nothing inside can be visible.
+    Suppressed,
+}
+
 /// A draw surface: the base canvas or an opacity layer. Layers are sized to a
 /// sub-rect of the canvas and remember their device `origin` so drawing can be
 /// expressed in surface-local coordinates.
@@ -137,10 +154,9 @@ struct Surface {
     origin_y: u32,
     /// Accumulated clip stack (real masks only); `clips.last()` is in effect.
     clips: Vec<Clip>,
-    /// One marker per display-list `PushClip` on this surface: `true` if it
-    /// pushed a real clip, `false` if it was skipped (depth cap / alloc
-    /// failure). Keeps `PopClip` balanced without re-deriving which clip to pop.
-    clip_markers: Vec<bool>,
+    /// One marker per display-list clip push on this surface. Keeps `PopClip`
+    /// balanced without re-deriving which clip to pop.
+    clip_markers: Vec<ClipMarker>,
     /// Opacity to composite this layer with (`1.0` for the base surface).
     opacity: f32,
     /// Bytes this layer's own pixmap charged to the effect budget (0 for the
@@ -187,6 +203,9 @@ pub(crate) struct Canvas {
     /// by the `PushViewportAnchor` / `PopViewportAnchor` markers. While non-zero
     /// the document scroll is suppressed, pinning the content to the viewport.
     viewport_anchor: u32,
+    /// Nesting depth of clips that leave nothing visible. While non-zero no item
+    /// paints.
+    suppressed: u32,
     /// Device pixel ratio as a scalar (for image tiling extents / bounds math).
     dpr: f32,
     /// Bytes currently held by layer pixmaps and clip masks, against
@@ -238,6 +257,7 @@ impl Canvas {
             ctm_stack: Vec::new(),
             scroll,
             viewport_anchor: 0,
+            suppressed: 0,
             dpr: scale,
             effect_bytes: 0,
             glyph_cache: GlyphCache::default(),
@@ -348,10 +368,27 @@ impl Canvas {
     }
 
     fn exec(&mut self, item: &DisplayItem, resources: &ResourceTable) {
+        let paints = matches!(
+            item,
+            DisplayItem::Fill { .. }
+                | DisplayItem::Border { .. }
+                | DisplayItem::GlyphRun { .. }
+                | DisplayItem::Image { .. }
+        );
+        if paints && self.suppressed > 0 {
+            return;
+        }
         match item {
             DisplayItem::Fill { rect, radii, brush } => self.fill(*rect, radii, brush),
             DisplayItem::Border { rect, radii, edges } => self.border(*rect, radii, edges),
-            DisplayItem::PushClip { rect, radii } => self.push_clip(*rect, radii),
+            DisplayItem::PushClip { rect, radii } => {
+                let path = path::rounded_rect(*rect, radii);
+                self.push_clip(path.as_ref(), ClipMarker::Skipped);
+            }
+            DisplayItem::PushTextClip(clip) => {
+                let path = self.text_clip_path(resources, clip);
+                self.push_clip(path.as_ref(), ClipMarker::Suppressed);
+            }
             DisplayItem::PopClip => self.pop_clip(),
             DisplayItem::PushLayer { opacity, transform } => self.push_layer(*opacity, *transform),
             DisplayItem::PopLayer => self.pop_layer(),
@@ -497,10 +534,10 @@ impl Canvas {
     }
 
     /// Builds a clip mask for the current surface: the current active clip (or a
-    /// full-surface mask if none), intersected with the rounded `rect`. `None`
-    /// only when the mask cannot be allocated (finding L3), so callers skip the
-    /// clip gracefully. Shared by [`Self::push_clip`] and [`Self::image_clip`].
-    fn build_clip_mask(&self, rect: Rect, radii: &BorderRadii) -> Option<Mask> {
+    /// full-surface mask if none), intersected with `path`. `None` only when the
+    /// mask cannot be allocated (finding L3), so callers skip the clip
+    /// gracefully. Shared by [`Self::push_clip`] and [`Self::image_clip`].
+    fn build_clip_mask(&self, path: &Path) -> Option<Mask> {
         let surf = self.surfaces.last()?;
         let (w, h) = (surf.pixmap.width(), surf.pixmap.height());
         let mut mask = match surf.clips.last() {
@@ -517,9 +554,7 @@ impl Canvas {
                 m
             }
         };
-        if let Some(p) = path::rounded_rect(rect, radii) {
-            mask.intersect_path(&p, FillRule::Winding, true, self.draw_transform());
-        }
+        mask.intersect_path(path, FillRule::Winding, true, self.draw_transform());
         Some(mask)
     }
 
@@ -529,7 +564,7 @@ impl Canvas {
         if radii.is_zero() {
             return self.top_clip();
         }
-        self.build_clip_mask(dst, radii)
+        self.build_clip_mask(&path::rounded_rect(dst, radii)?)
     }
 
     fn glyph_run(
@@ -692,12 +727,51 @@ impl Canvas {
         }
     }
 
-    fn push_clip(&mut self, rect: Rect, radii: &BorderRadii) {
-        // Depth cap: past it, ignore the clip but record the push so the
-        // matching PopClip stays balanced.
+    /// The outline of a text clip: its glyphs and bars as one path, so that the
+    /// union of them is what stays visible. `None` when nothing in it has an
+    /// outline (spaces, bitmap glyphs).
+    fn text_clip_path(&mut self, resources: &ResourceTable, clip: &TextClip) -> Option<Path> {
+        let mut sink = path::PathBuilderSink(PathBuilder::new());
+        for run in &clip.runs {
+            for g in &run.glyphs {
+                let placed = self
+                    .glyph_cache
+                    .glyph_path(resources, run.font, g.id, run.size, &run.normalized_coords)
+                    .and_then(|path| {
+                        Path::clone(&path).transform(Transform::from_translate(g.x, g.y))
+                    });
+                if let Some(placed) = placed {
+                    sink.0.push_path(&placed);
+                }
+            }
+        }
+        emit_text_clip_bars(&mut sink, &clip.bars);
+        sink.0.finish()
+    }
+
+    /// Enters a clip to `path` (`None` is the empty one). `refused` is what to do
+    /// when a cap or the allocator denies it a mask.
+    fn push_clip(&mut self, path: Option<&Path>, refused: ClipMarker) {
+        let marker = self.enter_clip(path).unwrap_or(refused);
+        if marker == ClipMarker::Suppressed {
+            self.suppressed += 1;
+        }
+        self.top().clip_markers.push(marker);
+    }
+
+    /// Pushes the mask for a clip to `path`, or reports that it leaves nothing
+    /// visible. `None` when it is refused.
+    fn enter_clip(&mut self, path: Option<&Path>) -> Option<ClipMarker> {
+        let bounds = path.map(|path| {
+            let b = path.bounds();
+            self.new_clip_bounds(Rect::from_xywh(b.x(), b.y(), b.width(), b.height()))
+        });
+        let (Some(path), Some(bounds)) = (path, bounds.filter(|b| b.w > 0 && b.h > 0)) else {
+            return Some(ClipMarker::Suppressed);
+        };
+        // Depth cap.
         if self.top().clips.len() >= MAX_CLIP_DEPTH {
-            self.top().clip_markers.push(false);
-            return;
+            return None;
         }
         // Each mask is surface-sized (1 byte/px). Skip the clip if allocating
         // its mask would push live effect memory past the aggregate budget.
@@ -705,34 +779,29 @@ impl Canvas {
         let mask_bytes =
             (surf.pixmap.width() as usize).saturating_mul(surf.pixmap.height() as usize);
         if !self.reserve_effect_bytes(mask_bytes) {
-            self.top().clip_markers.push(false);
-            return;
+            return None;
         }
-        let bounds = self.new_clip_bounds(rect);
-        match self.build_clip_mask(rect, radii) {
-            Some(mask) => {
-                let surf = self.top();
-                surf.clips.push(Clip {
-                    mask,
-                    bounds,
-                    bytes: mask_bytes,
-                });
-                surf.clip_markers.push(true);
-            }
-            None => {
-                self.effect_bytes = self.effect_bytes.saturating_sub(mask_bytes);
-                self.top().clip_markers.push(false);
-            }
-        }
+        let Some(mask) = self.build_clip_mask(path) else {
+            self.effect_bytes = self.effect_bytes.saturating_sub(mask_bytes);
+            return None;
+        };
+        self.top().clips.push(Clip {
+            mask,
+            bounds,
+            bytes: mask_bytes,
+        });
+        Some(ClipMarker::Masked)
     }
 
     fn pop_clip(&mut self) {
         let surf = self.top();
-        if let Some(true) = surf.clip_markers.pop()
-            && let Some(clip) = surf.clips.pop()
-        {
-            let bytes = clip.bytes;
-            self.effect_bytes = self.effect_bytes.saturating_sub(bytes);
+        match surf.clip_markers.pop() {
+            Some(ClipMarker::Masked) => {
+                let bytes = surf.clips.pop().map_or(0, |clip| clip.bytes);
+                self.effect_bytes = self.effect_bytes.saturating_sub(bytes);
+            }
+            Some(ClipMarker::Suppressed) => self.suppressed = self.suppressed.saturating_sub(1),
+            Some(ClipMarker::Skipped) | None => {}
         }
     }
 
@@ -791,7 +860,7 @@ impl Canvas {
         if transform != Transform2D::IDENTITY {
             self.ctm = self.ctm.pre_concat(skia_transform(transform));
         }
-        if opacity >= 1.0 {
+        if opacity >= 1.0 || self.suppressed > 0 {
             self.layer_markers.push(false);
             return;
         }
@@ -1049,6 +1118,47 @@ mod tests {
         }
     }
 
+    fn push_rect_clip(canvas: &mut Canvas, rect: Rect) {
+        let item = DisplayItem::PushClip {
+            rect,
+            radii: BorderRadii::ZERO,
+        };
+        canvas.exec(&item, &ResourceTable::default());
+    }
+
+    /// Past the effect budget an ordinary clip is ignored, but a background
+    /// drawn without its text clip would be a slab over the text.
+    #[test]
+    fn a_refused_text_clip_hides_its_content() {
+        let mut canvas = Canvas::new(20, 20, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
+            .expect("canvas");
+        let resources = ResourceTable::default();
+        let whole = Rect::from_xywh(0.0, 0.0, 20.0, 20.0);
+        let fill = |color| DisplayItem::Fill {
+            rect: whole,
+            radii: BorderRadii::ZERO,
+            brush: Brush::Solid(color),
+        };
+        let text = DisplayItem::PushTextClip(std::sync::Arc::new(TextClip {
+            runs: Vec::new(),
+            bars: vec![whole],
+        }));
+        canvas.effect_bytes = MAX_EFFECT_BYTES;
+
+        canvas.exec(&text, &resources);
+        canvas.exec(&fill(PaintColor::rgb(255, 0, 0)), &resources);
+        canvas.exec(&DisplayItem::PopClip, &resources);
+        assert_eq!(canvas.surfaces[0].pixmap.data()[..4], [255; 4], "hidden");
+
+        push_rect_clip(&mut canvas, whole);
+        canvas.exec(&fill(PaintColor::rgb(0, 0, 255)), &resources);
+        assert_eq!(
+            canvas.surfaces[0].pixmap.data()[..4],
+            [0, 0, 255, 255],
+            "painting resumes after the pop, and a refused rect clip is ignored"
+        );
+    }
+
     /// A clip then a layer: the layer pixmap is sized to the clip sub-rect, not
     /// the whole canvas (finding H1 — the core memory bound).
     #[test]
@@ -1061,7 +1171,7 @@ mod tests {
             oxidepage_base::Point::ZERO,
         )
         .expect("canvas");
-        canvas.push_clip(Rect::from_xywh(10.0, 20.0, 40.0, 30.0), &BorderRadii::ZERO);
+        push_rect_clip(&mut canvas, Rect::from_xywh(10.0, 20.0, 40.0, 30.0));
         canvas.push_layer(0.5, Transform2D::IDENTITY);
         let layer = canvas.surfaces.last().expect("layer surface");
         assert_eq!(
@@ -1100,7 +1210,7 @@ mod tests {
         let mut canvas = Canvas::new(64, 64, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
             .expect("canvas");
         for _ in 0..(MAX_CLIP_DEPTH + 50) {
-            canvas.push_clip(Rect::from_xywh(0.0, 0.0, 32.0, 32.0), &BorderRadii::ZERO);
+            push_rect_clip(&mut canvas, Rect::from_xywh(0.0, 0.0, 32.0, 32.0));
         }
         assert_eq!(
             canvas.surfaces[0].clips.len(),

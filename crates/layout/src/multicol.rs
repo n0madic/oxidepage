@@ -74,8 +74,8 @@ pub struct ColumnRange {
 /// a percentage resolves against its content inline size, neither of which is
 /// known at construction time.
 ///
-/// Read from stylo rather than from `taffy::Style::gap` on purpose: `stylo_taffy`
-/// maps `normal` to `0px`, which is right for flex/grid and wrong here.
+/// Read from stylo rather than from `taffy::Style::gap` on purpose: the
+/// conversion maps `normal` to `0px`, which is right for flex/grid and wrong here.
 #[derive(Clone, Debug)]
 pub(crate) enum ColumnGap {
     Normal,
@@ -277,7 +277,10 @@ pub(crate) fn break_opportunities(tree: &LayoutTree, flow: BoxId, rounded: bool)
     fn is_breakable(b: &LayoutBox) -> bool {
         b.multicol.is_none()
             && !matches!(b.kind, BoxKind::Replaced | BoxKind::TableRoot)
-            && b.style.display == taffy::Display::Block
+            && matches!(
+                b.style.display,
+                taffy::Display::Block | taffy::Display::FlowRoot
+            )
             && b.style.overflow.x == Overflow::Visible
             && b.style.overflow.y == Overflow::Visible
     }
@@ -582,6 +585,10 @@ impl LayoutTree {
                     width: Some(width),
                     height: None,
                 },
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
                 parent_size: Size {
                     width: Some(width),
                     height: None,
@@ -609,7 +616,7 @@ impl LayoutTree {
                     width,
                     height: flow_height,
                 },
-                content_size: flow_output.content_size,
+                scrollable_overflow_rect: flow_output.scrollable_overflow_rect,
                 scrollbar_size: Size::ZERO,
                 border: taffy::Rect::ZERO,
                 padding: taffy::Rect::ZERO,
@@ -657,18 +664,20 @@ impl LayoutTree {
         LayoutOutput {
             size,
             // The flow is taller than the box by construction; letting that reach
-            // `content_size` would report the un-columnized height as scrollable
+            // the output would report the un-columnized height as scrollable
             // overflow (the same cap `BoxKind::TableRoot` applies).
-            content_size: size,
-            first_baselines: Point {
-                x: None,
-                y: flow_output.first_baselines.y.map(|b| b + inset.top),
-            },
+            scrollable_overflow_rect: crate::taffy_impl::overflow_within(size),
+            baselines: taffy::Baselines::from_first(
+                flow_output.baselines.first.map(|b| b + inset.top),
+            ),
             // A multicol container establishes a formatting context: nothing
             // collapses through it.
             top_margin: CollapsibleMarginSet::ZERO,
             bottom_margin: CollapsibleMarginSet::ZERO,
             margins_can_collapse_through: false,
+            // Every out-of-flow descendant is the flow box's (ADR-0016).
+            oof_candidates: taffy::OofCandidates::NONE,
+            oof_positioning_area: None,
         }
     }
 
@@ -690,6 +699,10 @@ impl LayoutTree {
                     sizing_mode: SizingMode::InherentSize,
                     axis: RequestedAxis::Horizontal,
                     known_dimensions: Size::NONE,
+                    known_dimensions_are_definite: Size {
+                        width: true,
+                        height: true,
+                    },
                     parent_size: Size::NONE,
                     available_space: Size {
                         width: space,

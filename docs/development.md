@@ -44,18 +44,17 @@ cargo bench -p oxidepage-page --bench geometry_rmw
 cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
 ```
 
-16.5 MiB vs. release's 23.4 MiB (macOS/arm64, measured 2026-08-21 — a
+17.0 MiB vs. release's 24.3 MiB (macOS/arm64, measured 2026-12-23 — a
 snapshot that drifts up with every dependency), for well under 1% wall-clock
 cost; build time roughly triples. The `min-size` profile keeps `opt-level = 3` and
 `panic = "unwind"` **on purpose**, and the reasons are load-bearing — read
 the comment above the profile in `Cargo.toml` before touching it. In short: a
 whole-binary `opt-level = "s"` measured **2x slower** end-to-end (the engine
 is compute-bound in raster/shaping/cascade/JS), and `panic = "abort"` would
-defeat *three* `catch_unwind` trust boundaries — `layout::webfont` around a
-hostile web font (ADR-0008 D1), `layout::construct::to_taffy_style_guarded`
-around `stylo_taffy`'s grid narrowings (ADR-0036), and the whole layout pass
-(ADR-0037) — turning a hostile font, a hostile grid declaration or a taffy
-panic into a remote process kill. Per-crate `opt-level = "s"` entries are
+defeat *two* `catch_unwind` trust boundaries — `layout::webfont` around a
+hostile web font (ADR-0008 D1) and the whole layout pass (ADR-0037) — turning
+a hostile font, a hostile grid declaration or a taffy panic into a remote
+process kill. Per-crate `opt-level = "s"` entries are
 each measured, not guessed.
 
 ## Regenerating WebIDL bindings
@@ -147,9 +146,10 @@ install.
 - **Conformance is automated.** Correctness is measured against WPT, not
   against recollection of the spec — see [`testing.md`](testing.md).
 - Deps in `[workspace.dependencies]` (root `Cargo.toml`) carry comments
-  explaining every pinned version (stylo ↔ selectors/cssparser, stylo ↔
-  stylo_taffy ↔ taffy move in lockstep; rquickjs is pinned for the
-  nested-module `meta()` path). Read the comment before bumping.
+  explaining every pinned version (stylo ↔ selectors/cssparser/html5ever ↔
+  `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the
+  `rust-version` floor; rquickjs is pinned for the nested-module `meta()`
+  path). Read the comment before bumping.
 - Testing has no shared helper crate: tests that need HTTP hand-roll a
   loopback server on `127.0.0.1:0`. Net tests reach it via
   `ResourcePolicy::permissive_localhost()`; the default policy blocks

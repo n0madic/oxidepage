@@ -380,10 +380,9 @@ impl LayoutEngine {
         // walk. Guards the two passes below alike.
         let _budget = crate::budget::arm(self.budget_limit);
 
-        // The unwind-safety argument this boundary owns (ADR-0037 D3): the two
-        // that exist already (`webfont::decode_caught`,
-        // `construct::to_taffy_style_guarded`) wrap a *pure function of a
-        // borrowed input*, and this one plainly does not — it mutates the box
+        // The unwind-safety argument this boundary owns (ADR-0037 D3): the one
+        // that existed already (`webfont::decode_caught`) wraps a *pure
+        // function of a borrowed input*, and this one plainly does not — it mutates the box
         // tree, the build snapshot, and the style latches `taffy_impl` toggles
         // around a child compute. The argument is instead that **every**
         // mutated thing is discarded wholesale on the error path below, so
@@ -447,8 +446,6 @@ impl LayoutEngine {
             };
             self.tree.reset_post_layout_offsets();
             taffy::compute_root_layout(&mut self.tree, root.into(), available_space);
-            self.tree.apply_relative_float_offsets();
-            self.tree.apply_absolute_auto_margins();
             restore_static_positions(&mut self.tree);
             // Outside list markers are placed by hand, after the flow they sit
             // outside of is final and before rounding folds it into
@@ -526,8 +523,8 @@ impl LayoutEngine {
             .and_then(|b| self.tree.box_(b).dom_node)
             .and_then(|n| dom.primary_style(n))
             .map(|style| taffy::Point {
-                x: stylo_taffy::convert::overflow(style.clone_overflow_x()),
-                y: stylo_taffy::convert::overflow(style.clone_overflow_y()),
+                x: stylo_taffy::convert::overflow(*style.get_overflow_x()),
+                y: stylo_taffy::convert::overflow(*style.get_overflow_y()),
             });
         let visible = taffy::Overflow::Visible;
         // The viewport's own overflow, per axis.
@@ -675,9 +672,9 @@ impl LayoutEngine {
             }
 
             // Construction-relevant property changes force a rebuild.
-            if old_style.clone_display() != new_style.clone_display()
-                || old_style.clone_position() != new_style.clone_position()
-                || old_style.clone_float() != new_style.clone_float()
+            if *old_style.get_display() != *new_style.get_display()
+                || *old_style.get_box().get_position() != *new_style.get_box().get_position()
+                || *old_style.get_float() != *new_style.get_float()
             {
                 return false;
             }
@@ -688,7 +685,7 @@ impl LayoutEngine {
             // rebuild. A patch refreshes `LayoutBox::order` but never
             // re-sorts the parent's `children`, so a changed value would
             // silently stay in its old position.
-            if old_style.clone_order() != new_style.clone_order() {
+            if *old_style.get_order() != *new_style.get_order() {
                 return false;
             }
 
@@ -709,9 +706,9 @@ impl LayoutEngine {
             let was_multicol = crate::multicol::is_multicol(old_style);
             if was_multicol != crate::multicol::is_multicol(&new_style)
                 || (was_multicol
-                    && (old_style.clone_column_count() != new_style.clone_column_count()
-                        || old_style.clone_column_width() != new_style.clone_column_width()
-                        || old_style.clone_column_gap() != new_style.clone_column_gap()))
+                    && (*old_style.get_column_count() != *new_style.get_column_count()
+                        || *old_style.get_column_width() != *new_style.get_column_width()
+                        || *old_style.get_column_gap() != *new_style.get_column_gap()))
             {
                 return false;
             }
@@ -800,8 +797,8 @@ impl LayoutEngine {
         // patched box and its ancestor chain (clean subtrees keep theirs).
         for (snap_index, box_id, new_style) in patches {
             if let Some(box_id) = box_id {
-                let new_taffy = taffy_style_for(&new_style);
                 let layout_box = self.tree.box_mut(box_id);
+                let new_taffy = layout_box.adjust_style(taffy_style_for(&new_style));
                 // Paint-only changes (color, …) produce a fresh computed
                 // style with an identical taffy translation: keep the caches
                 // and skip the relayout entirely.
@@ -845,8 +842,9 @@ impl LayoutEngine {
             BoxKind::Block => match b.style.display {
                 taffy::Display::Flex => "FLEX",
                 taffy::Display::Grid => "GRID",
+                taffy::Display::GridLanes => "GRID-LANES",
                 taffy::Display::None => "NONE",
-                taffy::Display::Block => "BLOCK",
+                taffy::Display::Block | taffy::Display::FlowRoot => "BLOCK",
             },
             BoxKind::InlineRoot => "INLINE",
             BoxKind::AnonymousBlock => "ANON",

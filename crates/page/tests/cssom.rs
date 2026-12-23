@@ -2,7 +2,7 @@
 //! (computed, read-only), camelCase/dashed/indexed property access, and author
 //! stylesheet cascade observed through `getComputedStyle`.
 
-use oxidepage_page::{PageOptions, load_html_page};
+use oxidepage_page::{PageOptions, Viewport, load_html_page};
 
 /// Loads a document and evaluates `expr`, returning its string value.
 fn eval(html: &str, expr: &str) -> String {
@@ -722,5 +722,120 @@ fn computed_style_of_an_element_outside_the_flat_tree_is_empty() {
              [before, inserted, removed, unslotted].join('|')",
         ),
         "0,,|true,block|0,|"
+    );
+}
+
+#[test]
+fn legacy_property_names_have_accessors() {
+    // A name alias is an attribute of its own (CSSOM: one per supported
+    // property *name*), and reads and writes the property it stands for. The
+    // `-moz-` ones parse but are not exposed: `'MozTransform' in style` is how
+    // pages recognise Gecko.
+    assert_eq!(
+        eval(
+            DIV,
+            "const s = document.getElementById('d').style;\
+             s.wordWrap = 'break-word';\
+             s.webkitBorderRadius = '3px';\
+             s.fontStretch = '75%';\
+             [s.overflowWrap, s.borderRadius, s.fontWidth, s['font-stretch'],\
+              'gridGap' in s, 'webkitTransition' in s, 'MozTransform' in s,\
+              s.fontStretch === getComputedStyle(document.getElementById('d')).fontStretch\
+             ].join('|')",
+        ),
+        "break-word|3px|75%|75%|true|true|false|true"
+    );
+}
+
+#[test]
+fn user_preference_media_features_answer_no_preference() {
+    // An unknown media feature makes *both* polarities false, so a page that
+    // animates under `(prefers-reduced-motion: no-preference)` never did.
+    assert_eq!(
+        eval(
+            DIV,
+            "['prefers-reduced-motion', 'prefers-contrast', 'prefers-reduced-transparency']\
+               .map(f => [matchMedia(`(${f}: no-preference)`).matches,\
+                          matchMedia(`(${f})`).matches].join())\
+               .join('|')",
+        ),
+        "true,false|true,false|true,false"
+    );
+}
+
+#[test]
+fn typed_attr_follows_its_attribute() {
+    assert_eq!(
+        eval(
+            "<!DOCTYPE html><style>#d { width: attr(data-w px, 7px) }</style>\
+             <div id=d data-w=50></div>",
+            "const d = document.getElementById('d');\
+             const w = () => getComputedStyle(d).width;\
+             const out = [w()];\
+             d.setAttribute('data-w', '80'); out.push(w());\
+             d.removeAttribute('data-w'); out.push(w());\
+             out.join('|')",
+        ),
+        "50px|80px|7px"
+    );
+}
+
+/// `random()` draws once per element and declaration. The draw must survive
+/// everything that recomputes the style without changing it — a restyle, arena
+/// growth (which moves nodes in memory) and a new viewport (which rebuilds the
+/// device) — and repeat on a second load, or no render is reproducible.
+#[test]
+fn css_random_is_stable() {
+    const HTML: &str = "<!DOCTYPE html><style>i { display: block; width: random(1px, 100000px) }\
+                        </style><i id=a></i><i id=b></i>";
+    const READ: &str = "getComputedStyle(a).width + '|' + getComputedStyle(b).width";
+    let page = load_html_page(HTML, PageOptions::default()).unwrap();
+    let first = page.eval_to_string(READ).unwrap();
+    let (a, b) = first.split_once('|').expect("two widths");
+    assert_ne!(a, b, "each element draws its own value");
+
+    page.eval_to_string(
+        "for (let n = 0; n < 3000; n++) document.body.append(document.createElement('b'));\
+         a.style.color = 'red'; b.style.color = 'red'; ''",
+    )
+    .unwrap();
+    assert_eq!(page.eval_to_string(READ).unwrap(), first, "after a restyle");
+
+    page.set_viewport(Viewport {
+        width: 1234.0,
+        ..Viewport::default()
+    });
+    assert_eq!(page.eval_to_string(READ).unwrap(), first, "after a resize");
+
+    assert_eq!(eval(HTML, READ), first, "on a second load");
+}
+
+#[test]
+fn background_clip_text_is_supported_under_both_names() {
+    assert_eq!(
+        eval(
+            "<!DOCTYPE html><style>#d { background: linear-gradient(red, blue);\
+             -webkit-background-clip: text; -webkit-text-fill-color: transparent;\
+             color: rgb(1, 2, 3) }</style><div id=d>x</div>",
+            "const d = document.getElementById('d'), cs = getComputedStyle(d);\
+             const p = document.createElement('p').style;\
+             p.webkitBackgroundClip = 'text';\
+             p.webkitTextFillColor = 'red';\
+             [CSS.supports('background-clip', 'text'),\
+              CSS.supports('(-webkit-background-clip: text)'),\
+              CSS.supports('-webkit-text-fill-color', 'red'),\
+              CSS.supports('background-clip', 'border-area'),\
+              cs.backgroundClip, cs.webkitBackgroundClip, cs.webkitTextFillColor,\
+              p.backgroundClip, p.webkitTextFillColor].join('|')",
+        ),
+        "true|true|true|false|text|text|rgba(0, 0, 0, 0)|text|red"
+    );
+    assert_eq!(
+        eval(
+            "<!DOCTYPE html><div id=d style='color: rgb(1, 2, 3)'>x</div>",
+            "getComputedStyle(document.getElementById('d')).webkitTextFillColor",
+        ),
+        "rgb(1, 2, 3)",
+        "currentcolor by default"
     );
 }

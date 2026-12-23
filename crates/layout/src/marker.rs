@@ -67,7 +67,7 @@ pub(crate) enum MarkerPosition {
 
 impl MarkerPosition {
     pub(crate) fn of(style: &ComputedValues) -> Self {
-        match style.get_list().clone_list_style_position() {
+        match *style.get_list().get_list_style_position() {
             ListStylePosition::Inside => Self::Inside,
             ListStylePosition::Outside => Self::Outside,
         }
@@ -87,7 +87,7 @@ pub(crate) fn marker_text(
     ordinal: i32,
     trailing_space: bool,
 ) -> Option<String> {
-    let list_style_type = style.get_list().clone_list_style_type();
+    let list_style_type = style.get_list().get_list_style_type();
     let (mut text, suffix) = match &list_style_type.0 {
         CounterStyle::None => return None,
         CounterStyle::Name(name) => named_counter(&name.0, ordinal),
@@ -301,6 +301,10 @@ pub(crate) fn place_markers(tree: &mut LayoutTree) {
             box_id.into(),
             LayoutInput {
                 known_dimensions: Size::NONE,
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
                 parent_size: Size::NONE,
                 available_space: Size {
                     width: AvailableSpace::MaxContent,

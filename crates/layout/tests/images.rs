@@ -168,3 +168,62 @@ fn percentage_sized_image_in_auto_height_parent_uses_its_intrinsic_size() {
     assert_eq!(layout.size.width, 375.0);
     assert_eq!(layout.size.height, 525.0);
 }
+
+/// The `<img>`'s border box as `(width, height)` for a 100×50 picture.
+fn img_size(html: &str) -> (f32, f32) {
+    let page = format!("<!DOCTYPE html><style>body {{ margin: 0 }}</style>{html}");
+    let (dom, engine) = layout_with_image(&page, Some((100, 50)));
+    let size = engine.border_box(find_img(&dom)).expect("img box").size;
+    (size.width, size.height)
+}
+
+/// CSS 2.2 §10.3.2: the used width of `width: auto` is the intrinsic width. The
+/// room left in the containing block does not enter into it, whichever
+/// formatting context the image is in and whatever its margins take away.
+#[test]
+fn an_auto_sized_image_overflows_rather_than_shrinks() {
+    for parent in [
+        "width: 60px",
+        "width: 110px",
+        "width: 60px; display: grid; justify-items: start",
+        "width: 60px; display: flex; flex-direction: column; align-items: start",
+        "width: 60px; height: 20px; position: relative",
+    ] {
+        for img in [
+            "",
+            "display: block",
+            "float: left",
+            "position: absolute; left: 0; top: 0",
+        ] {
+            let html = format!(
+                "<div style='{parent}'><img src='{URL}' style='margin: 0 20px; {img}'></div>"
+            );
+            assert_eq!(img_size(&html), (100.0, 50.0), "{img:?} in {parent:?}");
+        }
+    }
+}
+
+/// A `max-width` percentage counts from the containing block's content box; the
+/// image's own margins are not subtracted from it.
+#[test]
+fn max_width_percentage_ignores_the_images_own_margins() {
+    for img in ["", "display: block", "float: left"] {
+        let html = format!(
+            "<div style='width: 80px'>\
+             <img src='{URL}' style='max-width: 100%; margin: 0 10px; {img}'></div>"
+        );
+        assert_eq!(img_size(&html), (80.0, 40.0), "{img:?}");
+    }
+}
+
+/// CSS Flexbox §4.5: a flex item's automatic minimum is the smaller of its
+/// specified and its content size, so an image stretched beyond its picture may
+/// shrink back to the picture and no further.
+#[test]
+fn a_flex_image_shrinks_to_its_picture_not_to_its_specified_width() {
+    let html = |style: &str| {
+        format!("<div style='display: flex; width: 10px'><img src='{URL}' style='{style}'></div>")
+    };
+    assert_eq!(img_size(&html("width: 400px")).0, 100.0);
+    assert_eq!(img_size(&html("width: 40px")).0, 40.0);
+}

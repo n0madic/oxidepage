@@ -97,7 +97,13 @@ v1 limits.
   `CSS` namespace: `CSS.escape` (CSSOM's "serialize an identifier", in JS so a
   lone surrogate survives) and both overloads of `CSS.supports`, answered by
   stylo's own `@supports` evaluator so the method and the at-rule cannot
-  disagree. `@page` is parsed beside stylo, which accepts it only in its Gecko
+  disagree. "Supported" there means *parsed*: stylo has no switch for some
+  properties nothing here reads, so they round-trip and cascade without any
+  effect — `user-select`, `touch-action`, `interactivity`,
+  `box-decoration-break`, `text-wrap-style`, `font-synthesis-*`,
+  `font-variant-alternates`, `dominant-baseline`, `animation-*`, and the SVG
+  geometry and paint properties (`cx`, `r`, `d`, `fill`, `stroke`, …; an SVG
+  image styles itself). `@page` is parsed beside stylo, which accepts it only in its Gecko
   build, and spliced into stylo's own rule lists at its source position
   (ADR-0041): `CSSPageRule` has `selectorText` and a `style` that reads and
   writes the margins and `size`. `page-orientation`, the margin at-rules and
@@ -134,32 +140,33 @@ v1 limits.
   Gated by layout/geometry unit + page integration suites and the WPT
   `css/cssom-view` + `css/css-flexbox` testharness subsets, with a
   read-modify-write reflow benchmark (numbers in ADR-0006). Grid carries a UA
-  limit of **1000 tracks per axis** (CSS Grid 2 §"Limiting Large Grids"): the
-  stylo→taffy conversion narrows `i32` line numbers and `repeat()` counts to
-  `i16`/`u16` and panicked or wrapped on the way, and taffy's occupancy matrix
-  is dense, so `repeat(70000, 1px)` crashed the page thread and
-  `grid-column: 1 / 32000` asked for a gigabyte. A grid at or under the limit
-  is unaffected. The limit covers **authored** counts only —
-  `repeat(auto-fill, …)` resolves at layout time from the container size, so no
-  style-level cap reaches it (ADR-0036 D5). What bounds the *pass* is a
+  limit of **1000 tracks per axis** (CSS Grid 2 §"Limiting Large Grids",
+  ADR-0036) on **authored** counts; `repeat(auto-fill, …)` resolves at layout
+  time from the container size and stops at taffy's own 10 000. An absolutely
+  positioned child of a grid container is placed in the area its grid lines
+  name. A replaced element with an `auto` width takes its intrinsic width and
+  overflows a narrower container, as in browsers, rather than shrinking to fit
+  it. `display: grid-lanes`, `flex-wrap: balance`, `subgrid`, anchor positioning
+  and vertical writing modes are not implemented; `align-content` has no effect
+  on a block container that holds only inline content, and `::before`/`::after`
+  generate no box on an inline element. What bounds the *pass* is a
   **layout deadline** (ADR-0037): 10 s of wall clock, armed once per flush and
   again by `reflow` itself for the geometry reads script triggers, polled on a
   stride from taffy's compute funnel and from the crate's own loops
   (construction, line breaking, multicol, transforms, pagination). Tripping it
-  — or any panic raised inside the pass, taffy's own `u16` overflow guards
+  — or any panic raised inside the pass, an assertion in taffy or parley
   included — discards the box tree wholesale and returns
   `LayoutAborted`; the page stays alive and recovers on the next DOM or style
   change. The abort reaches the embedder through `Page::take_layout_abort`,
   `PageHandle::{screenshot, pdf, layout_metrics}` (nested `Result`) and CDP's
   `-32000`, so a blank capture is never reported as a success. A geometry
   getter answers zeros — the `display: none` answer — rather than inventing
-  half a rectangle. Peak *memory* is not bounded by any of this: the
-  `repeat(auto-fill, 1px)` reproduction still costs ~431 MB, and it completes
-  in about a second rather than timing out. Implementation
+  half a rectangle. Peak *memory* is not bounded by any of this. Implementation
   decisions (stack pins, deliberate deviations, v1 limits): ADR-0006, ADR-0037.
 - **Phase 6 — Paint, raster & PDF**: done. A backend-neutral **display list**
   is built by walking the box tree in stacking-context order (backgrounds,
-  borders, rounded-corner clips, opacity layers, glyph runs, images), cached on
+  borders, rounded-corner and text-shaped clips, opacity layers, glyph runs,
+  images), cached on
   the page and invalidated by a paint stamp (DOM/style/viewport/element-scroll/
   images/fonts). Document scroll is applied at raster time, so the cached list
   survives scrolling.
@@ -170,7 +177,18 @@ v1 limits.
   fills, axial/radial shadings, image XObjects, ExtGState opacity, text as
   vector outlines). Backgrounds cover `background-color`, linear/radial
   gradients, and `url()` images with size/position/repeat; the canvas
-  background propagates `html → body`. The image pipeline loads over the net
+  background propagates `html → body`. `background-clip: text` (and
+  `-webkit-text-fill-color`) shows a background through the text of a block or
+  of an inline element, in PNG and PDF alike; text in a transformed descendant
+  or in the columns of a multi-column container (the element itself included) is
+  left out of that clip, so there it stays unpainted. Any
+  *other* background, and any border, of a non-atomic inline element is still
+  not painted. The text in one page's clips is capped at 65 536 glyphs, past
+  which it is left out as well. `text-decoration-color`, `-thickness` and
+  `text-underline-offset` are honoured, though a decoration does not propagate
+  from a block to its inline descendants; `visibility` is resolved per run of
+  text, not per box. The PDF carries the alpha of solid colors, but not that of
+  gradient stops. The image pipeline loads over the net
   stack (plus `data:` URLs), decodes with `image`/`resvg`, feeds intrinsic
   sizes into layout, and blocks `load`. Each `<img>` fires `load`/`error` when
   its URL settles; waiters are keyed by URL, so every element sharing a `src`
@@ -857,8 +875,8 @@ point, and the pipe transport, Chromium's flag surface and the stderr handshake
 are out of scope. No video recording, no tracing, no `page.accessibility`, no
 coverage APIs. `Emulation.setEmulatedMedia` accepts each media feature's
 **default** and refuses every other value — and note that `matchMedia` reports
-`prefers-reduced-motion` and `forced-colors` as not matching regardless, a
-pre-existing gap in stylo's media-feature support. `page.fill` on a
+`forced-colors` as not matching regardless, a pre-existing gap in stylo's
+media-feature support. `page.fill` on a
 `contenteditable` fails and drag-and-drop is unavailable: there is no `Range`
 /`Selection` over arbitrary DOM and no `DataTransfer`.
 
@@ -996,14 +1014,9 @@ implemented (ADR-0034 D2).
 at taffy's compute funnel and at every unbounded loop `layout` owns — but it
 cannot interrupt the inner loop of a single taffy algorithm on a single node,
 because the crate is entered through `compute_root_layout`, which has no error
-channel, and stopping it there would need a taffy fork (ADR-0006 pins stylo ↔
-`stylo_taffy` ↔ taffy in lockstep). That case is caught only when it panics —
-`repeat(auto-fill, …)` past 65 535 repetitions overflows taffy's `u16` and now
-surfaces as `LayoutAborted::EnginePanic` on a live page. Below that threshold
-the same declaration is not slow but *large*: `width/height: 20000px` with
-`repeat(auto-fill, 1px)` completes in about a second and costs ~431 MB, and a
-wall-clock budget bounds no memory at all. Bounding peak memory (a box/track
-count cap, or an allocator limit) is a separate decision, not taken.
+channel, and stopping it there would need a taffy fork. A wall-clock budget
+bounds no memory either; bounding its peak (a box-count cap, or an allocator
+limit) is a separate decision, not taken.
 `style.resolve_styles` sits inside the boundary, so a panic in stylo's
 traversal is reported rather than fatal, but nothing polls a deadline inside
 stylo and a slow *restyle* is still unbounded. The budget has no CLI flag and no

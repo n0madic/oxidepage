@@ -30,6 +30,12 @@ where OxidePage deliberately deviates and the v1 limitations.
    no published `stylo_taffy` release targeted it, so the dependency is pinned
    to the Blitz revision that does, which in turn pins taffy `=0.12.1`.
 
+   > **Now:** stylo 0.26, `stylo_taffy =0.3.0-beta.8` from crates.io, taffy
+   > `=0.17.0`, `rust-version` 1.96 — the floor that `stylo_taffy` release
+   > sets. Keeping a private copy of the converter would have kept taffy 0.12
+   > and Rust 1.89, at the price of maintaining it on every bump; a higher Rust
+   > floor is the cheaper of the two. The lockstep rule above stands.
+
 2. **A separate box tree in `crates/layout`, not Blitz's boxes-on-DOM-nodes.**
    Blitz stores taffy styles, caches, and layouts directly on DOM nodes and
    allocates anonymous boxes in the DOM slab. OxidePage keeps the DOM free of

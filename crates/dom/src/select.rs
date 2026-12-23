@@ -362,7 +362,7 @@ impl<'a> selectors::Element for NodeRef<'a> {
             // matching without a second edit here.
             //
             // `state_flag()` is empty for `:state()` and
-            // `-servo-non-zero-border`, neither of which we implement.
+            // `-moz-table-border-nonzero`, neither of which we implement.
             other => {
                 let flag = other.state_flag();
                 !flag.is_empty() && self.element().stylo.element_state.contains(flag)
@@ -497,7 +497,7 @@ fn matches_list(tree: &DomTree, element: NodeId, list: &CompiledSelectorList) ->
         NeedsSelectorFlags::No,
         MatchingForInvalidation::No,
     );
-    matches_selector_list(&list.0, &NodeRef::new(&scope, element), &mut context)
+    matches_selector_list(&list.0, NodeRef::new(&scope, element), &mut context)
 }
 
 impl DomTree {

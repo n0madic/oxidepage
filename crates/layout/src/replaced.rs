@@ -4,7 +4,8 @@
 
 use style::Atom;
 use taffy::{
-    AvailableSpace, BoxSizing, CoreStyle as _, MaybeMath, MaybeResolve, ResolveOrZero as _, Size,
+    AvailableSpace, BoxSizing, CoreStyle as _, LayoutInput, MaybeMath, MaybeResolve, RequestedAxis,
+    ResolveOrZero as _, Size, SizingMode,
 };
 
 use crate::taffy_impl::resolve_calc_value;
@@ -23,12 +24,16 @@ enum Violation {
 }
 
 pub(crate) fn replaced_measure_function(
-    known_dimensions: taffy::Size<Option<f32>>,
-    parent_size: taffy::Size<Option<f32>>,
-    available_space: taffy::Size<AvailableSpace>,
+    inputs: LayoutInput,
     image_context: &ReplacedContext,
     style: &taffy::Style<Atom>,
 ) -> taffy::Size<f32> {
+    let LayoutInput {
+        known_dimensions,
+        parent_size,
+        available_space,
+        ..
+    } = inputs;
     let inherent_size = image_context.inherent_size;
 
     let padding = style
@@ -94,20 +99,36 @@ pub(crate) fn replaced_measure_function(
     };
 
     // Resolve sizes
-    let style_size = style
+    let mut style_size = style
         .size
-        .maybe_resolve(basis_for_max_and_preferred, resolve_calc_value)
+        .maybe_resolve(basis_for_max_and_preferred, resolve_calc_value);
+    let mut min_size = style
+        .min_size
+        .maybe_resolve(parent_size, resolve_calc_value);
+    // `ContentSize` asks for the content's own size in one axis, which the
+    // parent compares with the preferred and minimum sizes itself (the content
+    // size suggestion of CSS Flexbox §4.5). What the *other* axis specifies
+    // still counts: it transfers through the aspect ratio.
+    if inputs.sizing_mode == SizingMode::ContentSize {
+        match inputs.axis {
+            RequestedAxis::Horizontal => {
+                style_size.width = None;
+                min_size.width = None;
+            }
+            RequestedAxis::Vertical => {
+                style_size.height = None;
+                min_size.height = None;
+            }
+            RequestedAxis::Both => {}
+        }
+    }
+    let style_size = style_size
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_sub(box_sizing_adjustment);
-    let min_size = style
-        .min_size
-        .maybe_resolve(parent_size, resolve_calc_value)
-        .maybe_sub(box_sizing_adjustment);
+    let min_size = min_size.maybe_sub(box_sizing_adjustment);
     let max_size = style
         .max_size
         .maybe_resolve(basis_for_max_and_preferred, resolve_calc_value)
-        .or(available_space.into_options())
-        .maybe_min(available_space.into_options())
         .maybe_max(min_size)
         .maybe_sub(box_sizing_adjustment);
 

@@ -9,8 +9,8 @@ use oxidepage_base::{Point, Rect, Size, Transform2D};
 use oxidepage_export_pdf::{PdfOptions, export};
 use oxidepage_paint::{
     BorderRadii, Brush, Color, DecodedImage, DisplayItem, DisplayList, ExtendMode, FontId,
-    FontResource, GradientStop, ImageData, ImageId, LinearGradient, PositionedGlyph,
-    RadialGradient, ResourceTable, glyph_index,
+    FontResource, GradientStop, ImageData, ImageId, LinearGradient, PlacedGlyphs, PositionedGlyph,
+    RadialGradient, ResourceTable, TextClip, glyph_index,
 };
 use parley::fontique::Blob;
 
@@ -745,4 +745,125 @@ fn opaque_layer_transform_emits_paired_cm_without_a_group() {
     );
     // Paired save/restore around the transformed subtree.
     assert!(s.contains('q') && s.contains('Q'), "paired q/Q: {s}");
+}
+
+/// One Ahem glyph painted in `color`, behind a red rect clipped to that glyph.
+fn pdf_with_text_clip(clip: TextClip, color: Color) -> String {
+    let blob = Blob::from(AHEM.to_vec());
+    let font = FontId {
+        blob: blob.id(),
+        index: 0,
+    };
+    let glyphs = vec![PositionedGlyph {
+        id: glyph_index(AHEM, 0, 'X').unwrap(),
+        x: 10.0,
+        y: 20.0,
+    }];
+    let clip = TextClip {
+        runs: clip
+            .runs
+            .into_iter()
+            .map(|run| PlacedGlyphs { font, ..run })
+            .collect(),
+        ..clip
+    };
+    let mut resources = ResourceTable::default();
+    resources.add_font(FontResource {
+        id: font,
+        data: blob,
+    });
+    let pdf = export(
+        &list(
+            vec![
+                DisplayItem::PushTextClip(Arc::new(clip)),
+                DisplayItem::Fill {
+                    rect: Rect::from_xywh(0.0, 0.0, 100.0, 100.0),
+                    radii: BorderRadii::ZERO,
+                    brush: Brush::Solid(Color::rgb(255, 0, 0)),
+                },
+                DisplayItem::PopClip,
+                DisplayItem::GlyphRun {
+                    font,
+                    size: 20.0,
+                    color,
+                    normalized_coords: Vec::new(),
+                    glyphs,
+                    debug_text: None,
+                },
+            ],
+            resources,
+            600.0,
+        ),
+        &PdfOptions::default(),
+    );
+    text(&pdf)
+}
+
+fn one_glyph() -> TextClip {
+    TextClip {
+        runs: vec![PlacedGlyphs {
+            font: FontId { blob: 0, index: 0 },
+            size: 20.0,
+            normalized_coords: Vec::new(),
+            glyphs: vec![PositionedGlyph {
+                id: glyph_index(AHEM, 0, 'X').unwrap(),
+                x: 10.0,
+                y: 20.0,
+            }],
+        }],
+        bars: Vec::new(),
+    }
+}
+
+#[test]
+fn a_text_clip_becomes_an_outline_clip_and_transparent_text_stays_selectable() {
+    let s = pdf_with_text_clip(one_glyph(), Color::TRANSPARENT);
+    let (clip, rest) = s
+        .split_once("\nW\nn\n1 0 0 rg")
+        .expect("the fill follows a path clip");
+    // The Ahem square: 20px wide at the pen, 16px above the baseline.
+    assert!(clip.contains("10 4 m") || clip.contains("10 4 l"), "{clip}");
+    assert!(
+        rest.contains("\n3 Tr\n"),
+        "invisible text, not painted: {rest}"
+    );
+    assert!(rest.contains("Tj"), "but still text");
+    assert!(!s.contains("\n0 0 0 rg"), "nothing in black");
+}
+
+#[test]
+fn an_empty_text_clip_hides_its_content() {
+    let s = pdf_with_text_clip(TextClip::default(), Color::BLACK);
+    assert!(s.contains("0 0 0 0 re\nW\nn\n1 0 0 rg"), "{s}");
+}
+
+#[test]
+fn translucent_colors_carry_their_alpha() {
+    let s = pdf_with_text_clip(one_glyph(), Color::rgba(0, 0, 255, 51));
+    assert!(s.contains("/ca 0.2"), "alpha as an ExtGState: {s}");
+    assert!(
+        s.contains("gs\n0 0 1 rg\nBT"),
+        "in effect for the text: {s}"
+    );
+
+    // Two fills of one alpha share the state; a transparent one paints nothing.
+    let fill = |color| DisplayItem::Fill {
+        rect: Rect::from_xywh(0.0, 0.0, 10.0, 10.0),
+        radii: BorderRadii::ZERO,
+        brush: Brush::Solid(color),
+    };
+    let s = text(&export(
+        &list(
+            vec![
+                fill(Color::rgba(255, 0, 0, 51)),
+                fill(Color::rgba(0, 255, 0, 51)),
+                fill(Color::TRANSPARENT),
+            ],
+            ResourceTable::default(),
+            600.0,
+        ),
+        &PdfOptions::default(),
+    ));
+    assert_eq!(s.matches("/ca 0.2").count(), 1, "{s}");
+    assert_eq!(s.matches(" rg\n").count(), 2, "{s}");
 }

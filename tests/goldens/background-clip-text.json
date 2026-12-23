@@ -1,0 +1,31 @@
+{
+  "viewport": [800.00, 600.00],
+  "content_size": [800.00, 600.00],
+  "items": [
+    { "type": "Fill", "rect": [0.00, 0.00, 800.00, 600.00], "radii": null, "brush": { "solid": "#ffffffff" } },
+    { "type": "PushTextClip", "runs": [{ "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 26.00 }, { "id": 58, "x": 20.00, "y": 26.00 }, { "id": 3, "x": 40.00, "y": 26.00 }] }, { "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 60.00, "y": 26.00 }] }], "bars": [[60.00, 28.66, 20.00, 0.40]] },
+    { "type": "Fill", "rect": [0.00, 0.00, 800.00, 40.00], "radii": null, "brush": { "solid": "#00ff00ff" } },
+    { "type": "PopClip" },
+    { "type": "PushTextClip", "runs": [{ "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 26.00 }, { "id": 58, "x": 20.00, "y": 26.00 }, { "id": 3, "x": 40.00, "y": 26.00 }] }, { "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 60.00, "y": 26.00 }] }], "bars": [[60.00, 28.66, 20.00, 0.40]] },
+    { "type": "Fill", "rect": [0.00, 0.00, 800.00, 40.00], "radii": null, "brush": { "linear": { "start": [0.00, 20.00], "end": [800.00, 20.00], "extend": "pad", "stops": [{ "offset": 0.00, "color": "#ff0000ff" }, { "offset": 1.00, "color": "#0000ffff" }] } } },
+    { "type": "PopClip" },
+    { "type": "GlyphRun", "font": 0, "face": 0, "size": 20.00, "color": "#00000000", "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 26.00 }, { "id": 58, "x": 20.00, "y": 26.00 }, { "id": 3, "x": 40.00, "y": 26.00 }], "text": "XX X" },
+    { "type": "GlyphRun", "font": 0, "face": 0, "size": 20.00, "color": "#00000000", "coords": [], "glyphs": [{ "id": 58, "x": 60.00, "y": 26.00 }], "text": "XX X" },
+    { "type": "Fill", "rect": [60.00, 28.66, 20.00, 0.40], "radii": null, "brush": { "solid": "#00000000" } },
+    { "type": "GlyphRun", "font": 0, "face": 0, "size": 20.00, "color": "#000000ff", "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 66.00 }], "text": "XXX\n" },
+    { "type": "PushTextClip", "runs": [{ "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 20.00, "y": 66.00 }, { "id": 58, "x": 40.00, "y": 66.00 }] }], "bars": [] },
+    { "type": "Fill", "rect": [20.00, 50.00, 60.00, 20.00], "radii": null, "brush": { "solid": "#ff0000ff" } },
+    { "type": "PopClip" },
+    { "type": "GlyphRun", "font": 0, "face": 0, "size": 20.00, "color": "#00000000", "coords": [], "glyphs": [{ "id": 58, "x": 20.00, "y": 66.00 }, { "id": 58, "x": 40.00, "y": 66.00 }], "text": "XXX\n" },
+    { "type": "PushTextClip", "runs": [{ "font": 0, "face": 0, "size": 20.00, "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 106.00 }] }], "bars": [] },
+    { "type": "Fill", "rect": [-40.00, 90.00, 60.00, 20.00], "radii": null, "brush": { "solid": "#ff0000ff" } },
+    { "type": "PopClip" },
+    { "type": "GlyphRun", "font": 0, "face": 0, "size": 20.00, "color": "#00000000", "coords": [], "glyphs": [{ "id": 58, "x": 0.00, "y": 106.00 }], "text": "X" }
+  ],
+  "resources": {
+    "fonts": [
+      { "face": 0 }
+    ],
+    "images": []
+  }
+}

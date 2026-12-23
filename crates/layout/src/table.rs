@@ -92,8 +92,8 @@ impl taffy::LayoutPartialTree for TableTreeWrapper<'_> {
         &self.ctx.style
     }
 
-    fn resolve_calc_value(&self, calc_ptr: *const (), parent_size: f32) -> f32 {
-        resolve_calc_value(calc_ptr, parent_size)
+    fn resolve_calc_value(&self, calc: taffy::CalcHandle, parent_size: f32) -> f32 {
+        resolve_calc_value(calc, parent_size)
     }
 
     fn set_unrounded_layout(&mut self, node_id: taffy::NodeId, layout: &taffy::Layout) {
@@ -146,8 +146,8 @@ pub(crate) struct TableBuildState {
 impl TableBuildState {
     pub(crate) fn new(style: &style::properties::ComputedValues) -> Self {
         Self {
-            is_fixed: matches!(style.clone_table_layout(), TableLayout::Fixed),
-            border_collapse: style.clone_border_collapse(),
+            is_fixed: matches!(*style.get_table_layout(), TableLayout::Fixed),
+            border_collapse: *style.get_border_collapse(),
             row: 0,
             col: 0,
             cells: Vec::new(),
@@ -176,7 +176,7 @@ impl TableBuildState {
         style.grid_template_columns = self.columns.drain(..).map(|dim| dim.into()).collect();
         style.grid_template_rows = vec![style_helpers::auto(); self.row as usize];
 
-        let border_spacing = table_style.clone_border_spacing().0;
+        let border_spacing = table_style.get_border_spacing().0;
         style.gap = match self.border_collapse {
             BorderCollapse::Separate => taffy::Size {
                 width: style_helpers::length(border_spacing.width.px()),
@@ -275,6 +275,10 @@ impl TableBuildState {
             end: style_helpers::span(rowspan),
         };
         style.size.width = style_helpers::auto();
+        // A cell is always laid out in its row. An out-of-flow one would be
+        // claimed as a positioned child by its index into `cells`, which the
+        // box tree would read as a box id.
+        style.position = taffy::Position::Relative;
 
         self.cells.push(TableCell { box_id, style });
         self.col += u32::from(colspan);

@@ -1,12 +1,15 @@
 //! WP-F: pixel-level raster tests — solid fills, rounded-corner transparency,
 //! clipping, opacity compositing, gradient endpoints, DPR scaling, and PNG.
 
-use oxidepage_base::{Rect, Size, Transform2D};
+use std::sync::Arc;
+
+use oxidepage_base::{Point, Rect, Size, Transform2D};
 use oxidepage_paint::{
-    BorderRadii, Brush, Color, DisplayItem, DisplayList, GradientStop, LinearGradient,
-    ResourceTable,
+    BorderRadii, Brush, Color, DisplayItem, DisplayList, FontId, FontResource, GradientStop,
+    LinearGradient, PlacedGlyphs, PositionedGlyph, ResourceTable, TextClip, glyph_index,
 };
-use oxidepage_raster_skia::{RasterOptions, encode_png, render};
+use oxidepage_raster_skia::{RasterOptions, encode_png, render, render_scrolled};
+use parley::fontique::Blob;
 
 fn list(items: Vec<DisplayItem>) -> DisplayList {
     DisplayList {
@@ -81,6 +84,133 @@ fn clip_limits_painting() {
         img.pixel(50, 50),
         [255, 255, 255, 255],
         "outside clip stays white"
+    );
+}
+
+#[test]
+fn an_empty_clip_hides_everything() {
+    // `height: 0; overflow: hidden` — a collapsed menu or accordion.
+    let whole = Rect::from_xywh(0.0, 0.0, 100.0, 100.0);
+    let img = render(
+        &list(vec![
+            DisplayItem::PushClip {
+                rect: Rect::from_xywh(0.0, 0.0, 100.0, 0.0),
+                radii: BorderRadii::ZERO,
+            },
+            solid(whole, BorderRadii::ZERO, RED),
+            DisplayItem::PushLayer {
+                opacity: 0.5,
+                transform: Transform2D::IDENTITY,
+            },
+            solid(whole, BorderRadii::ZERO, RED),
+            DisplayItem::PopLayer,
+            DisplayItem::PopClip,
+            solid(
+                Rect::from_xywh(50.0, 50.0, 10.0, 10.0),
+                BorderRadii::ZERO,
+                RED,
+            ),
+        ]),
+        &RasterOptions::default(),
+    );
+    assert_eq!(img.pixel(0, 0), [255, 255, 255, 255], "clipped away");
+    assert_eq!(img.pixel(55, 55), [255, 0, 0, 255], "painting resumes");
+}
+
+/// A red page clipped to `text`, set in 20px Ahem at (10, 10), and `bars`.
+fn clipped_to_text(text: &str, bars: Vec<Rect>, layer: Transform2D) -> DisplayList {
+    const AHEM: &[u8] = include_bytes!("../../layout/assets/Ahem.ttf");
+    let blob = Blob::from(AHEM.to_vec());
+    let font = FontId {
+        blob: blob.id(),
+        index: 0,
+    };
+    // An Ahem letter is a solid em square: 16px above the pen, 4px below it.
+    let glyphs = text
+        .chars()
+        .zip(0u8..)
+        .map(|(ch, i)| PositionedGlyph {
+            id: glyph_index(AHEM, 0, ch).expect("Ahem has the character"),
+            x: 10.0 + 20.0 * f32::from(i),
+            y: 26.0,
+        })
+        .collect();
+    let mut list = list(vec![
+        DisplayItem::PushLayer {
+            opacity: 1.0,
+            transform: layer,
+        },
+        DisplayItem::PushTextClip(Arc::new(TextClip {
+            runs: vec![PlacedGlyphs {
+                font,
+                size: 20.0,
+                normalized_coords: Vec::new(),
+                glyphs,
+            }],
+            bars,
+        })),
+        solid(
+            Rect::from_xywh(0.0, 0.0, 100.0, 100.0),
+            BorderRadii::ZERO,
+            RED,
+        ),
+        DisplayItem::PopClip,
+        DisplayItem::PopLayer,
+    ]);
+    list.resources.add_font(FontResource {
+        id: font,
+        data: blob,
+    });
+    list
+}
+
+/// A glyph crossed by an underline: the region is their union, whichever way
+/// the font winds its contours, and follows the device scale, the document
+/// scroll and an enclosing transform.
+#[test]
+fn a_text_clip_is_the_union_of_glyphs_and_bars() {
+    let bar = Rect::from_xywh(0.0, 26.0, 50.0, 2.0);
+    for (scale, scroll, layer) in [
+        (1.0, Point::ZERO, Point::ZERO),
+        (2.0, Point::ZERO, Point::ZERO),
+        (1.0, Point::new(0.0, 6.0), Point::ZERO),
+        (2.0, Point::new(3.0, 6.0), Point::new(30.0, 40.0)),
+    ] {
+        let list = clipped_to_text("X", vec![bar], Transform2D::translation(layer.x, layer.y));
+        let options = RasterOptions {
+            scale,
+            ..RasterOptions::default()
+        };
+        let img = render_scrolled(&list, &options, scroll);
+        // The middle of a CSS pixel of the list, in device pixels.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let at = |x: f32, y: f32| {
+            img.pixel(
+                ((x + 0.5 + layer.x - scroll.x) * scale) as u32,
+                ((y + 0.5 + layer.y - scroll.y) * scale) as u32,
+            )
+        };
+        let red = [255, 0, 0, 255];
+        let white = [255, 255, 255, 255];
+        let case = format!("scale {scale}, scroll {scroll:?}, layer {layer:?}");
+        assert_eq!(at(20.0, 15.0), red, "glyph: {case}");
+        assert_eq!(at(20.0, 27.0), red, "bar across the glyph: {case}");
+        assert_eq!(at(45.0, 27.0), red, "bar beyond the glyph: {case}");
+        assert_eq!(at(45.0, 15.0), white, "outside both: {case}");
+        assert_eq!(at(20.0, 8.0), white, "above the glyph: {case}");
+    }
+}
+
+/// Spaces have no outline. The clip is then empty, not absent.
+#[test]
+fn a_text_clip_without_outlines_hides_everything() {
+    let img = render(
+        &clipped_to_text("  ", Vec::new(), Transform2D::IDENTITY),
+        &RasterOptions::default(),
+    );
+    assert!(
+        img.rgba.iter().all(|&byte| byte == 255),
+        "nothing is painted"
     );
 }
 

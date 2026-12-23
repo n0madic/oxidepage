@@ -6,7 +6,7 @@ version: 2
 updates:
   # Cargo updates arrive as lockfile PRs. Several `[workspace.dependencies]`
   # entries carry `=x.y.z` pins whose reasons are load-bearing (stylo ↔
-  # selectors/cssparser, stylo ↔ stylo_taffy ↔ taffy, rquickjs) — read the
+  # selectors/cssparser/html5ever ↔ stylo_taffy ↔ taffy, rquickjs) — read the
   # comment above the pin before merging anything that touches one.
   - package-ecosystem: cargo
     directory: "/"

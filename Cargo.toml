@@ -5,7 +5,7 @@ members = ["crates/*", "xtask"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.96"
 license = "MIT"
 repository = "https://github.com/n0madic/oxidepage"
 authors = ["n0madic", "Claude"]
@@ -33,35 +33,47 @@ oxidepage-cdp = { path = "crates/cdp" }
 # imported modules) depends on a 0.12.0 implementation detail (design ADR-0004).
 rquickjs = "=0.12.0"
 weedle2 = "5"
-selectors = "0.39"
-cssparser = "0.37"
+selectors = "0.44"
+cssparser = "0.38"
 precomputed-hash = "0.1"
-html5ever = "0.39"
+html5ever = "0.40"
 
-# Style engine (Phase 4): Servo's stylo, pinned `=0.19.0` to match the existing
-# selectors 0.39 / cssparser 0.37 / web_atoms 0.2.5 / servo_arc 0.4.3 pins
-# without bumping any transitive dependency (design ADR-0005). Building stylo
-# requires `python3` on PATH (mako codegen). Default feature is `servo`.
-style = { package = "stylo", version = "=0.19.0" }
-style_dom = { package = "stylo_dom", version = "=0.19.0" }
-style_traits = { package = "stylo_traits", version = "=0.19.0" }
-style_config = { package = "stylo_static_prefs", version = "=0.19.0" }
-servo_arc = "0.4.3"
+# Style engine (Phase 4): Servo's stylo, exact-pinned because a minor release
+# renames prefs and changes which properties parse (design ADR-0005). It moves in
+# lockstep with selectors, cssparser and servo_arc, and with html5ever /
+# markup5ever through their shared web_atoms: two copies of any of them in
+# `cargo tree -d` means a wrong pin. `stylo_taffy` below targets exactly one
+# stylo, so it is part of the set too, and brings taffy and `rust-version` along.
+#
+# On every bump, diff `stylo_static_prefs`' `preferences.toml` and the
+# `servo_pref`/`engine` keys of `properties/longhands.toml`: a property that moves
+# behind a pref disappears without a compile error. The prefs we turn on are in
+# `oxidepage_dom::init_stylo_prefs`.
+#
+# Building stylo requires `python3` on PATH (mako codegen). Default feature is
+# `servo`.
+style = { package = "stylo", version = "=0.26.0" }
+style_dom = { package = "stylo_dom", version = "=0.26.0" }
+style_traits = { package = "stylo_traits", version = "=0.26.0" }
+style_config = { package = "stylo_static_prefs", version = "=0.26.0" }
+servo_arc = "0.7"
 euclid = "0.22"
 app_units = "0.7.8"
-markup5ever = "0.39"
-web_atoms = "0.2"
+markup5ever = "0.40"
+web_atoms = "0.3"
 tendril = "0.5"
 encoding_rs = "0.8"
 thiserror = "2"
 bitflags = "2"
 smallvec = "1"
 
-# Layout engine (Phase 5): Blitz's stylo↔taffy interop crate must match our
-# stylo pin, and it pins taffy exactly; all three move in lockstep (ADR-0006).
-# No `stylo_taffy` release yet targets stylo 0.19, so it comes from the Blitz
-# revision that does. Feature set keeps CSS float layout for legacy grid systems.
-taffy = { version = "=0.12.1", default-features = false, features = [
+# Layout engine (Phase 5, ADR-0006). `stylo_taffy` is Blitz's stylo↔taffy
+# converter: each release targets exactly one stylo **and** one taffy, and raises
+# the Rust floor with Blitz's own (1.96 today, which is where our `rust-version`
+# comes from). So a stylo bump is a taffy bump, and a taffy minor release is a
+# layout-semantics change, gated like parley's below. Feature set keeps CSS float
+# layout for legacy grid systems.
+taffy = { version = "=0.17.0", default-features = false, features = [
     "std",
     "flexbox",
     "grid",
@@ -71,7 +83,16 @@ taffy = { version = "=0.12.1", default-features = false, features = [
     "calc",
     "detailed_layout_info",
 ] }
-stylo_taffy = { git = "https://github.com/DioxusLabs/blitz", rev = "406a571491523d69d52c396f240b14edd1a1974f", default-features = false, features = ["std", "block", "flexbox", "floats", "grid"] }
+stylo_taffy = { version = "=0.3.0-beta.8", default-features = false, features = [
+    "std",
+    "block",
+    "flexbox",
+    "floats",
+    "grid",
+    # Not optional in practice: the crate always turns on taffy's `grid_lanes`,
+    # and without its own feature the style initializer misses two fields.
+    "grid-lanes",
+] }
 # Exact-pinned (`=`) because a parley minor release is a layout-semantics
 # change, not a lockfile refresh: the gate for any bump is a full `xtask wpt`
 # run with no HANG/CRASH plus goldens, reftests, Puppeteer and Playwright.
@@ -191,8 +212,8 @@ strip = true
 # 8 interleaved runs each, medians): +0.67% wall-clock (12.045s vs 11.965s) —
 # inside the run-to-run spread. PNG output is byte-identical.
 #
-# Sizes, re-measured 2026-08-21 (macOS/arm64, `-p oxidepage-cli`): 23.4 MiB ->
-# 16.5 MiB (-29%). They drift upward with every dependency, so treat them as a
+# Sizes, re-measured 2026-12-23 (macOS/arm64, `-p oxidepage-cli`): 24.3 MiB ->
+# 17.0 MiB (-30%). They drift upward with every dependency, so treat them as a
 # snapshot; the *ratio* is what has held. Only the sizes were re-measured — the
 # wall-clock figures above are the original run.
 #
@@ -205,9 +226,8 @@ strip = true
 # `panic` deliberately stays `unwind`, for two trust boundaries. `layout::webfont`
 # contains panics from the `wuff` decompressor on attacker-controlled fonts with
 # `catch_unwind` and turns them into a clean `font-display` fallback;
-# `layout::construct::to_taffy_style_guarded` does the same for the unsafe
-# narrowings in `stylo_taffy`'s grid conversion (ADR-0036 — its pre-check stops
-# the two known panics, but the `catch_unwind` behind it is what covers the rest).
+# `layout::budget::catch` does the same around a whole layout pass (ADR-0037),
+# for its own deadline and for an assertion in taffy or parley alike.
 # Under `panic = "abort"` a hostile web font or a hostile grid declaration becomes
 # a process kill — a remote DoS against the very threat model in design §8. Those
 # bytes are not for sale.

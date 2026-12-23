@@ -13,19 +13,16 @@ use style::Atom;
 use style::values::computed::TextIndent;
 
 /// Which `taffy::Style` field a `min-content`/`max-content` keyword was
-/// mapped from (`stylo_taffy::convert` collapses all of these to `AUTO`; see
+/// mapped from. Only the `min-*`/`max-*` properties: taffy resolves the
+/// keywords itself on `width`, `height` and `flex-basis`, but its min/max
+/// fields cannot carry one, so `stylo_taffy` collapses those to `auto` (see
 /// `crate::intrinsic_size`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IntrinsicSizeTarget {
-    Width,
-    Height,
     MinWidth,
     MinHeight,
     MaxWidth,
     MaxHeight,
-    /// Axis (width vs height) depends on the containing flex container's
-    /// `flex-direction`, resolved at intrinsic-size-pass time.
-    FlexBasis,
 }
 
 /// A size keyword this project resolves to a concrete pixel size before
@@ -233,8 +230,8 @@ pub struct LayoutBox {
     /// only (DOM/tab order is unaffected: only this layout-tree-internal
     /// list is reordered).
     pub order: i32,
-    /// `taffy::Style` fields whose raw stylo value was a `min-content`/
-    /// `max-content` keyword — resolved to a concrete pixel `Dimension` by
+    /// `min-*`/`max-*` fields whose raw stylo value was a `min-content`/
+    /// `max-content` keyword — resolved to a concrete pixel length by
     /// `intrinsic_size::resolve_intrinsic_size_keywords` before the real
     /// layout pass. Empty for the overwhelming majority of boxes.
     pub intrinsic_size_keywords: SmallVec<[(IntrinsicSizeTarget, IntrinsicSizeKeyword); 2]>,
@@ -259,14 +256,17 @@ pub struct LayoutBox {
     /// only a handful of boxes in a document are multicol roots.
     pub multicol: Option<Box<crate::multicol::MulticolContext>>,
 
+    /// The resolved tracks of a grid container, kept only while it contains
+    /// an out-of-flow box: that is the one reader (taffy resolves such a box's
+    /// `grid-row`/`grid-column` against them).
+    pub grid_info: taffy::DetailedLayoutInfo<Atom>,
     /// Taffy measurement cache.
     pub cache: taffy::Cache,
     /// Layout output before whole-pixel rounding.
     pub unrounded_layout: taffy::Layout,
-    /// Visual correction applied after taffy's block pass for float-relative
-    /// insets and absolute auto margins. Retaining the offset lets the next
-    /// cached reflow remove it before recomputing, so corrections are
-    /// idempotent.
+    /// The static-position correction `positioning::restore_static_positions`
+    /// applied after taffy's pass. Retaining it lets the next cached reflow
+    /// remove it before recomputing, so the correction is idempotent.
     pub post_layout_offset: taffy::Point<f32>,
     /// Final (rounded) layout: size + location relative to the parent box.
     pub final_layout: taffy::Layout,
@@ -276,6 +276,28 @@ pub struct LayoutBox {
 }
 
 impl LayoutBox {
+    /// Adds what the box tree knows about this box, and its computed style
+    /// does not, to a freshly converted taffy style. Every conversion of a
+    /// box's own style goes through here, so the incremental patch compares
+    /// like with like.
+    #[must_use]
+    pub(crate) fn adjust_style(&self, mut style: taffy::Style<Atom>) -> taffy::Style<Atom> {
+        // An `auto` width on a replaced element or a form control is its
+        // intrinsic width, never the container's (CSS 2.2 §10.3.4), and only a
+        // truly replaced one also ignores stretch alignment.
+        if let Some(replaced) = &self.replaced {
+            style.item_is_compressible_replaced = true;
+            style.item_is_replaced = matches!(
+                replaced,
+                ReplacedContent::Image(_) | ReplacedContent::Document(_)
+            );
+        }
+        if self.force_bfc && style.display == taffy::Display::Block {
+            style.display = taffy::Display::FlowRoot;
+        }
+        style
+    }
+
     #[must_use]
     pub fn new(kind: BoxKind, dom_node: Option<NodeId>, style: taffy::Style<Atom>) -> Self {
         Self {
@@ -303,6 +325,7 @@ impl LayoutBox {
             ifc: None,
             table: None,
             multicol: None,
+            grid_info: taffy::DetailedLayoutInfo::None,
             cache: taffy::Cache::new(),
             unrounded_layout: taffy::Layout::new(),
             post_layout_offset: taffy::Point::ZERO,

@@ -5,7 +5,7 @@
 //! internals directly (ADR-0005, decision 5). All value parsing is author-origin
 //! `NoQuirks` — the CSSOM setters the WPT `css/cssom` suite exercises.
 
-use cssparser::{Parser, ParserInput, ToCss as _};
+use cssparser::{Parser, ToCss as _};
 use servo_arc::Arc as ServoArc;
 use style::context::QuirksMode;
 use style::media_queries::MediaList;
@@ -31,7 +31,7 @@ pub fn parse_media_list(media: &str, url_data: &UrlExtraData) -> MediaList {
     if media.trim().is_empty() {
         return MediaList::empty();
     }
-    let context = ParserContext::new(
+    let mut context = ParserContext::new(
         Origin::Author,
         url_data,
         Some(CssRuleType::Media),
@@ -42,8 +42,7 @@ pub fn parse_media_list(media: &str, url_data: &UrlExtraData) -> MediaList {
         None,
         Default::default(),
     );
-    let mut input = ParserInput::new(media);
-    MediaList::parse(&context, &mut Parser::new(&mut input))
+    MediaList::parse(&mut context, &mut Parser::new(media))
 }
 
 /// `CSS.supports(property, value)`: whether `property` names a supported
@@ -84,14 +83,13 @@ pub fn supports_declaration(property: &str, value: &str, url_data: &UrlExtraData
 pub fn supports_condition(condition: &str, url_data: &UrlExtraData) -> bool {
     use style::stylesheets::supports_rule::parse_condition_or_declaration;
 
-    let mut input = ParserInput::new(condition);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(condition);
     let Ok(parsed) = parser.parse_entirely(parse_condition_or_declaration) else {
         return false;
     };
     // `Declaration::eval` asserts a style-rule context: a supports condition
     // tests what a declaration inside a style rule would accept.
-    let context = ParserContext::new(
+    let mut context = ParserContext::new(
         Origin::Author,
         url_data,
         Some(CssRuleType::Style),
@@ -102,7 +100,7 @@ pub fn supports_condition(condition: &str, url_data: &UrlExtraData) -> bool {
         None,
         Default::default(),
     );
-    parsed.eval(&context)
+    parsed.eval(&mut context)
 }
 
 /// A shared reference to a locked declaration block (a style rule's `block`).

@@ -6,30 +6,35 @@
 //! construction time.
 
 use style::Atom;
-use style::values::computed::CSSPixelLength;
-use style::values::computed::length_percentage::CalcLengthPercentage;
 use taffy::{
-    AvailableSpace, BlockContext, BoxGenerationMode, BoxSizing, Clear, CollapsibleMarginSet,
-    CoreStyle, Dimension, Direction, Float, Layout, LayoutPartialTree, LengthPercentage,
-    LengthPercentageAuto, MaybeResolve as _, NodeId, Overflow, Point, Position, Rect,
-    ResolveOrZero as _, RunMode, Size, SizingMode, Style, TraversePartialTree, TraverseTree,
-    compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
-    compute_leaf_layout,
+    AvailableSpace, BlockContext, Layout, LayoutOutput, LayoutPartialTree, NodeId, OofCandidate,
+    Point, Position, Rect, ResolveOrZero as _, RunMode, ScrollableOverflow, Size, Style,
+    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
+    compute_flexbox_layout, compute_grid_lanes_layout, compute_grid_layout, compute_leaf_layout,
+    compute_oof_layout,
 };
 
 use crate::replaced::replaced_measure_function;
 use crate::tree::{BoxId, BoxKind, LayoutTree, ReplacedContent};
 
-/// Resolves a taffy `calc()` handle back to the stylo expression it wraps.
-///
-/// SAFETY: the only `calc` values in our taffy styles are created by
-/// `stylo_taffy::to_taffy_style`, which stores a pointer to a
-/// `CalcLengthPercentage` owned by the `ComputedValues` captured on the
-/// originating box; those `ComputedValues` outlive the layout pass.
-#[allow(unsafe_code)]
-pub(crate) fn resolve_calc_value(calc_ptr: *const (), parent_size: f32) -> f32 {
-    let calc = unsafe { &*(calc_ptr as *const CalcLengthPercentage) };
-    calc.resolve(CSSPixelLength::new(parent_size)).px()
+/// Resolves a taffy `calc()` handle back to the stylo expression it wraps: a
+/// pointer into the `ComputedValues` the style was converted from, which the
+/// box keeps alive for the whole layout pass.
+pub(crate) use stylo_taffy::convert::resolve_calc_value;
+
+/// The scrollable-overflow rectangle of content that stays within `size`.
+/// Taffy only accumulates these; what script and paint see is our own
+/// post-layout pass (`crate::overflow`).
+pub(crate) fn overflow_within(size: Size<f32>) -> ScrollableOverflow {
+    ScrollableOverflow::new(
+        Rect {
+            left: 0.0,
+            right: size.width.max(0.0),
+            top: 0.0,
+            bottom: size.height.max(0.0),
+        },
+        Point { x: false, y: false },
+    )
 }
 
 impl LayoutTree {
@@ -49,198 +54,6 @@ impl LayoutTree {
             layout_box.unrounded_layout.location.x -= layout_box.post_layout_offset.x;
             layout_box.unrounded_layout.location.y -= layout_box.post_layout_offset.y;
             layout_box.post_layout_offset = Point::ZERO;
-        }
-    }
-
-    /// Applies CSS relative-position insets that taffy's float branch omits.
-    /// This happens after normal-flow layout because relative positioning is a
-    /// visual offset and must not influence float placement or parent height.
-    pub(crate) fn apply_relative_float_offsets(&mut self) {
-        let mut offsets = Vec::with_capacity(self.boxes.len());
-
-        for layout_box in &self.boxes {
-            if layout_box.style.float == Float::None
-                || layout_box.position != style::computed_values::position::T::Relative
-            {
-                offsets.push(Point::ZERO);
-                continue;
-            }
-
-            let (containing_size, direction) = layout_box.parent.map_or_else(
-                || {
-                    (
-                        Size {
-                            width: self.viewport.width,
-                            height: self.viewport.height,
-                        },
-                        Direction::Ltr,
-                    )
-                },
-                |parent| {
-                    let parent = self.box_(parent);
-                    let layout = parent.unrounded_layout;
-                    (
-                        Size {
-                            width: (layout.size.width
-                                - layout.padding.left
-                                - layout.padding.right
-                                - layout.border.left
-                                - layout.border.right
-                                - layout.scrollbar_size.width)
-                                .max(0.0),
-                            height: (layout.size.height
-                                - layout.padding.top
-                                - layout.padding.bottom
-                                - layout.border.top
-                                - layout.border.bottom
-                                - layout.scrollbar_size.height)
-                                .max(0.0),
-                        },
-                        CoreStyle::direction(&parent.style),
-                    )
-                },
-            );
-            let inset = layout_box.style.inset;
-            let left = inset
-                .left
-                .maybe_resolve(containing_size.width, resolve_calc_value);
-            let right = inset
-                .right
-                .maybe_resolve(containing_size.width, resolve_calc_value);
-            let top = inset
-                .top
-                .maybe_resolve(containing_size.height, resolve_calc_value);
-            let bottom = inset
-                .bottom
-                .maybe_resolve(containing_size.height, resolve_calc_value);
-
-            offsets.push(Point {
-                x: if direction == Direction::Rtl {
-                    right.map(|value| -value).or(left).unwrap_or(0.0)
-                } else {
-                    left.or(right.map(|value| -value)).unwrap_or(0.0)
-                },
-                y: top.or(bottom.map(|value| -value)).unwrap_or(0.0),
-            });
-        }
-
-        for (layout_box, offset) in self.boxes.iter_mut().zip(offsets) {
-            layout_box.unrounded_layout.location.x += offset.x;
-            layout_box.unrounded_layout.location.y += offset.y;
-            layout_box.post_layout_offset = offset;
-        }
-    }
-
-    /// Recomputes auto margins for absolutely positioned boxes when both
-    /// opposing insets and the axis size are definite. Taffy currently tests
-    /// the element size against the *remaining* free space, which incorrectly
-    /// zeroes both horizontal margins for common centered sidebars such as
-    /// `left: 0; right: 0; width: 155px; margin: auto`.
-    pub(crate) fn apply_absolute_auto_margins(&mut self) {
-        let mut corrections = Vec::with_capacity(self.boxes.len());
-
-        for layout_box in &self.boxes {
-            let Some(parent_id) = layout_box.parent else {
-                corrections.push(None);
-                continue;
-            };
-            if layout_box.style.position != Position::Absolute {
-                corrections.push(None);
-                continue;
-            }
-
-            let parent = self.box_(parent_id);
-            let parent_layout = parent.unrounded_layout;
-            let area_size = Size {
-                width: (parent_layout.size.width
-                    - parent_layout.border.left
-                    - parent_layout.border.right
-                    - parent_layout.scrollbar_size.width)
-                    .max(0.0),
-                height: (parent_layout.size.height
-                    - parent_layout.border.top
-                    - parent_layout.border.bottom
-                    - parent_layout.scrollbar_size.height)
-                    .max(0.0),
-            };
-            let area_offset = Point {
-                x: parent_layout.border.left,
-                y: parent_layout.border.top,
-            };
-            let inset = layout_box.style.inset;
-            let left = inset
-                .left
-                .maybe_resolve(area_size.width, resolve_calc_value);
-            let right = inset
-                .right
-                .maybe_resolve(area_size.width, resolve_calc_value);
-            let top = inset
-                .top
-                .maybe_resolve(area_size.height, resolve_calc_value);
-            let bottom = inset
-                .bottom
-                .maybe_resolve(area_size.height, resolve_calc_value);
-            let raw_margin = layout_box.style.margin;
-            let size = layout_box.unrounded_layout.size;
-            let mut resolved_margin = layout_box.unrounded_layout.margin;
-            let mut target = layout_box.unrounded_layout.location;
-            let mut changed = false;
-            let rtl = CoreStyle::direction(&parent.style) == Direction::Rtl;
-
-            // Percentage margins resolve against the containing-block *width* on
-            // both axes (CSS), so `area_size.width` is the percentage basis for
-            // each. Only the horizontal axis reverses under RTL.
-            if let Some((margin_left, margin_right, tx)) = resolve_absolute_auto_margin_axis(
-                layout_box.style.size.width.is_auto(),
-                left,
-                right,
-                raw_margin.left,
-                raw_margin.right,
-                size.width,
-                area_size.width,
-                area_offset.x,
-                area_size.width,
-                rtl,
-            ) {
-                resolved_margin.left = margin_left;
-                resolved_margin.right = margin_right;
-                target.x = tx;
-                changed = true;
-            }
-
-            if let Some((margin_top, margin_bottom, ty)) = resolve_absolute_auto_margin_axis(
-                layout_box.style.size.height.is_auto(),
-                top,
-                bottom,
-                raw_margin.top,
-                raw_margin.bottom,
-                size.height,
-                area_size.height,
-                area_offset.y,
-                area_size.width,
-                false,
-            ) {
-                resolved_margin.top = margin_top;
-                resolved_margin.bottom = margin_bottom;
-                target.y = ty;
-                changed = true;
-            }
-
-            corrections.push(changed.then_some((target, resolved_margin)));
-        }
-
-        for (layout_box, correction) in self.boxes.iter_mut().zip(corrections) {
-            let Some((target, resolved_margin)) = correction else {
-                continue;
-            };
-            let offset = Point {
-                x: target.x - layout_box.unrounded_layout.location.x,
-                y: target.y - layout_box.unrounded_layout.location.y,
-            };
-            layout_box.unrounded_layout.location = target;
-            layout_box.unrounded_layout.margin = resolved_margin;
-            layout_box.post_layout_offset.x += offset.x;
-            layout_box.post_layout_offset.y += offset.y;
         }
     }
 
@@ -333,13 +146,30 @@ impl LayoutTree {
         hidden
     }
 
-    /// The compute dispatcher (blitz-dom `compute_child_layout_internal`).
+    /// Lays out one box, then the out-of-flow boxes it contains — its own
+    /// `Absolute` children, since hoisting already moved each one under its
+    /// containing block. Runs inside the cache wrapper, so a cache hit does not
+    /// repeat the second half.
     fn compute_box_layout(
         &mut self,
         node_id: NodeId,
         inputs: taffy::tree::LayoutInput,
         block_ctx: Option<&mut BlockContext<'_>>,
-    ) -> taffy::LayoutOutput {
+    ) -> LayoutOutput {
+        let mut output = self.dispatch_box_layout(node_id, inputs, block_ctx);
+        if inputs.run_mode == RunMode::PerformLayout {
+            compute_oof_layout(self, node_id, &mut output);
+        }
+        output
+    }
+
+    /// The compute dispatcher (blitz-dom `compute_child_layout_internal`).
+    fn dispatch_box_layout(
+        &mut self,
+        node_id: NodeId,
+        inputs: taffy::tree::LayoutInput,
+        block_ctx: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
         // The one funnel into taffy's recursion: `compute_child_layout` and
         // `compute_block_child_layout` both land here, and `TableTreeWrapper`
         // delegates to it, so one checkpoint budgets the whole compute pass
@@ -351,47 +181,15 @@ impl LayoutTree {
         let font_size = layout_box.font_size;
         let line_height = layout_box.line_height;
         let replaced = layout_box.replaced.clone();
-        let force_bfc = layout_box.force_bfc;
 
         match kind {
             BoxKind::Replaced => match replaced.expect("Replaced box without replaced content") {
                 // An `<iframe>` sizes by exactly the replaced-element rules an
                 // `<img>` does; only the intrinsic size's origin differs.
                 ReplacedContent::Image(context) | ReplacedContent::Document(context) => {
-                    // A block-level replaced element with `width: auto` uses its
-                    // intrinsic width (CSS 2.2 §10.3.4), not the container width
-                    // taffy's block algorithm stretches a block child to. Drop
-                    // the stretched known width so the replaced measure resolves
-                    // the intrinsic (or aspect-derived) size. Flex/grid items
-                    // keep the size their container resolved — they may
-                    // legitimately grow/shrink.
-                    let (parent, width_is_auto) = {
-                        let this = self.layout_box_from_taffy(node_id);
-                        (this.parent, this.style.size.width.is_auto())
-                    };
-                    let parent_is_block =
-                        parent.is_some_and(|p| self.box_(p).style.display == taffy::Display::Block);
-                    let mut known = inputs.known_dimensions;
-                    if width_is_auto && parent_is_block {
-                        known.width = None;
-                    }
-
                     let style = &self.layout_box_from_taffy(node_id).style;
-                    let computed = replaced_measure_function(
-                        known,
-                        inputs.parent_size,
-                        inputs.available_space,
-                        &context,
-                        style,
-                    );
-                    taffy::LayoutOutput {
-                        size: computed,
-                        content_size: computed,
-                        first_baselines: taffy::Point::NONE,
-                        top_margin: CollapsibleMarginSet::ZERO,
-                        bottom_margin: CollapsibleMarginSet::ZERO,
-                        margins_can_collapse_through: false,
-                    }
+                    let computed = replaced_measure_function(inputs, &context, style);
+                    LayoutOutput::from_sizes(computed, overflow_within(computed))
                 }
                 ReplacedContent::TextInput {
                     rows,
@@ -484,10 +282,17 @@ impl LayoutTree {
                 let mut wrapper = crate::table::TableTreeWrapper { tree: self, ctx };
                 let mut output = compute_grid_layout(&mut wrapper, node_id, inputs);
 
-                // Cap content size at node size to prevent scrolling
+                // Cap the overflow at the node's size to prevent scrolling
                 // (blitz-dom's table hack).
-                output.content_size.width = output.content_size.width.min(output.size.width);
-                output.content_size.height = output.content_size.height.min(output.size.height);
+                output.scrollable_overflow_rect = overflow_within(output.size);
+
+                // Out-of-flow boxes take no part in the table grid, which only
+                // sees the cells: they enter here, statically placed at the
+                // table's content origin.
+                if inputs.run_mode == RunMode::PerformLayout {
+                    let content_origin = self.content_origin(node_id, inputs.parent_size.width);
+                    self.push_out_of_flow_children(node_id, &mut output, |_| content_origin);
+                }
 
                 output
             }
@@ -501,134 +306,10 @@ impl LayoutTree {
             }
 
             _ => match self.layout_box_from_taffy(node_id).style.display {
-                taffy::Display::Block => {
-                    // Taffy folds `min-height` into the "style-based known
-                    // size" a block hands down as the percentage basis for its
-                    // children. CSS does not: a percentage height resolves
-                    // against the containing block's *computed height*, and an
-                    // `auto` height stays indefinite (the percentage then
-                    // behaves as `auto`) no matter what `min-height` says.
-                    // Leaving it in makes a `height: 100%` child collapse onto
-                    // the minimum — on mgid.com `main` is `flex: 1 1 0%;
-                    // min-height: 480px` wrapping a `height: 100%` element, so
-                    // the whole page collapsed to 480px and the footer landed
-                    // under the hero. Hide it from the inner pass and apply it
-                    // as what it is: a lower bound on the result.
-                    let hidden_min = {
-                        let this = self.layout_box_from_taffy_mut(node_id);
-                        (this.style.size.height.is_auto() && !this.style.min_size.height.is_auto())
-                            .then(|| {
-                                std::mem::replace(
-                                    &mut this.style.min_size.height,
-                                    Dimension::auto(),
-                                )
-                            })
-                    };
-
-                    // Under `SizingMode::ContentSize` the same reasoning reaches
-                    // `size.height` itself. Taffy is being asked for a purely
-                    // content-based measurement and already ignores the node's own
-                    // size style when sizing the node — but it still folds
-                    // `size.height` into `container_percentage_resolution_height`
-                    // (taffy block.rs:461), the basis it hands children for
-                    // percentage heights. CSS Flexbox §4.5 is explicit that a flex
-                    // item's own height must not influence its content size
-                    // suggestion, so a `height: 100%` child would otherwise resolve
-                    // against the item's specified height and inflate the automatic
-                    // minimum size straight back up to it.
-                    //
-                    // This latch is deliberately *independent* of `hidden_min`
-                    // above, which is computed first, from the real `size.height`:
-                    // folding the two together would make a `height: 10px;
-                    // min-height: 50%` item take `hidden_min`'s restore path, whose
-                    // floor resolves that percentage against the parent — the very
-                    // thing CSS forbids when the flex container's height is
-                    // indefinite (`percentage-size.html`).
-                    let hidden_height =
-                        (inputs.sizing_mode == SizingMode::ContentSize).then(|| {
-                            let this = self.layout_box_from_taffy_mut(node_id);
-                            std::mem::replace(&mut this.style.size.height, Dimension::auto())
-                        });
-
-                    let mut output = compute_block_layout(self, node_id, inputs, block_ctx);
-                    if let Some(height) = hidden_height {
-                        self.layout_box_from_taffy_mut(node_id).style.size.height = height;
-                    }
-                    if let Some(min_height) = hidden_min {
-                        self.layout_box_from_taffy_mut(node_id)
-                            .style
-                            .min_size
-                            .height = min_height;
-                        if let Some(mut min) =
-                            min_height.maybe_resolve(inputs.parent_size.height, resolve_calc_value)
-                        {
-                            // `output.size.height` is a border-box height. With
-                            // the default `content-box` sizing, `min-height`
-                            // bounds the *content* box, so lift it to a
-                            // border-box floor by adding the block's vertical
-                            // padding + border (`border-box` sizing already
-                            // includes them). Percentage padding/border resolve
-                            // against the containing-block inline size.
-                            let style = &self.layout_box_from_taffy(node_id).style;
-                            if style.box_sizing == BoxSizing::ContentBox {
-                                let padding = style
-                                    .padding
-                                    .resolve_or_zero(inputs.parent_size.width, resolve_calc_value);
-                                let border = style
-                                    .border
-                                    .resolve_or_zero(inputs.parent_size.width, resolve_calc_value);
-                                min += padding.top + padding.bottom + border.top + border.bottom;
-                            }
-                            output.size.height = output.size.height.max(min);
-                        }
-                    }
-
-                    // Taffy's experimental float layout contains floats in a
-                    // BFC using max(in-flow-height, tallest-float-bottom). If
-                    // the final float is shorter, a following clear box may
-                    // end before the tallest float, and bottom padding is then
-                    // lost by that max(). An auto-height BFC must contain the
-                    // entire float margin box *and* its own bottom inset.
-                    if force_bfc
-                        && inputs.run_mode == RunMode::PerformLayout
-                        && self
-                            .layout_box_from_taffy(node_id)
-                            .style
-                            .size
-                            .height
-                            .is_auto()
-                    {
-                        let children = self.layout_box_from_taffy(node_id).children.clone();
-                        let float_bottom = children
-                            .into_iter()
-                            .filter_map(|child_id| {
-                                let child = self.box_(child_id);
-                                (child.style.float != Float::None
-                                    && child.style.position != Position::Absolute)
-                                    .then_some(
-                                        child.unrounded_layout.location.y
-                                            + child.unrounded_layout.size.height
-                                            + child.unrounded_layout.margin.bottom,
-                                    )
-                            })
-                            .fold(0.0_f32, f32::max);
-
-                        if float_bottom > 0.0 {
-                            let style = &self.layout_box_from_taffy(node_id).style;
-                            let padding = style
-                                .padding
-                                .resolve_or_zero(Some(output.size.width), resolve_calc_value);
-                            let border = style
-                                .border
-                                .resolve_or_zero(Some(output.size.width), resolve_calc_value);
-                            output.size.height = output
-                                .size
-                                .height
-                                .max(float_bottom + padding.bottom + border.bottom);
-                        }
-                    }
-
-                    output
+                display @ (taffy::Display::Block | taffy::Display::FlowRoot) => {
+                    // A flow root starts its own block formatting context.
+                    let block_ctx = block_ctx.filter(|_| display == taffy::Display::Block);
+                    compute_block_layout(self, node_id, inputs, block_ctx)
                 }
                 taffy::Display::Flex => {
                     let hidden_grow = self.hide_flex_grow_for_intrinsic_main_size(node_id, inputs);
@@ -639,82 +320,52 @@ impl LayoutTree {
                     output
                 }
                 taffy::Display::Grid => compute_grid_layout(self, node_id, inputs),
-                taffy::Display::None => taffy::LayoutOutput::HIDDEN,
+                taffy::Display::GridLanes => compute_grid_lanes_layout(self, node_id, inputs),
+                taffy::Display::None => LayoutOutput::HIDDEN,
             },
         }
     }
-}
 
-/// Resolves auto margins and the placement offset for one axis of an
-/// absolutely positioned box whose opposing insets and size are both definite
-/// (the shared body of the horizontal and vertical passes in
-/// [`LayoutTree::apply_absolute_auto_margins`]). Returns
-/// `(margin_start, margin_end, target)` when a correction applies, else `None`.
-///
-/// `percent_basis` is the containing-block width against which percentage
-/// margins resolve on *both* axes; `rtl` reverses the free space and anchors
-/// placement to the end edge (horizontal axis only — callers pass `false` for
-/// the vertical one).
-#[allow(clippy::too_many_arguments)]
-fn resolve_absolute_auto_margin_axis(
-    size_is_auto: bool,
-    start_inset: Option<f32>,
-    end_inset: Option<f32>,
-    raw_start: LengthPercentageAuto,
-    raw_end: LengthPercentageAuto,
-    size: f32,
-    area_size: f32,
-    area_offset: f32,
-    percent_basis: f32,
-    rtl: bool,
-) -> Option<(f32, f32, f32)> {
-    if size_is_auto {
-        return None;
+    /// The content-box origin of a box relative to its border box.
+    fn content_origin(&self, node_id: NodeId, parent_width: Option<f32>) -> Point<f32> {
+        let style = &self.layout_box_from_taffy(node_id).style;
+        let padding = style
+            .padding
+            .resolve_or_zero(parent_width, resolve_calc_value);
+        let border = style
+            .border
+            .resolve_or_zero(parent_width, resolve_calc_value);
+        Point {
+            x: padding.left + border.left,
+            y: padding.top + border.top,
+        }
     }
-    let (Some(start), Some(end)) = (start_inset, end_inset) else {
-        return None;
-    };
-    if !(raw_start.is_auto() || raw_end.is_auto()) {
-        return None;
-    }
-    let fixed_start = raw_start
-        .maybe_resolve(percent_basis, resolve_calc_value)
-        .unwrap_or(0.0);
-    let fixed_end = raw_end
-        .maybe_resolve(percent_basis, resolve_calc_value)
-        .unwrap_or(0.0);
-    let free = area_size - start - end - size - fixed_start - fixed_end;
-    let (margin_start, margin_end) = resolve_absolute_auto_margin_pair(
-        raw_start.is_auto(),
-        raw_end.is_auto(),
-        fixed_start,
-        fixed_end,
-        free,
-        rtl,
-    );
-    let target = if rtl {
-        area_offset + area_size - size - end - margin_end
-    } else {
-        area_offset + start + margin_start
-    };
-    Some((margin_start, margin_end, target))
-}
 
-fn resolve_absolute_auto_margin_pair(
-    start_auto: bool,
-    end_auto: bool,
-    fixed_start: f32,
-    fixed_end: f32,
-    free: f32,
-    reverse_negative: bool,
-) -> (f32, f32) {
-    match (start_auto, end_auto) {
-        (true, true) if free >= 0.0 => (free / 2.0, free / 2.0),
-        (true, true) if reverse_negative => (free, 0.0),
-        (true, true) => (0.0, free),
-        (true, false) => (free, fixed_end),
-        (false, true) => (fixed_start, free),
-        (false, false) => (fixed_start, fixed_end),
+    /// Hands a box's out-of-flow children to taffy's positioning pass, for the
+    /// two layouts of ours (inline and table) taffy does not walk itself.
+    /// `static_position` places the child's margin box, in the box's own
+    /// border-box space.
+    pub(crate) fn push_out_of_flow_children(
+        &self,
+        node_id: NodeId,
+        output: &mut LayoutOutput,
+        static_position: impl Fn(BoxId) -> Point<f32>,
+    ) {
+        let children = &self.layout_box_from_taffy(node_id).children;
+        for (order, &child) in children.iter().enumerate() {
+            let position = self.box_(child).style.position;
+            if position != Position::Absolute {
+                continue;
+            }
+            output.oof_candidates.push(OofCandidate {
+                node: child.into(),
+                order: order as u32,
+                position,
+                static_position: static_position(child).map(|offset| {
+                    taffy::AxisStaticPosition::from_edge(offset, taffy::AxisStaticEdge::Start)
+                }),
+            });
+        }
     }
 }
 
@@ -755,103 +406,6 @@ impl TraversePartialTree for LayoutTree {
 
 impl TraverseTree for LayoutTree {}
 
-/// A borrowed block-item style that can make a clearfix container establish
-/// a layout BFC without changing its computed overflow (which paint and
-/// geometry must continue to observe).
-pub struct BlockItemStyleRef<'a> {
-    style: &'a Style<Atom>,
-    force_bfc: bool,
-}
-
-impl CoreStyle for BlockItemStyleRef<'_> {
-    type CustomIdent = Atom;
-
-    fn box_generation_mode(&self) -> BoxGenerationMode {
-        CoreStyle::box_generation_mode(self.style)
-    }
-
-    fn is_block(&self) -> bool {
-        CoreStyle::is_block(self.style)
-    }
-
-    fn is_compressible_replaced(&self) -> bool {
-        CoreStyle::is_compressible_replaced(self.style)
-    }
-
-    fn box_sizing(&self) -> BoxSizing {
-        CoreStyle::box_sizing(self.style)
-    }
-
-    fn direction(&self) -> Direction {
-        CoreStyle::direction(self.style)
-    }
-
-    fn overflow(&self) -> Point<Overflow> {
-        if self.force_bfc {
-            Point {
-                x: Overflow::Hidden,
-                y: Overflow::Hidden,
-            }
-        } else {
-            CoreStyle::overflow(self.style)
-        }
-    }
-
-    fn scrollbar_width(&self) -> f32 {
-        CoreStyle::scrollbar_width(self.style)
-    }
-
-    fn position(&self) -> Position {
-        CoreStyle::position(self.style)
-    }
-
-    fn inset(&self) -> Rect<LengthPercentageAuto> {
-        CoreStyle::inset(self.style)
-    }
-
-    fn size(&self) -> Size<Dimension> {
-        CoreStyle::size(self.style)
-    }
-
-    fn min_size(&self) -> Size<Dimension> {
-        CoreStyle::min_size(self.style)
-    }
-
-    fn max_size(&self) -> Size<Dimension> {
-        CoreStyle::max_size(self.style)
-    }
-
-    fn aspect_ratio(&self) -> Option<f32> {
-        CoreStyle::aspect_ratio(self.style)
-    }
-
-    fn margin(&self) -> Rect<LengthPercentageAuto> {
-        CoreStyle::margin(self.style)
-    }
-
-    fn padding(&self) -> Rect<LengthPercentage> {
-        CoreStyle::padding(self.style)
-    }
-
-    fn border(&self) -> Rect<LengthPercentage> {
-        CoreStyle::border(self.style)
-    }
-}
-
-impl taffy::BlockItemStyle for BlockItemStyleRef<'_> {
-    fn is_table(&self) -> bool {
-        self.style.item_is_table
-    }
-
-    fn float(&self) -> Float {
-        self.style.float
-    }
-
-    fn clear(&self) -> Clear {
-        self.style.clear
-    }
-}
-
 impl LayoutPartialTree for LayoutTree {
     type CoreContainerStyle<'a>
         = &'a taffy::Style<Atom>
@@ -868,8 +422,8 @@ impl LayoutPartialTree for LayoutTree {
         self.layout_box_from_taffy_mut(node_id).unrounded_layout = *layout;
     }
 
-    fn resolve_calc_value(&self, calc_ptr: *const (), parent_size: f32) -> f32 {
-        resolve_calc_value(calc_ptr, parent_size)
+    fn resolve_calc_value(&self, calc: taffy::CalcHandle, parent_size: f32) -> f32 {
+        resolve_calc_value(calc, parent_size)
     }
 
     #[inline(always)]
@@ -877,7 +431,7 @@ impl LayoutPartialTree for LayoutTree {
         &mut self,
         node_id: NodeId,
         inputs: taffy::LayoutInput,
-    ) -> taffy::LayoutOutput {
+    ) -> LayoutOutput {
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
             tree.compute_box_layout(node_id, inputs, None)
         })
@@ -886,11 +440,7 @@ impl LayoutPartialTree for LayoutTree {
 
 impl taffy::CacheTree for LayoutTree {
     #[inline]
-    fn cache_get(
-        &self,
-        node_id: NodeId,
-        inputs: &taffy::LayoutInput,
-    ) -> Option<taffy::LayoutOutput> {
+    fn cache_get(&self, node_id: NodeId, inputs: &taffy::LayoutInput) -> Option<LayoutOutput> {
         self.layout_box_from_taffy(node_id).cache.get(inputs)
     }
 
@@ -899,7 +449,7 @@ impl taffy::CacheTree for LayoutTree {
         &mut self,
         node_id: NodeId,
         inputs: &taffy::LayoutInput,
-        layout_output: taffy::LayoutOutput,
+        layout_output: LayoutOutput,
     ) {
         self.layout_box_from_taffy_mut(node_id)
             .cache
@@ -919,7 +469,7 @@ impl taffy::LayoutBlockContainer for LayoutTree {
         Self: 'a;
 
     type BlockItemStyle<'a>
-        = BlockItemStyleRef<'a>
+        = &'a Style<Atom>
     where
         Self: 'a;
 
@@ -928,11 +478,7 @@ impl taffy::LayoutBlockContainer for LayoutTree {
     }
 
     fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_> {
-        let child = self.layout_box_from_taffy(child_node_id);
-        BlockItemStyleRef {
-            style: &child.style,
-            force_bfc: child.force_bfc,
-        }
+        self.get_core_container_style(child_node_id)
     }
 
     #[inline(always)]
@@ -941,7 +487,7 @@ impl taffy::LayoutBlockContainer for LayoutTree {
         node_id: NodeId,
         inputs: taffy::LayoutInput,
         block_ctx: Option<&mut BlockContext<'_>>,
-    ) -> taffy::LayoutOutput {
+    ) -> LayoutOutput {
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
             tree.compute_box_layout(node_id, inputs, block_ctx)
         })
@@ -986,6 +532,79 @@ impl taffy::LayoutGridContainer for LayoutTree {
     fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_> {
         self.get_core_container_style(child_node_id)
     }
+
+    fn set_detailed_grid_info(
+        &mut self,
+        node_id: NodeId,
+        info: taffy::DetailedGridInfo<Self::CustomIdent>,
+    ) {
+        self.set_grid_info(node_id, || taffy::DetailedLayoutInfo::Grid(Box::new(info)));
+    }
+
+    fn set_detailed_grid_lanes_info(
+        &mut self,
+        node_id: NodeId,
+        info: taffy::DetailedGridLanesInfo<Self::CustomIdent>,
+    ) {
+        self.set_grid_info(node_id, || {
+            taffy::DetailedLayoutInfo::GridLanes(Box::new(info))
+        });
+    }
+}
+
+impl LayoutTree {
+    fn set_grid_info(
+        &mut self,
+        node_id: NodeId,
+        info: impl FnOnce() -> taffy::DetailedLayoutInfo<Atom>,
+    ) {
+        let contains_out_of_flow = self
+            .layout_box_from_taffy(node_id)
+            .children
+            .iter()
+            .any(|&child| self.box_(child).style.position == Position::Absolute);
+        self.layout_box_from_taffy_mut(node_id).grid_info = if contains_out_of_flow {
+            info()
+        } else {
+            taffy::DetailedLayoutInfo::None
+        };
+    }
+}
+
+/// Taffy hoists out-of-flow boxes to their containing block; this tree has
+/// done that before layout (`crate::positioning`), so a box's `children` *are*
+/// the list taffy would keep and there is nothing to record.
+impl taffy::LayoutContainingBlock for LayoutTree {
+    type OofItemStyle<'a>
+        = &'a Style<Atom>
+    where
+        Self: 'a;
+
+    fn get_oof_item_style(&self, node_id: NodeId) -> Self::OofItemStyle<'_> {
+        self.get_core_container_style(node_id)
+    }
+
+    fn clear_hoisted_children(&mut self, _node_id: NodeId) {}
+
+    fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]) {
+        debug_assert!(
+            hoisted
+                .iter()
+                .all(|&child| self.layout_box_from_taffy(child).parent == Some(node_id.into())),
+            "an out-of-flow box was claimed by a box that is not its parent"
+        );
+    }
+
+    fn get_detailed_layout_info(
+        &self,
+        node_id: NodeId,
+    ) -> &taffy::DetailedLayoutInfo<Self::CustomIdent> {
+        let layout_box = self.layout_box_from_taffy(node_id);
+        match layout_box.style.display {
+            taffy::Display::Grid | taffy::Display::GridLanes => &layout_box.grid_info,
+            _ => &taffy::DetailedLayoutInfo::None,
+        }
+    }
 }
 
 impl taffy::RoundTree for LayoutTree {
@@ -995,5 +614,19 @@ impl taffy::RoundTree for LayoutTree {
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
         self.layout_box_from_taffy_mut(node_id).final_layout = *layout;
+    }
+
+    // Every box is some box's child exactly once, out-of-flow ones included
+    // (see `LayoutContainingBlock` above), so rounding follows `children` alone.
+    fn is_out_of_flow(&self, _node_id: NodeId) -> bool {
+        false
+    }
+
+    fn hoisted_child_count(&self, _node_id: NodeId) -> usize {
+        0
+    }
+
+    fn get_hoisted_child_id(&self, _node_id: NodeId, _index: usize) -> NodeId {
+        unreachable!("hoisted_child_count is always zero")
     }
 }

@@ -37,20 +37,22 @@ pub(crate) fn resolve_scrollable_overflow(tree: &mut LayoutTree) {
 /// flips with `direction: rtl`, and — independently — with
 /// `flex-direction: row-reverse`, which redefines the flex *main-start* to
 /// the inline-end without touching `direction` itself; when both flip, they
-/// cancel out. `flex-wrap: wrap-reverse` reorders cross-axis lines but does
-/// not redefine which physical edge is the axis's end, so it is not
-/// considered here.
+/// cancel out. `flex-wrap: wrap-reverse` does to the cross axis what a
+/// `*-reverse` direction does to the main one: lines stack from the far edge,
+/// so that is where the overflow a user can scroll to begins.
 pub(crate) fn logical_end_is_positive(style: &taffy::Style<Atom>) -> (bool, bool) {
     let rtl = taffy::CoreStyle::direction(style) == taffy::Direction::Rtl;
     if style.display != taffy::Display::Flex {
         return (!rtl, true);
     }
-    match style.flex_direction {
-        taffy::FlexDirection::Row => (!rtl, true),
-        taffy::FlexDirection::RowReverse => (rtl, true),
-        taffy::FlexDirection::Column => (!rtl, true),
-        taffy::FlexDirection::ColumnReverse => (!rtl, false),
-    }
+    let cross = style.flex_wrap == taffy::FlexWrap::WrapReverse;
+    let (x_reversed, y_reversed) = match style.flex_direction {
+        taffy::FlexDirection::Row => (false, cross),
+        taffy::FlexDirection::RowReverse => (true, cross),
+        taffy::FlexDirection::Column => (cross, false),
+        taffy::FlexDirection::ColumnReverse => (cross, true),
+    };
+    (x_reversed == rtl, !y_reversed)
 }
 
 /// Computes `scrollable_overflow` for `box_id` and returns its contribution

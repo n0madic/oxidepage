@@ -16,10 +16,10 @@ pub(crate) mod stylo {
     pub(crate) use style::values::computed::BaselineShift;
     pub(crate) use style::values::computed::OverflowWrap;
     pub(crate) use style::values::computed::WordBreak;
-    pub(crate) use style::values::computed::font::FontStretch;
     pub(crate) use style::values::computed::font::FontStyle;
     pub(crate) use style::values::computed::font::FontVariationSettings;
     pub(crate) use style::values::computed::font::FontWeight;
+    pub(crate) use style::values::computed::font::FontWidth;
     pub(crate) use style::values::computed::font::GenericFontFamily;
     pub(crate) use style::values::computed::font::LineHeight;
     pub(crate) use style::values::computed::font::SingleFontFamily;
@@ -49,7 +49,7 @@ pub(crate) fn query_font_family(input: &stylo::SingleFontFamily) -> parley::Quer
     match input {
         stylo::SingleFontFamily::FamilyName(name) => {
             'ret: {
-                let name = name.name.as_ref();
+                let name: &str = &name.name;
 
                 // Legacy web compatibility
                 #[cfg(target_vendor = "apple")]
@@ -74,7 +74,7 @@ pub(crate) fn font_weight(input: stylo::FontWeight) -> parley::FontWeight {
     parley::FontWeight::new(input.value())
 }
 
-pub(crate) fn font_width(input: stylo::FontStretch) -> parley::FontWidth {
+pub(crate) fn font_width(input: stylo::FontWidth) -> parley::FontWidth {
     parley::FontWidth::from_percentage(input.0.to_float())
 }
 
@@ -102,7 +102,10 @@ pub(crate) fn white_space_collapse(input: stylo::WhiteSpaceCollapse) -> parley::
         stylo::WhiteSpaceCollapse::Collapse => parley::WhiteSpaceCollapse::Collapse,
         stylo::WhiteSpaceCollapse::Preserve => parley::WhiteSpaceCollapse::Preserve,
         stylo::WhiteSpaceCollapse::PreserveBreaks => parley::WhiteSpaceCollapse::PreserveBreaks,
-        stylo::WhiteSpaceCollapse::BreakSpaces => parley::WhiteSpaceCollapse::BreakSpaces,
+        // `preserve-spaces` is behind a pref that stays off.
+        stylo::WhiteSpaceCollapse::PreserveSpaces | stylo::WhiteSpaceCollapse::BreakSpaces => {
+            parley::WhiteSpaceCollapse::BreakSpaces
+        }
     }
 }
 
@@ -116,7 +119,14 @@ pub(crate) fn vertical_align(
 ) -> parley::VerticalAlign {
     let box_styles = style.get_box();
     let alignment = match box_styles.alignment_baseline {
-        stylo::AlignmentBaseline::Baseline => parley::AlignmentBaseline::Baseline,
+        // css-inline-3's metric baselines are behind a pref that stays off:
+        // parley has no counterpart for them.
+        stylo::AlignmentBaseline::Baseline
+        | stylo::AlignmentBaseline::Alphabetic
+        | stylo::AlignmentBaseline::Ideographic
+        | stylo::AlignmentBaseline::Central
+        | stylo::AlignmentBaseline::Mathematical
+        | stylo::AlignmentBaseline::Hanging => parley::AlignmentBaseline::Baseline,
         stylo::AlignmentBaseline::TextBottom => parley::AlignmentBaseline::TextBottom,
         stylo::AlignmentBaseline::Middle => parley::AlignmentBaseline::Middle,
         stylo::AlignmentBaseline::TextTop => parley::AlignmentBaseline::TextTop,
@@ -198,7 +208,7 @@ pub(crate) fn style(
     // Convert Bold/Italic
     let font_weight = self::font_weight(font_styles.font_weight);
     let font_style = self::font_style(font_styles.font_style);
-    let font_width = self::font_width(font_styles.font_stretch);
+    let font_width = self::font_width(font_styles.font_width);
     let font_variations = self::font_variations(&font_styles.font_variation_settings);
 
     // Convert font family
@@ -210,7 +220,7 @@ pub(crate) fn style(
         .map(|family| match family {
             stylo::SingleFontFamily::FamilyName(name) => {
                 'ret: {
-                    let name = name.name.as_ref();
+                    let name: &str = &name.name;
 
                     // Legacy web compatibility
                     #[cfg(target_vendor = "apple")]
@@ -237,7 +247,8 @@ pub(crate) fn style(
 
     // Wrapping and breaking
     let word_break = match itext_styles.word_break {
-        stylo::WordBreak::Normal => parley::WordBreak::Normal,
+        // `break-word` is behind a pref that stays off.
+        stylo::WordBreak::Normal | stylo::WordBreak::BreakWord => parley::WordBreak::Normal,
         stylo::WordBreak::BreakAll => parley::WordBreak::BreakAll,
         stylo::WordBreak::KeepAll => parley::WordBreak::KeepAll,
     };
@@ -293,7 +304,7 @@ pub(crate) fn text_align(style: &stylo::ComputedValues) -> ::parley::layout::Ali
     use ::parley::layout::Alignment;
     use style::values::specified::TextAlignKeyword;
 
-    match style.clone_text_align() {
+    match *style.get_text_align() {
         TextAlignKeyword::Start => Alignment::Start,
         TextAlignKeyword::Left => Alignment::Left,
         TextAlignKeyword::Right => Alignment::Right,

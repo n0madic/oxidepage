@@ -17,6 +17,7 @@ use style::context::{
     QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext,
     StyleContext,
 };
+use style::device::servo::MediaData;
 use style::dom::{TElement, TNode};
 use style::driver;
 use style::global_style_data::GLOBAL_STYLE_DATA;
@@ -24,7 +25,9 @@ use style::invalidation::stylesheets::RuleChangeKind;
 use style::media_queries::{MediaList, MediaType};
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::queries::values::PrefersColorScheme;
+use style::queries::values::{
+    PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
+};
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::stylesheets::{
@@ -33,11 +36,10 @@ use style::stylesheets::{
 };
 use style::stylist::Stylist;
 use style::thread_state::{self, ThreadState};
-use style::traversal::{DomTraversal, PerLevelTraversalData, recalc_style_at};
+use style::traversal::{DomTraversal, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 
 use style::author_styles::AuthorStyles;
-use style::stylesheets::CustomMediaMap;
 
 use crate::fonts::NoopFontMetricsProvider;
 
@@ -87,6 +89,16 @@ impl Default for Viewport {
 pub type FontMetricsProviderFactory =
     std::sync::Arc<dyn Fn() -> Box<dyn style::device::servo::FontMetricsProvider>>;
 
+/// What the UA-only `env(-moz-submit-string)` answers. Our UA sheet never asks.
+const SUBMIT_LABEL: &str = "Submit";
+
+/// The key CSS `random()` is hashed with, next to each element's own seed.
+///
+/// A constant, not entropy: the device is rebuilt on every viewport change, and
+/// a value that moved with it would relayout the page on a resize. It also
+/// makes a render reproducible from run to run.
+const RANDOM_HASHER_KEY: (u64, u64) = (0x6f78_6964_6570_6167, 0x6373_735f_726e_6421);
+
 fn make_device(viewport: Viewport, metrics: &FontMetricsProviderFactory) -> style::device::Device {
     // The virtual display fills the viewport exactly, so `device-width` and
     // `device-height` report the viewport scaled into device pixels.
@@ -98,16 +110,23 @@ fn make_device(viewport: Viewport, metrics: &FontMetricsProviderFactory) -> styl
     // `any-pointer`, `hover`, and `any-hover` answer `none`.
     let pointer_capabilities = PointerCapabilities::empty();
     style::device::Device::new(
-        MediaType::screen(),
-        QuirksMode::NoQuirks,
-        euclid::Size2D::new(viewport.width, viewport.height),
-        device_size,
-        euclid::Scale::new(viewport.dpr),
-        metrics(),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
-        PrefersColorScheme::Light,
-        pointer_capabilities,
-        pointer_capabilities,
+        metrics(),
+        SUBMIT_LABEL.into(),
+        RANDOM_HASHER_KEY,
+        MediaData {
+            media_type: MediaType::screen(),
+            viewport_size: euclid::Size2D::new(viewport.width, viewport.height),
+            device_size,
+            device_pixel_ratio: euclid::Scale::new(viewport.dpr),
+            quirks_mode: QuirksMode::NoQuirks,
+            prefers_color_scheme: PrefersColorScheme::Light,
+            prefers_contrast: PrefersContrast::NoPreference,
+            prefers_reduced_motion: PrefersReducedMotion::NoPreference,
+            prefers_reduced_transparency: PrefersReducedTransparency::NoPreference,
+            primary_pointer_capabilities: pointer_capabilities,
+            all_pointer_capabilities: pointer_capabilities,
+        },
     )
 }
 
@@ -203,9 +222,10 @@ impl StyleEngine {
     pub fn for_document(tree: &DomTree, document: NodeId, viewport: Viewport) -> Self {
         // Enable the layout features stylo gates behind static prefs so the
         // corresponding CSS parses and cascades (grid, multicol, …).
-        style_config::set_pref!("layout.grid.enabled", true);
-        style_config::set_pref!("layout.columns.enabled", true);
+        style_config::set_pref!("layout.css.columns.enabled", true);
         style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
+        style_config::set_pref!("layout.css.background-clip.text.enabled", true);
+        style_config::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
         style_config::set_pref!("layout.threads", 1);
 
         let metrics_factory: FontMetricsProviderFactory =
@@ -587,7 +607,6 @@ impl StyleEngine {
     fn flush_shadow_scopes(&mut self, tree: &mut DomTree) {
         self.shadow_scopes
             .retain(|&root, _| tree.is_shadow_root(root));
-        let custom_media = CustomMediaMap::default();
         for (&root, scope) in &mut self.shadow_scopes {
             let guard = self.lock.read();
             if scope.dirty {
@@ -598,12 +617,7 @@ impl StyleEngine {
                     .map(|(_, sheet)| sheet)
                     .chain(scope.adopted.iter());
                 for sheet in sheets {
-                    styles.stylesheets.append_stylesheet(
-                        None,
-                        &custom_media,
-                        sheet.clone(),
-                        &guard,
-                    );
+                    styles.stylesheets.append_stylesheet(sheet.clone(), &guard);
                 }
                 scope.styles = styles;
                 scope.dirty = false;
@@ -850,7 +864,13 @@ impl StyleEngine {
             }
         }
 
-        self.stylist.rule_tree().maybe_gc();
+        #[allow(unsafe_code)]
+        // SAFETY: the collector needs the tree to itself. The traversal above
+        // has returned, it ran on this thread, and `&mut self` excludes every
+        // other user of the stylist.
+        unsafe {
+            self.stylist.rule_tree().root().maybe_gc();
+        }
         // Only *our* document's snapshots: another frame's engine has not run
         // yet and clearing them would drop its invalidation (ADR-0035 D1).
         tree.clear_snapshots(self.document);
@@ -935,7 +955,6 @@ where
 {
     fn process_preorder<F: FnMut(E::ConcreteNode)>(
         &self,
-        traversal_data: &PerLevelTraversalData,
         context: &mut StyleContext<'_, E>,
         node: E::ConcreteNode,
         note_child: F,
@@ -943,7 +962,7 @@ where
         if let Some(el) = node.as_element() {
             // SAFETY: stylo's traversal has exclusive access to this element.
             let mut data = unsafe { el.ensure_data() };
-            recalc_style_at(self, traversal_data, context, el, &mut data, note_child);
+            recalc_style_at(self, context, el, &mut data, note_child);
             // SAFETY: same exclusive-access contract.
             unsafe { el.unset_dirty_descendants() }
             self.restyled

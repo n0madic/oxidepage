@@ -15,7 +15,7 @@ use taffy::{
     SizingMode,
 };
 
-use crate::taffy_impl::resolve_calc_value;
+use crate::taffy_impl::{overflow_within, resolve_calc_value};
 use crate::tree::{BoxId, LayoutTree};
 
 /// The node's resolved size constraints:
@@ -181,9 +181,6 @@ impl LayoutTree {
         // resolved against the container's inline size (i.e. width). This is
         // not a bug, but is how CSS is specified (see:
         // https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
-        let margin = style
-            .margin()
-            .resolve_or_zero(parent_size.width, resolve_calc_value);
         let padding = style
             .padding()
             .resolve_or_zero(parent_size.width, resolve_calc_value);
@@ -215,7 +212,7 @@ impl LayoutTree {
             style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
         let has_styles_preventing_being_collapsed_through = !style.is_block()
             || is_scroll_container
-            || style.position() == Position::Absolute
+            || style.position().is_out_of_flow()
             || padding.top > 0.0
             || padding.bottom > 0.0
             || border.top > 0.0
@@ -244,13 +241,13 @@ impl LayoutTree {
             box_sizing_adjustment,
         );
 
-        // Compute available space
+        // The space for this box's *content*. What came in is already the
+        // space for its border box: the parent took the margins off.
         let available_space = Size {
             width: known_dimensions
                 .width
                 .map(AvailableSpace::from)
                 .unwrap_or(available_space.width)
-                .maybe_sub(margin.horizontal_axis_sum())
                 .maybe_set(known_dimensions.width)
                 .maybe_set(node_size.width)
                 .map_definite_value(|size| {
@@ -261,7 +258,6 @@ impl LayoutTree {
                 .height
                 .map(AvailableSpace::from)
                 .unwrap_or(available_space.height)
-                .maybe_sub(margin.vertical_axis_sum())
                 .maybe_set(known_dimensions.height)
                 .maybe_set(node_size.height)
                 .map_definite_value(|size| {
@@ -276,6 +272,8 @@ impl LayoutTree {
             available_space,
             sizing_mode: SizingMode::InherentSize,
             parent_size: available_space.into_options(),
+            // An atomic inline box is its own formatting context.
+            vertical_margins_are_collapsible: taffy::Line::FALSE,
             ..inputs
         };
 
@@ -288,10 +286,12 @@ impl LayoutTree {
                 .resolve_or_zero(inputs.parent_size, resolve_calc_value);
 
             if style.position == Position::Absolute {
+                // Zero-sized in the line; it only marks the static position.
                 ibox.width = 0.0;
                 ibox.height = 0.0;
             } else {
-                let output = self.compute_child_layout(taffy::NodeId::from(ibox.id), child_inputs);
+                let inputs = atomic_inline_inputs(style.size.width, margin, child_inputs);
+                let output = self.compute_child_layout(taffy::NodeId::from(ibox.id), inputs);
                 ibox.width = margin.left + margin.right + output.size.width;
                 ibox.height = margin.top + margin.bottom + output.size.height;
             }
@@ -359,12 +359,26 @@ impl LayoutTree {
             .known_dimensions
             .unwrap_or(taffy::Size { width, height });
 
-        // Store sizes and positions of inline boxes
+        // Store sizes and positions of inline boxes. An out-of-flow one only
+        // leaves its static position here; taffy sizes and places it below.
+        let mut static_positions: Vec<(BoxId, Point<f32>)> = Vec::new();
         for line in inline_layout.layout.lines() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let child_box_id = BoxId::from(taffy::NodeId::from(ibox.id));
                     let child = self.box_(child_box_id);
+                    if child.style.position == Position::Absolute {
+                        static_positions.push((
+                            child_box_id,
+                            // At its place in the text, but at the top of the
+                            // line: a zero-height box's own `y` is the baseline.
+                            Point {
+                                x: ibox.x + container_pb.left,
+                                y: line.metrics().block_min_coord + container_pb.top,
+                            },
+                        ));
+                        continue;
+                    }
                     let padding = child
                         .style
                         .padding
@@ -378,66 +392,14 @@ impl LayoutTree {
                         .margin
                         .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
 
-                    // Resolve inset
-                    let left = child
-                        .style
-                        .inset
-                        .left
-                        .maybe_resolve(final_size.width, resolve_calc_value);
-                    let right = child
-                        .style
-                        .inset
-                        .right
-                        .maybe_resolve(final_size.width, resolve_calc_value);
-                    let top = child
-                        .style
-                        .inset
-                        .top
-                        .maybe_resolve(final_size.height, resolve_calc_value);
-                    let bottom = child
-                        .style
-                        .inset
-                        .bottom
-                        .maybe_resolve(final_size.height, resolve_calc_value);
-
-                    if child.style.position == Position::Absolute {
-                        let output =
-                            self.compute_child_layout(taffy::NodeId::from(ibox.id), child_inputs);
-
-                        let layout = &mut self.box_mut(child_box_id).unrounded_layout;
-                        layout.size = output.size;
-
-                        // TODO: Implement absolute positioning against the
-                        // nearest positioned ancestor (ADR-0006 §5: v1
-                        // positions against the direct parent box).
-                        layout.location.x = left
-                            .map(|left| left + margin.left)
-                            .or_else(|| {
-                                right.map(|right| {
-                                    final_size.width - right - output.size.width - margin.right
-                                })
-                            })
-                            .unwrap_or(ibox.x + margin.left + container_pb.left);
-                        layout.location.y = top
-                            .map(|top| top + margin.top)
-                            .or_else(|| {
-                                bottom.map(|bottom| {
-                                    final_size.height - bottom - output.size.height - margin.bottom
-                                })
-                            })
-                            .unwrap_or(ibox.y + margin.top + container_pb.top);
-
-                        layout.padding = padding;
-                        layout.border = border;
-                    } else {
-                        let layout = &mut self.box_mut(child_box_id).unrounded_layout;
-                        layout.size.width = ibox.width - margin.left - margin.right;
-                        layout.size.height = ibox.height - margin.top - margin.bottom;
-                        layout.location.x = ibox.x + margin.left + container_pb.left;
-                        layout.location.y = ibox.y + margin.top + container_pb.top;
-                        layout.padding = padding;
-                        layout.border = border;
-                    }
+                    let layout = &mut self.box_mut(child_box_id).unrounded_layout;
+                    layout.size.width = ibox.width - margin.left - margin.right;
+                    layout.size.height = ibox.height - margin.top - margin.bottom;
+                    layout.location.x = ibox.x + margin.left + container_pb.left;
+                    layout.location.y = ibox.y + margin.top + container_pb.top;
+                    layout.padding = padding;
+                    layout.border = border;
+                    layout.margin = margin;
                 }
             }
         }
@@ -484,18 +446,75 @@ impl LayoutTree {
         };
         let size = size.maybe_max(container_pb.sum_axes().map(Some));
 
-        LayoutOutput {
+        // Out-of-flow children resolve against this box's padding box.
+        let positioning_inset = taffy::Rect {
+            left: border.left,
+            right: border.right + scrollbar_gutter.x,
+            top: border.top,
+            bottom: border.bottom + scrollbar_gutter.y,
+        };
+        let mut output = LayoutOutput {
             size,
-            content_size: measured_size + padding.sum_axes(),
-            first_baselines: Point {
-                x: None,
-                y: first_baseline_y,
-            },
+            scrollable_overflow_rect: overflow_within(measured_size + padding.sum_axes()),
+            baselines: taffy::Baselines::from_first(first_baseline_y),
             top_margin: CollapsibleMarginSet::ZERO,
             bottom_margin: CollapsibleMarginSet::ZERO,
             margins_can_collapse_through: !has_styles_preventing_being_collapsed_through
                 && size.height == 0.0
                 && measured_size.height == 0.0,
+            oof_candidates: taffy::OofCandidates::NONE,
+            oof_positioning_area: Some(taffy::OofPositioningArea {
+                size: size - positioning_inset.sum_axes(),
+                offset: Point {
+                    x: positioning_inset.left,
+                    y: positioning_inset.top,
+                },
+            }),
+        };
+        if inputs.run_mode == RunMode::PerformLayout {
+            // A box hoisted here from a nested formatting context has no place
+            // in these lines; `positioning` corrects its static position later.
+            let content_origin = Point {
+                x: container_pb.left,
+                y: container_pb.top,
+            };
+            self.push_out_of_flow_children(node_id, &mut output, |child| {
+                static_positions
+                    .iter()
+                    .find(|(id, _)| *id == child)
+                    .map_or(content_origin, |(_, position)| *position)
+            });
         }
+        output
     }
+}
+
+/// The inputs for measuring an atomic inline box: the line's space less the
+/// box's margins, narrowed by a sizing keyword on its `width`. Taffy leaves a
+/// keyword to whichever algorithm sizes the item, and for an atomic inline
+/// that is this one.
+fn atomic_inline_inputs(
+    width: taffy::Dimension,
+    margin: taffy::Rect<f32>,
+    line: LayoutInput,
+) -> LayoutInput {
+    let mut inputs = line;
+    inputs.available_space = line
+        .available_space
+        .maybe_sub(margin.sum_axes())
+        .maybe_max(Size::ZERO);
+    match width.tag() {
+        taffy::CompactLength::MIN_CONTENT_TAG => {
+            inputs.available_space.width = AvailableSpace::MinContent;
+        }
+        taffy::CompactLength::MAX_CONTENT_TAG => {
+            inputs.available_space.width = AvailableSpace::MaxContent;
+        }
+        taffy::CompactLength::STRETCH_TAG => {
+            inputs.known_dimensions.width = inputs.available_space.width.into_option();
+        }
+        // `fit-content` is what an atomic inline does with `auto` anyway.
+        _ => {}
+    }
+    inputs
 }

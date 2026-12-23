@@ -16,7 +16,6 @@ use oxidepage_layout::{BoxId, LayoutEngine, PseudoBox, ReplacedContent};
 use servo_arc::Arc as ServoArc;
 use style::computed_values::object_fit::T as ObjectFit;
 use style::computed_values::position::T as Position;
-use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use style::values::computed::Length;
@@ -32,6 +31,16 @@ use crate::text::InlinePhase;
 /// off-screen-scale) deepest subtrees are simply not painted, which degrades
 /// gracefully instead of crashing. Well beyond any realistic document nesting.
 const MAX_PAINT_DEPTH: usize = 256;
+
+/// Cap on the glyphs one display list holds in its text clips.
+///
+/// An element with `background-clip: text` carries a copy of all the text inside
+/// it, so nesting such elements multiplies the page's text by their depth — `*
+/// { background-clip: text }` over a long document is enough. The backends pay
+/// for every one of them again, the PDF exporter with some 700 bytes of outline
+/// each. The cap is around thirty printed pages of text; past it text is left
+/// out, and its background with it.
+const MAX_TEXT_CLIP_GLYPHS: usize = 1 << 16;
 
 /// Knobs that change *what* is painted, as opposed to where it lands.
 ///
@@ -125,6 +134,7 @@ pub fn build_display_list(
         resources: ResourceTable::default(),
         suppressed_bg: None,
         depth: 0,
+        text_clip_glyphs: 0,
         origins: Vec::new(),
         positioned_inline: Vec::new(),
     };
@@ -155,6 +165,9 @@ pub(crate) struct Builder<'a> {
     suppressed_bg: Option<NodeId>,
     /// Current paint-walk recursion depth (see [`MAX_PAINT_DEPTH`]).
     depth: usize,
+    /// Glyphs held by the list's text clips so far (see
+    /// [`MAX_TEXT_CLIP_GLYPHS`]).
+    text_clip_glyphs: usize,
     /// Every box's border-box origin in paint coordinates, indexed by `BoxId`.
     ///
     /// Origins are accumulated down the *layout* tree (a box's location is
@@ -174,7 +187,7 @@ pub(crate) struct Builder<'a> {
 impl<'a> Builder<'a> {
     /// The computed style for a box: its principal style, or the matching
     /// pseudo-element style; `None` for anonymous boxes.
-    fn style_for(
+    pub(crate) fn style_for(
         &self,
         node: Option<NodeId>,
         pseudo: Option<PseudoBox>,
@@ -359,14 +372,18 @@ impl<'a> Builder<'a> {
         let node = b.dom_node;
         let pseudo = b.pseudo;
         let style = self.style_for(node, pseudo);
+        // A list marker has its item's style for what it *inherits*. The rest —
+        // background, border, opacity, transform — is the item's alone, and
+        // already covers the marker as part of the item.
+        let box_style = style
+            .as_deref()
+            .filter(|_| pseudo != Some(PseudoBox::Marker));
 
-        let opacity = style.as_deref().map_or(1.0, convert::opacity);
+        let opacity = box_style.map_or(1.0, convert::opacity);
         if opacity <= 0.0 {
             return;
         }
-        let visible = style
-            .as_deref()
-            .is_none_or(|s| s.get_inherited_box().clone_visibility() == Visibility::Visible);
+        let visible = style.as_deref().is_none_or(convert::is_visible);
 
         // A `transform` is carried on the same layer item as `opacity`: it maps
         // this box's whole subtree (which the builder lays out untransformed) at
@@ -374,8 +391,7 @@ impl<'a> Builder<'a> {
         // layered, and a box that is both needs only one item.
         let size = b.final_layout.size;
         let border_box = Rect::from_xywh(abs_origin.x, abs_origin.y, size.width, size.height);
-        let transform = style
-            .as_deref()
+        let transform = box_style
             .and_then(|s| oxidepage_layout::transform::resolve(s, border_box))
             .unwrap_or(Transform2D::IDENTITY);
 
@@ -395,7 +411,7 @@ impl<'a> Builder<'a> {
         }
 
         // Step 1: the box's own background + border (never clipped).
-        if visible && let Some(s) = style.as_deref() {
+        if visible && let Some(s) = box_style {
             self.paint_decorations(box_id, abs_origin, s, node);
         }
 
@@ -430,8 +446,10 @@ impl<'a> Builder<'a> {
         // boxes, positioned by the IFC). Atomic inline children are painted
         // here, so they are skipped in the block-flow loop below.
         let inline_children = self.inline_box_children(box_id);
+        // Not gated on `visible`: a hidden box can hold a visible inline, so
+        // every run answers for itself.
+        self.paint_text(box_id, abs_origin, InlinePhase::InFlow);
         if visible {
-            self.paint_text(box_id, abs_origin, style.as_deref(), InlinePhase::InFlow);
             self.paint_replaced(box_id, abs_origin, style.as_deref());
         }
 
@@ -565,6 +583,8 @@ impl<'a> Builder<'a> {
 
         // Background: color plus layers (suppressed color on the canvas node).
         if self.options.print_background {
+            let text = crate::background::is_clipped_to_text(style)
+                .then(|| crate::text::block_text_clip(self, box_id));
             crate::background::paint(
                 self,
                 border_box,
@@ -572,6 +592,7 @@ impl<'a> Builder<'a> {
                 radii,
                 style,
                 node != self.suppressed_bg,
+                text.as_ref(),
             );
         }
 
@@ -811,18 +832,9 @@ impl<'a> Builder<'a> {
         self.depth += 1;
 
         let tree = self.engine.tree();
-        let b = tree.box_(box_id);
-        let (node, pseudo) = (b.dom_node, b.pseudo);
-        let children = b.children.clone();
-        let style = self.style_for(node, pseudo);
-        let visible = style
-            .as_deref()
-            .is_none_or(|s| s.get_inherited_box().clone_visibility() == Visibility::Visible);
-
-        if visible {
-            let origin = self.origins[box_id.index()];
-            self.paint_text(box_id, origin, style.as_deref(), InlinePhase::Positioned);
-        }
+        let children = tree.box_(box_id).children.clone();
+        let origin = self.origins[box_id.index()];
+        self.paint_text(box_id, origin, InlinePhase::Positioned);
         for child in children {
             let (is_static, clips, child_node, child_pseudo) = {
                 let cb = self.engine.tree().box_(child);
@@ -862,14 +874,8 @@ impl<'a> Builder<'a> {
 
     /// Paints one phase of a box's inline formatting context (glyph runs,
     /// decorations); see [`crate::text::InlinePhase`].
-    fn paint_text(
-        &mut self,
-        box_id: BoxId,
-        abs_origin: Point,
-        style: Option<&ComputedValues>,
-        phase: crate::text::InlinePhase,
-    ) {
-        crate::text::paint_ifc(self, box_id, abs_origin, style, phase);
+    fn paint_text(&mut self, box_id: BoxId, abs_origin: Point, phase: crate::text::InlinePhase) {
+        crate::text::paint_ifc(self, box_id, abs_origin, phase);
     }
 
     /// The atomic-inline child boxes placed by this box's IFC (empty when it
@@ -895,6 +901,30 @@ impl<'a> Builder<'a> {
             }
         }
         set
+    }
+
+    /// Whether element backgrounds are painted at all (`--no-print-background`).
+    pub(crate) fn paints_backgrounds(&self) -> bool {
+        self.options.print_background
+    }
+
+    /// A box's border-box origin (see [`Self::origins`]).
+    pub(crate) fn origin(&self, box_id: BoxId) -> Point {
+        self.origins[box_id.index()]
+    }
+
+    /// Whether the list can still take text clips (see
+    /// [`MAX_TEXT_CLIP_GLYPHS`]).
+    pub(crate) fn has_text_clip_budget(&self) -> bool {
+        self.text_clip_glyphs < MAX_TEXT_CLIP_GLYPHS
+    }
+
+    /// Charges `glyphs` more to the text-clip budget, or refuses them — and, so
+    /// that a later shorter run does not slip in, everything after them.
+    pub(crate) fn charge_text_clip(&mut self, glyphs: usize) -> bool {
+        let total = self.text_clip_glyphs.saturating_add(glyphs);
+        self.text_clip_glyphs = total.min(MAX_TEXT_CLIP_GLYPHS);
+        total <= MAX_TEXT_CLIP_GLYPHS
     }
 
     /// Pushes a display item (used by `text.rs`).
@@ -970,12 +1000,12 @@ fn object_fit_dst(content: Rect, iw: u32, ih: u32, style: Option<&ComputedValues
     if iw <= 0.0 || ih <= 0.0 || cw <= 0.0 || ch <= 0.0 {
         return content;
     }
-    let (ow, oh) = object_fit_size(style.clone_object_fit(), cw, ch, iw, ih);
+    let (ow, oh) = object_fit_size(*style.get_object_fit(), cw, ch, iw, ih);
     // `object-position` resolves like `background-position`: a percentage aligns
     // that fraction of the object with the same fraction of the free space
     // (`content − object`, which is negative when the object overflows), a length
     // is added on top — exactly `LengthPercentage::resolve`.
-    let pos = style.clone_object_position();
+    let pos = style.get_object_position();
     let off_x = pos.horizontal.resolve(Length::new(cw - ow)).px();
     let off_y = pos.vertical.resolve(Length::new(ch - oh)).px();
     Rect::from_xywh(content.origin.x + off_x, content.origin.y + off_y, ow, oh)

@@ -12,8 +12,8 @@
 //! limitations, only approximated at match time (ADR-0008).
 
 use style::font_face::{
-    ComputedFontStyleDescriptor, FontFaceRule, FontFaceSourceFormat, FontFaceSourceFormatKeyword,
-    FontStyle, Source,
+    FontFaceRule, FontFaceSourceFormat, FontFaceSourceFormatKeyword, FontStyle, FontStyleRange,
+    FontWidthRange, Source,
 };
 
 /// The visual slope requested by a resolved `@font-face` `font-style`
@@ -62,7 +62,8 @@ pub struct FontFaceInfo {
     pub weight: (f32, f32),
     /// The `font-style` descriptor.
     pub style: FontFaceStyle,
-    /// The `font-stretch` descriptor as a percentage (`100` = normal).
+    /// The `font-width` descriptor (alias `font-stretch`) as a percentage
+    /// (`100` = normal); the lower bound of a range.
     pub stretch: f32,
 }
 
@@ -85,26 +86,25 @@ pub(crate) fn from_rule(rule: &FontFaceRule) -> Option<FontFaceInfo> {
         .as_ref()
         .and_then(|w| Some((w.0.compute()?.value(), w.1.compute()?.value())))
         .unwrap_or((400.0, 400.0));
-    let style = match d.font_style.as_ref().and_then(FontStyle::compute) {
+    let style = match d.font_style.as_ref().and_then(FontStyleRange::compute) {
         None => FontFaceStyle::Normal,
-        Some(ComputedFontStyleDescriptor::Italic) => FontFaceStyle::Italic,
+        Some(range) if range.0 == FontStyle::ITALIC => FontFaceStyle::Italic,
         // `normal` computes to `oblique 0deg 0deg`; only a fully-zero slope
         // range is upright. A range with a non-zero endpoint (e.g. `oblique
         // 0deg 20deg`) is a real oblique face and must not collapse to
         // Normal — the downstream `WebFontAttrs`/fontique style is a single
         // angle, so keep the first non-zero endpoint of the range.
-        Some(ComputedFontStyleDescriptor::Oblique(min, max)) => {
-            match (min.to_float(), max.to_float()) {
-                (0.0, 0.0) => FontFaceStyle::Normal,
-                (0.0, max) => FontFaceStyle::Oblique(max),
-                (min, _) => FontFaceStyle::Oblique(min),
-            }
-        }
+        Some(range) => match (range.0.oblique_degrees(), range.1.oblique_degrees()) {
+            (0.0, 0.0) => FontFaceStyle::Normal,
+            (0.0, max) => FontFaceStyle::Oblique(max),
+            (min, _) => FontFaceStyle::Oblique(min),
+        },
     };
     let stretch = d
-        .font_stretch
+        .font_width
         .as_ref()
-        .map_or(100.0, |s| stretch_percentage(&s.0));
+        .and_then(FontWidthRange::compute)
+        .map_or(100.0, |range| range.0.to_percentage().0 * 100.0);
     let unicode_range = d
         .unicode_range
         .as_ref()
@@ -153,21 +153,4 @@ fn convert_format(format: &FontFaceSourceFormat) -> FontFormatHint {
             _ => FontFormatHint::Other,
         },
     }
-}
-
-/// Collapses a specified `@font-face` `font-stretch` component to a percentage
-/// (`100` = normal), mirroring stylo's own `FontStretchRange::compute`.
-fn stretch_percentage(s: &style::values::specified::font::FontStretch) -> f32 {
-    use style::values::computed::font::FontStretch as ComputedStretch;
-    use style::values::specified::font::FontStretch as SpecifiedStretch;
-    let computed = match s {
-        SpecifiedStretch::Keyword(kw) => kw.compute(),
-        // An unresolvable `calc()` percentage has no value; treat it as normal.
-        SpecifiedStretch::Stretch(p) => {
-            p.0.get()
-                .map_or(ComputedStretch::NORMAL, ComputedStretch::from_percentage)
-        }
-        SpecifiedStretch::System(..) => ComputedStretch::NORMAL,
-    };
-    computed.0.to_float()
 }

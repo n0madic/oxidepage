@@ -21,7 +21,7 @@ use style::computed_values::position::T as Position;
 
 use crate::engine::LayoutEngine;
 use crate::scroll::ScrollResult;
-use crate::tree::{BoxId, PseudoBox};
+use crate::tree::{BoxId, PseudoBox, TextBrush};
 
 /// `clientLeft`/`clientTop`/`clientWidth`/`clientHeight`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -607,31 +607,17 @@ impl LayoutEngine {
             let metrics = line.metrics();
             let mut line_rect: Option<Rect> = None;
             for item in line.items() {
-                let rect = match item {
-                    parley::PositionedLayoutItem::GlyphRun(run) => {
-                        let brush_node = run.style().brush.node();
-                        if !brush_node.is_some_and(is_self_or_descendant) {
-                            continue;
-                        }
-                        // The line's typographic content extent (ascent +
-                        // descent, inline boxes included), not the line box:
-                        // leading is not part of an inline's fragment.
-                        Rect::from_xywh(
-                            run.offset(),
-                            metrics.content_block_min_coord,
-                            run.advance(),
-                            metrics.content_block_max_coord - metrics.content_block_min_coord,
-                        )
-                    }
+                let owner = match &item {
+                    parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.node(),
                     parley::PositionedLayoutItem::InlineBox(ibox) => {
-                        let child = self.tree().box_(BoxId::from(taffy::NodeId::from(ibox.id)));
-                        let owner = child.dom_node;
-                        if !owner.is_some_and(is_self_or_descendant) {
-                            continue;
-                        }
-                        Rect::from_xywh(ibox.x, ibox.y, ibox.width, ibox.height)
+                        let child = BoxId::from(taffy::NodeId::from(ibox.id));
+                        self.tree().box_(child).dom_node
                     }
                 };
+                if !owner.is_some_and(is_self_or_descendant) {
+                    continue;
+                }
+                let rect = inline_item_rect(metrics, &item);
                 line_rect = Some(match line_rect {
                     Some(acc) => acc.union(&rect),
                     None => rect,
@@ -1397,6 +1383,31 @@ impl LayoutEngine {
                 return ScrollParent::None;
             }
             ancestor = self.tree().box_(current).parent;
+        }
+    }
+}
+
+/// What one item of a line contributes to the fragment of an inline element
+/// around it, relative to the content box of its formatting context. The single
+/// definition `getClientRects` and paint (the background of an inline element)
+/// both build a fragment from.
+#[must_use]
+pub fn inline_item_rect(
+    line: &parley::LineMetrics,
+    item: &parley::PositionedLayoutItem<'_, TextBrush>,
+) -> Rect {
+    match item {
+        // The line's typographic content extent (ascent + descent, inline boxes
+        // included), not the line box: leading is not part of an inline's
+        // fragment.
+        parley::PositionedLayoutItem::GlyphRun(run) => Rect::from_xywh(
+            run.offset(),
+            line.content_block_min_coord,
+            run.advance(),
+            line.content_block_max_coord - line.content_block_min_coord,
+        ),
+        parley::PositionedLayoutItem::InlineBox(ibox) => {
+            Rect::from_xywh(ibox.x, ibox.y, ibox.width, ibox.height)
         }
     }
 }

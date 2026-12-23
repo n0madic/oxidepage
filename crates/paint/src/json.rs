@@ -263,6 +263,32 @@ fn item(
             rect(r),
             radii(rad)
         ),
+        DisplayItem::PushTextClip(clip) => {
+            let runs: Vec<String> = clip
+                .runs
+                .iter()
+                .map(|run| {
+                    format!(
+                        "{{ \"font\": {}, \"face\": {}, \"size\": {}, \"coords\": {}, \"glyphs\": {} }}",
+                        // By ordinal, as in `GlyphRun` above.
+                        font_ordinal
+                            .get(&run.font.blob)
+                            .copied()
+                            .unwrap_or(usize::MAX) as i64,
+                        run.font.index,
+                        f(run.size),
+                        coords(&run.normalized_coords),
+                        glyphs(&run.glyphs)
+                    )
+                })
+                .collect();
+            let bars: Vec<String> = clip.bars.iter().map(rect).collect();
+            format!(
+                "{{ \"type\": \"PushTextClip\", \"runs\": [{}], \"bars\": [{}] }}",
+                runs.join(", "),
+                bars.join(", ")
+            )
+        }
         DisplayItem::PopClip => "{ \"type\": \"PopClip\" }".to_string(),
         DisplayItem::PushLayer { opacity, transform } => format!(
             "{{ \"type\": \"PushLayer\", \"opacity\": {}, \"transform\": {} }}",

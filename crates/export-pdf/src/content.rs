@@ -16,10 +16,10 @@ use oxidepage_base::{Point, Rect, Transform2D};
 use oxidepage_paint::{
     BorderEdge, BorderRadii, Brush, Color, DecodedImage, DisplayItem, DisplayList, ExtendMode,
     FontId, ImageData, LinearGradient, PathCommand, PathSink, PositionedGlyph, RadialGradient,
-    ResourceTable, border_edge_quads, emit_path_commands, emit_rounded_rect, glyph_outline,
-    uniform_border_geometry,
+    ResourceTable, TextClip, border_edge_quads, emit_path_commands, emit_rounded_rect,
+    emit_text_clip_bars, glyph_outline, uniform_border_geometry,
 };
-use pdf_writer::types::FunctionShadingType;
+use pdf_writer::types::{FunctionShadingType, TextRenderingMode};
 use pdf_writer::{Content, Name, Ref, Str};
 use subsetter::GlyphRemapper;
 
@@ -70,7 +70,7 @@ pub(crate) struct ShadingSpec {
     pub extend: [bool; 2],
 }
 
-/// A constant-alpha ExtGState for an opacity layer.
+/// A constant-alpha ExtGState, for an opacity layer or a translucent color.
 pub(crate) struct GstateSpec {
     pub name: Vec<u8>,
     pub obj: Ref,
@@ -146,6 +146,8 @@ struct Builder {
     /// Registered XObjects, keyed by image id and embedded raster size (a vector
     /// image is embedded once per size it is drawn at).
     image_names: HashMap<(u64, u32, u32), Vec<u8>>,
+    /// The ExtGState registered for each translucent paint color's alpha.
+    color_alpha_names: HashMap<u8, Vec<u8>>,
     /// Index into `fonts` for each font already registered this page.
     font_index: HashMap<FontId, usize>,
     /// The document box in CSS px, used as the `/BBox` of layer form XObjects.
@@ -181,6 +183,7 @@ pub(crate) fn build(
         forms: Vec::new(),
         layers: Vec::new(),
         image_names: HashMap::new(),
+        color_alpha_names: HashMap::new(),
         font_index: HashMap::new(),
         doc_w,
         doc_h,
@@ -505,6 +508,12 @@ impl Builder {
                 self.content.clip_nonzero();
                 self.content.end_path();
             }
+            DisplayItem::PushTextClip(clip) => {
+                self.content.save_state();
+                self.text_clip_path(resources, clip);
+                self.content.clip_nonzero();
+                self.content.end_path();
+            }
             DisplayItem::PopClip => {
                 self.content.restore_state();
             }
@@ -585,12 +594,10 @@ impl Builder {
 
     fn fill(&mut self, rect: Rect, radii: &BorderRadii, brush: &Brush) {
         match brush {
-            Brush::Solid(color) => {
-                let [r, g, b] = norm(*color);
-                self.content.set_fill_rgb(r, g, b);
-                self.rect_path(rect, radii);
-                self.content.fill_nonzero();
-            }
+            Brush::Solid(color) => self.with_fill_color(*color, |this| {
+                this.rect_path(rect, radii);
+                this.content.fill_nonzero();
+            }),
             Brush::LinearGradient(_) | Brush::RadialGradient(_) => {
                 let (name, transform) = self.register_shading(brush, rect);
                 self.content.save_state();
@@ -616,11 +623,11 @@ impl Builder {
         // Uniform-border detection and inner geometry are shared with the raster
         // backend so the two outputs stay identical (ADR-0007 D7).
         if let Some((inner, inner_radii, edge)) = uniform_border_geometry(rect, radii, edges) {
-            let [r, g, b] = norm(edge.color);
-            self.content.set_fill_rgb(r, g, b);
-            self.rect_path(rect, radii);
-            self.rect_path(inner, &inner_radii);
-            self.content.fill_even_odd();
+            self.with_fill_color(edge.color, |this| {
+                this.rect_path(rect, radii);
+                this.rect_path(inner, &inner_radii);
+                this.content.fill_even_odd();
+            });
         } else {
             // Trapezoid geometry is shared with the raster backend so the two
             // outputs stay identical (ADR-0007 D7).
@@ -628,14 +635,14 @@ impl Builder {
                 if !edge.paints() {
                     continue;
                 }
-                let [r, g, b] = norm(edge.color);
-                self.content.set_fill_rgb(r, g, b);
-                self.content.move_to(pts[0].0, pts[0].1);
-                self.content.line_to(pts[1].0, pts[1].1);
-                self.content.line_to(pts[2].0, pts[2].1);
-                self.content.line_to(pts[3].0, pts[3].1);
-                self.content.close_path();
-                self.content.fill_nonzero();
+                self.with_fill_color(edge.color, |this| {
+                    this.content.move_to(pts[0].0, pts[0].1);
+                    this.content.line_to(pts[1].0, pts[1].1);
+                    this.content.line_to(pts[2].0, pts[2].1);
+                    this.content.line_to(pts[3].0, pts[3].1);
+                    this.content.close_path();
+                    this.content.fill_nonzero();
+                });
             }
         }
     }
@@ -703,9 +710,23 @@ impl Builder {
         }
 
         let idx = self.register_font(font);
+        if color.is_transparent() {
+            // Text nobody sees but a reader can still select, search and copy —
+            // under `background-clip: text` it *is* the text of the page.
+            self.content.save_state();
+            self.content
+                .set_text_rendering_mode(TextRenderingMode::Invisible);
+            self.show_glyphs(idx, size, glyphs);
+            self.content.restore_state();
+        } else {
+            self.with_fill_color(color, |this| this.show_glyphs(idx, size, glyphs));
+        }
+    }
+
+    /// Shows `glyphs` in the embedded font at `idx`, under the fill and rendering
+    /// mode in effect.
+    fn show_glyphs(&mut self, idx: usize, size: f32, glyphs: &[PositionedGlyph]) {
         let name = self.fonts[idx].name.clone();
-        let [r, g, b] = norm(color);
-        self.content.set_fill_rgb(r, g, b);
         self.content.begin_text();
         self.content.set_font(Name(&name), size);
         for glyph in glyphs {
@@ -763,19 +784,88 @@ impl Builder {
         coords: &[f32],
         glyphs: &[PositionedGlyph],
     ) {
-        let [r, g, b] = norm(color);
-        self.content.set_fill_rgb(r, g, b);
+        self.with_fill_color(color, |this| {
+            if this.glyph_paths(data, index, size, coords, glyphs) {
+                this.content.fill_nonzero();
+            }
+        });
+    }
+
+    /// Adds the outlines of `glyphs` to the current path. False when none of them
+    /// has one.
+    fn glyph_paths(
+        &mut self,
+        data: &[u8],
+        index: u32,
+        size: f32,
+        coords: &[f32],
+        glyphs: &[PositionedGlyph],
+    ) -> bool {
         let mut any = false;
         for glyph in glyphs {
             let Some(outline) = glyph_outline(data, index, glyph.id, size, coords) else {
                 continue;
             };
+            any |= !outline.is_empty();
             self.emit_glyph_path(&outline, glyph.x, glyph.y);
-            any = true;
         }
-        if any {
-            self.content.fill_nonzero();
+        any
+    }
+
+    /// Adds the outline of a text clip to the current path. Always outlines, even
+    /// for an embedded font: PDF can clip to shown text, but not to the union of
+    /// that and a path.
+    fn text_clip_path(&mut self, resources: &ResourceTable, clip: &TextClip) {
+        let mut any = !clip.bars.is_empty();
+        for run in &clip.runs {
+            let Some(blob) = resources.font(run.font) else {
+                continue;
+            };
+            any |= self.glyph_paths(
+                blob.as_ref(),
+                run.font.index,
+                run.size,
+                &run.normalized_coords,
+                &run.glyphs,
+            );
         }
+        let mut sink = ContentSink {
+            content: &mut self.content,
+            ox: 0.0,
+            oy: 0.0,
+        };
+        emit_text_clip_bars(&mut sink, &clip.bars);
+        if !any {
+            // `W` needs a path; an empty rect hides everything.
+            self.content.rect(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
+    /// Runs `paint` with `color` as the fill color, its alpha included. A fully
+    /// transparent color paints nothing.
+    fn with_fill_color(&mut self, color: Color, paint: impl FnOnce(&mut Self)) {
+        if color.is_transparent() {
+            return;
+        }
+        let [r, g, b] = norm(color);
+        if color.a == u8::MAX {
+            self.content.set_fill_rgb(r, g, b);
+            paint(self);
+            return;
+        }
+        let gstate = match self.color_alpha_names.get(&color.a) {
+            Some(name) => name.clone(),
+            None => {
+                let name = self.register_gstate(f32::from(color.a) / 255.0);
+                self.color_alpha_names.insert(color.a, name.clone());
+                name
+            }
+        };
+        self.content.save_state();
+        self.content.set_parameters(Name(&gstate));
+        self.content.set_fill_rgb(r, g, b);
+        paint(self);
+        self.content.restore_state();
     }
 
     /// Emits a glyph outline's subpaths at `(ox, oy)` via the shared

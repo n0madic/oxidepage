@@ -315,7 +315,7 @@ pub fn inline_svg_source(markup: &str, color: [u8; 4], vars: &[(String, String)]
 /// an inline `<svg>` resolves to.
 #[must_use]
 pub fn current_color(style: &ComputedValues) -> [u8; 4] {
-    let color = style.get_inherited_text().clone_color();
+    let color = *style.get_inherited_text().get_color();
     let srgb = if matches!(color.color_space, ColorSpace::Srgb) {
         color
     } else {

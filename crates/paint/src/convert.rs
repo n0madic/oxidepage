@@ -5,6 +5,7 @@
 
 use oxidepage_base::Size;
 use style::color::{AbsoluteColor, ColorSpace};
+use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::values::computed::{Color as ComputedColor, Length};
 use style::values::specified::border::BorderStyle as StyloBorderStyle;
@@ -31,7 +32,22 @@ pub(crate) fn absolute_to_color(color: &AbsoluteColor) -> Color {
 /// The element's resolved `color` (used for `currentColor`).
 #[must_use]
 pub(crate) fn current_color(style: &ComputedValues) -> AbsoluteColor {
-    style.get_inherited_text().clone_color()
+    *style.get_inherited_text().get_color()
+}
+
+/// What the element's glyphs are filled with: `-webkit-text-fill-color`, which
+/// is `currentColor` unless set.
+#[must_use]
+pub(crate) fn text_fill_color(style: &ComputedValues) -> Color {
+    let fill = style.get_inherited_text().get__webkit_text_fill_color();
+    resolve_color(fill, &current_color(style))
+}
+
+/// Whether the element's own content paints (`visibility` inherits, but a
+/// descendant can turn it back on).
+#[must_use]
+pub(crate) fn is_visible(style: &ComputedValues) -> bool {
+    *style.get_inherited_box().get_visibility() == Visibility::Visible
 }
 
 /// Resolves a possibly-`currentColor` computed color to 8-bit sRGBA.
@@ -50,7 +66,7 @@ pub(crate) fn background_color(style: &ComputedValues) -> Color {
 /// The element's `opacity`, clamped to `[0, 1]`.
 #[must_use]
 pub(crate) fn opacity(style: &ComputedValues) -> f32 {
-    style.get_effects().clone_opacity().clamp(0.0, 1.0)
+    style.get_effects().get_opacity().clamp(0.0, 1.0)
 }
 
 fn map_border_style(style: StyloBorderStyle) -> BorderStyle {

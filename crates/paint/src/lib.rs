@@ -21,8 +21,8 @@ pub use decode::{DecodedImageData, DecodedPixels, VectorImage, decode_image, ras
 pub use display_list::{
     BorderEdge, BorderRadii, BorderStyle, Brush, Color, DecodedImage, DisplayItem, DisplayList,
     ExtendMode, FontId, FontResource, GradientStop, ImageData, ImageId, KAPPA, LinearGradient,
-    PositionedGlyph, RadialGradient, ResourceTable, TileMode, border_edge_quads,
-    uniform_border_geometry,
+    PlacedGlyphs, PositionedGlyph, RadialGradient, ResourceTable, TextClip, TileMode,
+    border_edge_quads, uniform_border_geometry,
 };
 pub use glyphs::{PathCommand, glyph_index, glyph_outline};
-pub use path::{PathSink, emit_path_commands, emit_rounded_rect};
+pub use path::{PathSink, emit_path_commands, emit_rounded_rect, emit_text_clip_bars};

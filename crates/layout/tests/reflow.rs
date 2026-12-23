@@ -1145,7 +1145,7 @@ fn column_width_derives_the_used_count() {
 
 #[test]
 fn column_gap_normal_is_one_em() {
-    // `column-gap: normal` is 1em — *not* the 0px `stylo_taffy` maps it to.
+    // `column-gap: normal` is 1em — *not* the 0px it is in flex and grid.
     let (dom, _style, layout) = setup(
         "<div id=m style='font-family: Ahem; font-size: 20px; line-height: 20px; \
          width: 220px; column-count: 2'>XXXXX XXXXX XXXXX</div>",
@@ -1347,4 +1347,115 @@ fn a_font_size_change_on_a_multicol_root_reshapes_its_flow() {
     assert_eq!(columns.len(), 2);
     assert_eq!((columns[0].start, columns[0].end), (0.0, 20.0));
     assert_eq!((columns[1].start, columns[1].end), (20.0, 40.0));
+}
+
+/// The border boxes of `#abs` and `#cb` as `(x, y, width, height)`.
+fn abs_and_cb(body: &str) -> [(f32, f32, f32, f32); 2] {
+    let (dom, _s, layout) = setup(&format!(
+        "<body style='margin: 0; font: 10px/1 Ahem'>{body}</body>"
+    ));
+    ["abs", "cb"].map(|id| {
+        let r = layout.border_box(find_by_id(&dom, id)).unwrap();
+        (r.origin.x, r.origin.y, r.size.width, r.size.height)
+    })
+}
+
+#[test]
+fn an_absolute_child_of_an_inline_context_uses_its_padding_box() {
+    // The containing block holds nothing but text, so our inline layout — not
+    // taffy's block pass — owns the box. Insets still count from the padding
+    // edge: 3px of border on the left, 200 + 2 * 20 wide.
+    let [abs, cb] = abs_and_cb(
+        "<div id=cb style='position: relative; width: 200px; padding: 20px; border: 3px solid'>\
+         XXXX<span id=abs style='position: absolute; right: 5px; bottom: 4px; \
+         width: 30px; height: 10px'></span></div>",
+    );
+    assert_eq!(cb, (0.0, 0.0, 246.0, 56.0));
+    assert_eq!(
+        abs,
+        (
+            3.0 + 240.0 - 5.0 - 30.0,
+            3.0 + 50.0 - 4.0 - 10.0,
+            30.0,
+            10.0
+        )
+    );
+}
+
+#[test]
+fn an_absolute_child_of_an_inline_context_stretches_and_centers() {
+    let [stretched, _] = abs_and_cb(
+        "<div id=cb style='position: relative; width: 200px'>XXXX\
+         <span id=abs style='position: absolute; inset: 1px 10px'></span></div>",
+    );
+    assert_eq!(stretched, (10.0, 1.0, 180.0, 8.0));
+    let [centered, _] = abs_and_cb(
+        "<div id=cb style='position: relative; width: 200px'>XXXX\
+         <span id=abs style='position: absolute; left: 0; right: 0; margin: auto; \
+         width: 50px; height: 5px'></span></div>",
+    );
+    assert_eq!((centered.0, centered.2), (75.0, 50.0));
+}
+
+#[test]
+fn an_absolute_box_keeps_its_place_in_the_line_without_insets() {
+    let [abs, _] = abs_and_cb(
+        "<div id=cb style='position: relative; width: 200px; padding: 4px'>XXXX\
+         <span id=abs style='position: absolute; width: 5px; height: 5px'></span></div>",
+    );
+    assert_eq!((abs.0, abs.1), (4.0 + 40.0, 4.0));
+}
+
+#[test]
+fn an_absolute_box_reaches_an_inline_context_or_a_table_above_it() {
+    // The box is built inside a nested inline-block / table cell and hoisted
+    // onto a containing block whose own layout never meets it in its content.
+    for cb in [
+        "<div id=cb style='position: relative; width: 200px; height: 60px'>XX\
+         <span style='display: inline-block'>X@</span></div>",
+        "<table id=cb style='position: relative; width: 200px; height: 60px; \
+         border-spacing: 0'><tr><td style='padding: 0'>X@</table>",
+    ] {
+        let [abs, cb] = abs_and_cb(&cb.replace(
+            '@',
+            "<b id=abs style='position: absolute; right: 10px; top: 7px; \
+             width: 20px; height: 5px'></b>",
+        ));
+        assert_eq!(cb.2, 200.0);
+        assert_eq!(abs, (170.0, 7.0, 20.0, 5.0));
+    }
+}
+
+#[test]
+fn an_atomic_inline_fits_the_line_less_its_margins() {
+    // 100px of line, 2 * 15px of margin: the text wraps at 70px, two words a
+    // line, and the box is no wider than that.
+    let [ib, _] = abs_and_cb(
+        "<div id=cb style='width: 100px'><div id=abs style='display: inline-block; \
+         margin: 0 15px'>XX XX XX XX XX</div></div>",
+    );
+    assert_eq!((ib.0, ib.2), (15.0, 70.0));
+    // Sizing keywords on an atomic inline are ours to resolve, not taffy's.
+    for (width, expected) in [
+        ("min-content", 20.0),
+        ("max-content", 140.0),
+        ("stretch", 70.0),
+    ] {
+        let [ib, _] = abs_and_cb(&format!(
+            "<div id=cb style='width: 100px'><div id=abs style='display: inline-block; \
+             margin: 0 15px; width: {width}'>XX XX XX XX XX</div></div>"
+        ));
+        assert_eq!(ib.2, expected, "width: {width}");
+    }
+}
+
+#[test]
+fn table_columns_take_the_width_of_their_own_text() {
+    // Two words in one cell, one in the other: neither column may be wider
+    // than its content while the table has room to spare.
+    let [first, table] = abs_and_cb(
+        "<table id=cb style='border-spacing: 0'><tr><td id=abs style='padding: 0'>XX XXXX\
+         <td style='padding: 0'>XXX</table>",
+    );
+    assert_eq!((first.2, table.2), (70.0, 100.0));
 }

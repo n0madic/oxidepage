@@ -195,18 +195,14 @@ fn a_disabled_budget_never_trips() {
 /// layout pass* is classified and returned, where before it unwound through
 /// `reflow` and killed the page thread (ADR-0037 D4).
 ///
-/// `repeat(auto-fill, 1px)` past 65 535 repetitions overflows the `u16` in
-/// taffy's `explicit_grid.rs` — the case ADR-0036 D5 named as this boundary's
-/// target. Debug-only, because that is an `attempt to add with overflow`:
-/// release wraps silently to zero tracks and lays out fine, so asserting on it
-/// there would assert on the wrong thing.
-#[cfg(debug_assertions)]
+/// The trigger is an inline box whose margins and padding overflow to opposite
+/// infinities, which trips an assertion in parley's line breaker. Should a
+/// parley bump fix that, the test needs another panic, not a weaker assertion.
 #[test]
 fn a_foreign_panic_is_classified_not_propagated() {
     let (mut dom, mut style, mut layout) = parsed(
-        "<div style='width: 70000px; height: 70000px; display: grid; \
-         grid-template-columns: repeat(auto-fill, 1px); \
-         grid-template-rows: repeat(auto-fill, 1px)'></div>",
+        "<div style='display: inline-block; margin: -1e39px; padding: 1e39px'>\
+         <i>x</i></div>",
     );
     match layout.reflow(&mut dom, &mut style) {
         Err(LayoutAborted::EnginePanic(message)) => {

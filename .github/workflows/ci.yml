@@ -183,7 +183,7 @@ jobs:
         run: cargo audit
 
   msrv:
-    name: MSRV (1.89.0)
+    name: MSRV (1.96.0)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,7 +192,7 @@ jobs:
           # `rust-version` in the workspace manifest is a promise; without a job
           # that keeps it, it is a comment. Bumping it is a deliberate edit in
           # two places, which is the point.
-          toolchain: 1.89.0
+          toolchain: 1.96.0
       # stylo's build.rs runs a mako code generator (needs python3 on PATH).
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

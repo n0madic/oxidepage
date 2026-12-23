@@ -15,16 +15,13 @@ use std::sync::atomic::Ordering;
 
 use html5ever::{LocalName, Namespace, local_name};
 use oxidepage_base::NodeId;
-use selectors::matching::{ElementSelectorFlags, VisitedHandlingMode};
+use selectors::matching::ElementSelectorFlags;
 use selectors::sink::Push;
 use servo_arc::{Arc as ServoArc, ArcBorrow};
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::context::{QuirksMode, SharedStyleContext};
 use style::data::{ElementDataMut, ElementDataRef};
-use style::dom::{
-    AttributeProvider, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode,
-    TShadowRoot,
-};
+use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::properties::{ComputedValues, PropertyDeclarationBlock};
 use style::selector_parser::{AttrValue, Lang, PseudoElement, RestyleDamage};
 use style::shared_lock::{Locked, SharedRwLock};
@@ -213,18 +210,6 @@ impl TNode for NodeRef<'_> {
 
     fn as_shadow_root(&self) -> Option<Self::ConcreteShadowRoot> {
         self.tree().is_shadow_root(self.node).then_some(*self)
-    }
-}
-
-impl AttributeProvider for NodeRef<'_> {
-    fn get_attr(&self, attr: &style::LocalName, _ns: &style::Namespace) -> Option<String> {
-        // TODO: filter by namespace (matches blitz's current behavior).
-        self.raw()
-            .as_element()?
-            .attrs()
-            .iter()
-            .find(|a| a.name.local == attr.0)
-            .map(|a| a.value.to_string())
     }
 }
 
@@ -421,6 +406,10 @@ impl<'a> TElement for NodeRef<'a> {
         false
     }
 
+    fn set_may_have_animations(&self) {
+        // Animations are not run: `may_have_animations` above stays false.
+    }
+
     fn has_animations(&self, _context: &SharedStyleContext<'_>) -> bool {
         false
     }
@@ -494,12 +483,10 @@ impl<'a> TElement for NodeRef<'a> {
             .unwrap_or(false)
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<V>(
-        &self,
-        _visited_handling: VisitedHandlingMode,
-        _hints: &mut V,
-    ) where
-        V: Push<ApplicableDeclarationBlock>,
+    fn synthesize_presentational_hints_for_legacy_attributes<'b, V>(&self, _hints: &mut V)
+    where
+        V: Push<ApplicableDeclarationBlock<'b>>,
+        Self: 'b,
     {
         // Presentational hints (`width=`, `bgcolor=`, …) are deferred to P6.
     }
@@ -548,6 +535,22 @@ impl<'a> TElement for NodeRef<'a> {
     fn compute_layout_damage(_old: &ComputedValues, _new: &ComputedValues) -> RestyleDamage {
         // Layout is Phase 5; force full reconstruction until then.
         RestyleDamage::reconstruct()
+    }
+
+    fn get_attr(&self, attr: &style::LocalName, _ns: &style::Namespace) -> Option<String> {
+        // TODO: filter by namespace (matches blitz's current behavior).
+        self.element()
+            .attrs()
+            .iter()
+            .find(|a| a.name.local == attr.0)
+            .map(|a| a.value.to_string())
+    }
+
+    fn random_seed(&self) -> u64 {
+        // Not the default, which is the node's *address*: the arena moves its
+        // nodes when it grows, and `random()` must not change its answer on a
+        // restyle because of that.
+        opaque_node(self.node).0 as u64
     }
 }
 
