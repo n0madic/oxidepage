@@ -57,9 +57,20 @@ pub(crate) struct Frame {
     /// This context's bindings state, which carries its rendered document and
     /// its style and layout engines.
     shared: Rc<FrameShared>,
+    /// The document has parsed and its `load` is still owed.
+    load_pending: Cell<bool>,
 }
 
 impl Frame {
+    /// Whether the document has parsed and its `load` is still owed.
+    pub(crate) fn load_pending(&self) -> bool {
+        self.load_pending.get()
+    }
+
+    pub(crate) fn set_load_pending(&self, pending: bool) {
+        self.load_pending.set(pending);
+    }
+
     pub(crate) fn id(&self) -> FrameId {
         self.id
     }
@@ -108,6 +119,7 @@ impl FrameTree {
             parent: None,
             owner: None,
             shared,
+            load_pending: Cell::new(false),
         };
         Self {
             slots: RefCell::new(vec![Slot {
@@ -117,6 +129,12 @@ impl FrameTree {
             }]),
             main: Cell::new(id),
         }
+    }
+
+    /// The top-level context.
+    pub(crate) fn top(&self) -> Rc<Frame> {
+        self.get(self.main.get())
+            .expect("the top-level frame is never detached")
     }
 
     /// The frame `id` names, or `None` if it has been detached.
@@ -156,6 +174,16 @@ impl FrameTree {
             .filter_map(|slot| slot.frame.clone())
             .filter(|frame| frame.parent == Some(parent))
             .collect()
+    }
+
+    /// Whether a context embedded directly in `parent` still owes its `load`,
+    /// which delays the embedder's own.
+    pub(crate) fn has_loading_child(&self, parent: FrameId) -> bool {
+        self.slots
+            .borrow()
+            .iter()
+            .filter_map(|slot| slot.frame.as_ref())
+            .any(|frame| frame.parent == Some(parent) && frame.load_pending())
     }
 
     /// The frame rendering `doc`, if any.
@@ -242,6 +270,7 @@ impl FrameTree {
             parent: Some(parent),
             owner: Some(owner),
             shared: build(id),
+            load_pending: Cell::new(false),
         });
         slots[index].frame = Some(Rc::clone(&frame));
         frame

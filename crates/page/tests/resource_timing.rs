@@ -131,13 +131,6 @@ fn subresources_are_reported_with_cross_origin_detail_withheld() {
     };
     let read = |expr: String| page.eval_to_string(&expr).unwrap();
 
-    eprintln!(
-        "DEBUG {}",
-        read(
-            "location.href + ' ' + JSON.stringify(performance.getEntriesByType('resource')[0])"
-                .into()
-        )
-    );
     assert_eq!(
         read(row(&by("/own.css"))),
         "link,200,true,true,true,true,text/css,true,true"
@@ -147,6 +140,14 @@ fn subresources_are_reported_with_cross_origin_detail_withheld() {
     assert_eq!(
         read(row(&by("/allowed.css"))),
         "link,0,true,true,true,true,,true,true"
+    );
+    // …and the headers script cannot see are not betrayed by their size.
+    assert_eq!(
+        read(format!(
+            "(e => e.transferSize - e.encodedBodySize)({})",
+            by("/allowed.css")
+        )),
+        "0"
     );
     // No `Timing-Allow-Origin`: the phases and sizes read 0 as well.
     assert_eq!(

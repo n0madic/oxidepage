@@ -65,7 +65,8 @@ blocking `@import` fetches appear in it too.
      visibility filter, so `ResponseHead`, `NetEvent::Headers` and
      `NetworkEvent::Responded` gained a field for it. An opaque (`no-cors`)
      response shows script no headers at all, and the check has to see the
-     real ones.
+     real ones. (**Amended by ADR-0046:** on `Responded` the field moved into
+     `ExposedHead`, the only part of the head the recorder reads.)
    - `responseStatus` and `contentType` follow CORS rather than the
      timing-allow check, as in Fetch. An opaque response already reports
      status 0 and no type.

@@ -78,6 +78,7 @@ impl HostHooks for TestHooks {
     }
 
     fn cancel_animation_frame(&self, _id: f64) {}
+    fn forget_world(&self, _world: oxidepage_bindings::WorldId) {}
 
     fn start_fetch(&self, request: NetRequest) -> RequestId {
         self.sent.borrow_mut().push(request);

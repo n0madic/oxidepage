@@ -1220,8 +1220,9 @@ impl LoopHooks {
     /// Called from `Drop for Page` **before** any world is torn down, so each
     /// `Persistent` is released while its runtime is still alive. Timers and
     /// rAF callbacks are the only page-level JS the design permits
-    /// (ADR-0033 D3/D5); if that ever stops being true, this is where the new
-    /// holder must be released too.
+    /// (ADR-0033 D3/D5); if that ever stops being true, the new holder must be
+    /// released here **and** in [`HostHooks::forget_world`], which does the same
+    /// for one world whose frame goes away while the page lives on.
     fn clear_js(&self) {
         self.timers.borrow_mut().clear();
         self.raf_callbacks.borrow_mut().clear();
@@ -1404,6 +1405,15 @@ impl HostHooks for LoopHooks {
         }
     }
 
+    fn forget_world(&self, world: WorldId) {
+        self.timers
+            .borrow_mut()
+            .retain(|Reverse(timer)| timer.world != world);
+        self.raf_callbacks
+            .borrow_mut()
+            .retain(|(_, scheduled_in, _)| *scheduled_in != world);
+    }
+
     fn start_fetch(&self, request: NetRequest) -> RequestId {
         let net = self.net.borrow();
         let net = net.as_ref().expect("net service installed before fetch");
@@ -1574,6 +1584,8 @@ struct LinkSheet {
 /// keyed by its absolute URL (Phase 6, WP-K).
 struct PendingImage {
     url: String,
+    /// The browsing context that asked first, whose `load` this delays.
+    frame: Option<oxidepage_base::FrameId>,
     content_type: Option<String>,
     /// HTTP status; a non-success status means a broken image.
     status: u16,
@@ -1618,10 +1630,10 @@ impl CssFetcher for PageCssFetcher {
                     .in_frame(self.frame),
             )
             .map_err(|e| e.to_string())?;
-        if out.head.status >= 400 {
-            return Err(format!("@import `{url}`: HTTP {}", out.head.status));
+        if out.head.wire_status() >= 400 {
+            return Err(format!("@import `{url}`: HTTP {}", out.head.wire_status()));
         }
-        let charset = header_content_type(&out.head.headers)
+        let charset = header_content_type(out.head.wire_headers())
             .as_deref()
             .and_then(content_type_charset);
         let final_url = url::Url::parse(&out.head.final_url).unwrap_or_else(|_| url.clone());
@@ -3621,7 +3633,7 @@ impl Page {
             // only the ones about to be destroyed — a main-world promise
             // belongs to the dead document just as much, and nothing will ever
             // settle it.
-            self.fail_pending_awaits("Execution context was destroyed.");
+            self.fail_pending_awaits("Execution context was destroyed.", |_| true);
             // Every isolated world is destroyed and rebuilt against a fresh
             // global before any init script runs (ADR-0033 D9).
             self.reset_worlds_for_navigation();
@@ -3767,7 +3779,7 @@ impl Page {
         // so their runtime counts toward `domContentLoadedEventStart`, not
         // parsing.
         self.state.mark_timing(TimingMilestone::DomInteractive);
-        self.fire_ready_state_change();
+        self.fire_ready_state_change(&self.frames.top());
 
         // Deferred classic + module scripts, in document order, before DCL.
         self.run_deferred_scripts();
@@ -3775,18 +3787,7 @@ impl Page {
         // DOMContentLoaded on the document (bubbles), then queued work.
         self.state
             .mark_timing(TimingMilestone::DomContentLoadedStart);
-        self.with_cx(|cx| {
-            let document = cx.state.dom.borrow().document();
-            if let Err(e) = oxidepage_bindings::fire_simple_event(
-                cx,
-                EventTargetKey::Node(document),
-                "DOMContentLoaded",
-                true,
-            ) {
-                report_throw(&self.hooks, e);
-            }
-            oxidepage_bindings::microtask_checkpoint(cx);
-        });
+        self.fire_document_event(&self.frames.top(), "DOMContentLoaded", true);
         self.state.mark_timing(TimingMilestone::DomContentLoadedEnd);
         self.record_document_milestone(NavigationEventKind::DomContentLoaded);
         self.run_until_stalled();
@@ -3802,15 +3803,8 @@ impl Page {
             .mark_timing(TimingMilestone::DomCompleteLoadStart);
         // `readyState` is already "complete" when `readystatechange` — and then
         // `load` — is dispatched, which is what a listener on either expects.
-        self.fire_ready_state_change();
-        self.with_cx(|cx| {
-            if let Err(e) =
-                oxidepage_bindings::fire_simple_event(cx, EventTargetKey::Window, "load", false)
-            {
-                report_throw(&self.hooks, e);
-            }
-            oxidepage_bindings::microtask_checkpoint(cx);
-        });
+        self.fire_ready_state_change(&self.frames.top());
+        self.fire_window_load(&self.frames.top());
         self.state.mark_timing(TimingMilestone::LoadEnd);
         self.load_fired.set(true);
         self.record_document_milestone(NavigationEventKind::Load);
@@ -3828,15 +3822,29 @@ impl Page {
     /// transition. Does not bubble (HTML "update the current document
     /// readiness"); `WorldState::mark_timing` has already moved the state, so a
     /// listener reads the new value.
-    fn fire_ready_state_change(&self) {
-        self.with_cx(|cx| {
-            let document = cx.state.dom.borrow().document();
-            if let Err(e) = oxidepage_bindings::fire_simple_event(
-                cx,
-                EventTargetKey::Node(document),
-                "readystatechange",
-                false,
-            ) {
+    fn fire_ready_state_change(&self, frame: &frame::Frame) {
+        self.fire_document_event(frame, "readystatechange", false);
+    }
+
+    /// Dispatches a lifecycle event on `frame`'s document, in its own realm.
+    fn fire_document_event(&self, frame: &frame::Frame, kind: &str, bubbles: bool) {
+        self.fire_lifecycle_event(frame, EventTargetKey::Node(frame.document()), kind, bubbles);
+    }
+
+    /// Dispatches `load` on `frame`'s window, in its own realm.
+    fn fire_window_load(&self, frame: &frame::Frame) {
+        self.fire_lifecycle_event(frame, EventTargetKey::Window, "load", false);
+    }
+
+    fn fire_lifecycle_event(
+        &self,
+        frame: &frame::Frame,
+        target: EventTargetKey,
+        kind: &str,
+        bubbles: bool,
+    ) {
+        self.with_cx_in(frame.shared().default_world(), |cx| {
+            if let Err(e) = oxidepage_bindings::fire_simple_event(cx, target, kind, bubbles) {
                 report_throw(&self.hooks, e);
             }
             oxidepage_bindings::microtask_checkpoint(cx);
@@ -4018,8 +4026,8 @@ impl Page {
             None => request,
         };
         match self.net.fetch_blocking(request) {
-            Ok(out) if out.head.status < 400 => {
-                let ct = header_content_type(&out.head.headers);
+            Ok(out) if out.head.wire_status() < 400 => {
+                let ct = header_content_type(out.head.wire_headers());
                 let source = decode_charset(&out.body, ct.as_deref());
                 match node {
                     Some(node) => {
@@ -4032,7 +4040,7 @@ impl Page {
             }
             Ok(out) => self
                 .hooks
-                .report_resource_error(format!("script `{url}`: HTTP {}", out.head.status)),
+                .report_resource_error(format!("script `{url}`: HTTP {}", out.head.wire_status())),
             Err(e) => self
                 .hooks
                 .report_resource_error(format!("script `{url}`: {e}")),
@@ -4829,7 +4837,7 @@ impl Page {
         // Answer whatever is still parked on a promise before the port goes
         // (ADR-0034 D1). The thread is ending, so nothing will settle these —
         // and a driver told nothing waits out its own command timeout instead.
-        self.fail_pending_awaits("Target closed");
+        self.fail_pending_awaits("Target closed", |_| true);
         // Drop the port so a late `send` fails fast rather than queueing into a
         // channel nobody will read.
         self.cmd_rx.borrow_mut().take();
@@ -4989,6 +4997,10 @@ impl Page {
             // earlier read, now that this tick's font-face scan ran (a no-op
             // unless something is actually waiting).
             self.settle_font_ready();
+            // Nested documents whose last subresource came in. After every
+            // source above that *starts* a load, or a frame would complete in
+            // the turn before its images were even asked for.
+            progressed |= self.complete_frame_loads();
             // A sibling page of this browsing context wrote to a shared storage
             // area; deliver the `storage` events it owes this document.
             progressed |= self.drain_storage_events();
@@ -5305,9 +5317,8 @@ impl Page {
                 body.content_type,
                 Some(referrer.to_owned()),
             ),
-            None => NetRequest::subresource(url, referrer),
+            None => NetRequest::frame_navigation(url, referrer),
         }
-        .of_type(ResourceType::Document)
         .in_frame(frame.id());
         match self.net.fetch_blocking(request) {
             Ok(outcome) => {
@@ -5445,6 +5456,16 @@ impl Page {
             document
         };
         frame.shared().set_document(document);
+        // The outgoing document's `load`, if still owed, is never coming, and
+        // the new one starts its lifecycle over.
+        frame.set_load_pending(false);
+        for image in self.pending_images.borrow_mut().values_mut() {
+            if image.frame == Some(frame.id()) {
+                // Still wanted by the store, but no longer by this document.
+                image.frame = None;
+            }
+        }
+        frame.shared().mark_timing(TimingMilestone::NavigationStart);
         self.shared.global.unregister_frame(previous);
         self.shared.global.register_frame(document, frame.shared());
         // Layout first: `font_metrics_factory` captures the font collection of
@@ -5452,7 +5473,10 @@ impl Page {
         // one would resolve `ex`/`ch`/`ic` against the previous document's
         // fonts (the same ordering `reset_document_state` documents).
         let viewport = self.viewport.get();
-        let mut layout = LayoutEngine::new(viewport);
+        // Still the page's one image store (ADR-0035 D7): a load decodes into
+        // that one, and an engine with its own would never see the pixels.
+        let images = self.state.layout.borrow().image_store();
+        let mut layout = LayoutEngine::with_image_store(viewport, Some(images));
         layout.set_budget(self.layout_budget.get());
         let mut style = StyleEngine::for_document(&self.state.dom.borrow(), document, viewport);
         style.set_font_metrics_provider(layout.font_metrics_factory());
@@ -5469,7 +5493,7 @@ impl Page {
             .into_iter()
             .map(|world| world.context_id)
             .collect();
-        let realms = self.worlds.release_frame(frame.id());
+        let realms = self.release_frame_worlds(frame.id());
         drop(realms);
         // The registry the table falls back on when no `WorldEnter` is
         // installed. Cleared *whole*, not merely of its isolated worlds: the
@@ -5487,6 +5511,9 @@ impl Page {
         self.ensure_init_script_worlds(frame.id());
         self.run_init_scripts_in(frame.id());
 
+        frame
+            .shared()
+            .mark_timing(TimingMilestone::ResponseEndDomLoading);
         let mut parser = Parser::new_document_shared_at(
             Rc::clone(&self.state.dom),
             document,
@@ -5517,7 +5544,113 @@ impl Page {
         // A driver that cached the old one would evaluate into a context that
         // no longer exists (ADR-0035 D9).
         self.record_frame_retiring(FrameEventKind::Navigated, frame, retired);
-        self.fire_frame_event(owner, "load");
+        self.end_frame_parse(frame);
+    }
+
+    /// HTML's "the end" for a nested document, up to the point where it waits
+    /// for its subresources: [`Self::complete_frame_loads`] does the rest.
+    ///
+    /// No deferred scripts to run in between — inside a frame they ran where
+    /// the parser found them (see [`Self::execute_frame_script`]).
+    fn end_frame_parse(&self, frame: &Rc<frame::Frame>) {
+        frame.shared().mark_timing(TimingMilestone::DomInteractive);
+        self.fire_ready_state_change(frame);
+        frame
+            .shared()
+            .mark_timing(TimingMilestone::DomContentLoadedStart);
+        self.fire_document_event(frame, "DOMContentLoaded", true);
+        frame
+            .shared()
+            .mark_timing(TimingMilestone::DomContentLoadedEnd);
+        frame.set_load_pending(true);
+    }
+
+    /// Task source: finishes every nested document that has nothing left to
+    /// wait for — `complete`, `load` on its window, then `load` on the
+    /// `<iframe>` in the embedder's realm.
+    ///
+    /// A drain and not a wait inside [`Self::load_frame_document`]: that runs
+    /// from this loop, and waiting for the network there would re-enter it
+    /// (ADR-0035 D5). The top-level document needs no part in this: it waits on
+    /// the page-wide in-flight count, and a frame held up here is held up by a
+    /// request that count includes.
+    ///
+    /// Not while the page's parser is stopped at a script, though the loop turns
+    /// there too: `<iframe id=f …></iframe><script>f.onload = …</script>` is an
+    /// everyday idiom, and it works because a browser gets to the script first.
+    fn complete_frame_loads(&self) -> bool {
+        if self.frames.len() == 1 || self.state.parsing() {
+            return false;
+        }
+        let mut progressed = false;
+        // Reversed pre-order puts a nested context before its embedder, whose
+        // own `load` waits for it.
+        for frame in self.frames.pre_order().iter().rev() {
+            // Asked per frame: the `load` handler of the one before may have
+            // inserted an image into this one, and that load has not started.
+            if self.state.dom.borrow().has_pending_resource_updates() {
+                break;
+            }
+            if !frame.load_pending() || self.frame_load_delayed(frame) {
+                continue;
+            }
+            progressed = true;
+            frame.set_load_pending(false);
+            frame
+                .shared()
+                .mark_timing(TimingMilestone::DomCompleteLoadStart);
+            self.fire_ready_state_change(frame);
+            self.fire_window_load(frame);
+            frame.shared().mark_timing(TimingMilestone::LoadEnd);
+            // Its own `load` handler may have removed the element, and a context
+            // without a container has nothing to report to.
+            let owner = frame.owner().filter(|&owner| {
+                let dom = self.state.dom.borrow();
+                dom.get(owner)
+                    .is_some_and(oxidepage_dom::node::Node::is_connected)
+            });
+            if let Some(owner) = owner {
+                self.fire_frame_event(owner, "load");
+            }
+        }
+        progressed
+    }
+
+    /// Whether something still delays `frame`'s `load`: a request made by its
+    /// document, or a nested context that has not finished either.
+    fn frame_load_delayed(&self, frame: &frame::Frame) -> bool {
+        if self.frames.has_loading_child(frame.id()) {
+            return true;
+        }
+        let ours = |node: NodeId| self.frame_of(node).is_some_and(|f| f.id() == frame.id());
+        let waiters = self.image_waiters.borrow();
+        self.pending_sheets
+            .borrow()
+            .values()
+            .any(|sheet| ours(sheet.node))
+            || self
+                .pending_async
+                .borrow()
+                .values()
+                .any(|script| ours(script.node))
+            || self
+                .ordered_dynamic_ready
+                .borrow()
+                .values()
+                .any(|script| ours(script.node))
+            || self.pending_images.borrow().values().any(|image| {
+                image.frame == Some(frame.id())
+                    // One request serves every `<img>` of the page with that
+                    // URL, whichever frame asked first.
+                    || waiters
+                        .get(&image.url)
+                        .is_some_and(|nodes| nodes.iter().any(|&node| ours(node)))
+            })
+            || self
+                .pending_fonts
+                .borrow()
+                .values()
+                .any(|font| font.frame == frame.id())
     }
 
     /// The `sandbox` restrictions an `<iframe>` element asks for.
@@ -5609,13 +5742,20 @@ impl Page {
                         // frame's own script to the page.
                         .in_frame(frame.id()),
                 ) {
+                    // An error page is not a script.
+                    Ok(outcome) if outcome.head.wire_status() >= 400 => {
+                        self.hooks.report_resource_error(format!(
+                            "iframe script `{url}`: HTTP {}",
+                            outcome.head.wire_status()
+                        ));
+                    }
                     Ok(outcome) => {
                         // The `Content-Type` charset, as every other script
                         // path decodes it. `from_utf8_lossy` turns each
                         // non-ASCII byte of a `windows-1251` script into
                         // U+FFFD, corrupting its literals and sometimes its
                         // syntax.
-                        let ct = header_content_type(&outcome.head.headers);
+                        let ct = header_content_type(outcome.head.wire_headers());
                         let text = decode_charset(&outcome.body, ct.as_deref());
                         self.eval_classic_in(frame.shared(), world, &text, &url, Some(node));
                     }
@@ -5999,6 +6139,17 @@ impl Page {
         self.tear_down_frames(&doomed);
     }
 
+    /// Releases every JS value of `frame`'s worlds, wherever it is held, and
+    /// hands back the realms for the caller to drop — see
+    /// [`worlds::WorldTable::release_frame`].
+    fn release_frame_worlds(&self, frame: oxidepage_base::FrameId) -> Vec<Rc<worlds::World>> {
+        let doomed = WorldEnter::world_ids_of(&*self.worlds, frame);
+        self.fail_pending_awaits("Execution context was destroyed.", |world| {
+            doomed.contains(&world)
+        });
+        self.worlds.release_frame(frame)
+    }
+
     /// The same teardown, **unannounced**.
     ///
     /// For the one frame that was never announced: `attach_child_frame`'s
@@ -6010,7 +6161,7 @@ impl Page {
     fn tear_down_frames(&self, doomed: &[Rc<frame::Frame>]) {
         let mut realms = Vec::new();
         for frame in doomed {
-            realms.extend(self.worlds.release_frame(frame.id()));
+            realms.extend(self.release_frame_worlds(frame.id()));
             // A discarded context's document unloads, and its blob URLs with it.
             self.net.revoke_blob_urls_created_by(frame.id());
         }
@@ -6402,6 +6553,7 @@ impl Page {
             id,
             PendingImage {
                 url: url.to_owned(),
+                frame,
                 content_type: None,
                 status: 0,
                 buffer: Vec::new(),
@@ -6904,11 +7056,15 @@ impl Page {
     fn handle_async_script_event(&self, id: RequestId, event: NetEvent) {
         match event {
             NetEvent::Headers {
-                status, headers, ..
+                status,
+                headers,
+                internal,
+                ..
             } => {
                 if let Some(script) = self.pending_async.borrow_mut().get_mut(&id) {
+                    let (status, headers) = wire_head(status, &headers, internal.as_deref());
                     script.status = status;
-                    script.content_type = header_content_type(&headers);
+                    script.content_type = header_content_type(headers);
                 }
             }
             NetEvent::Chunk { data, .. } => {
@@ -7087,20 +7243,20 @@ impl Page {
         answered
     }
 
-    /// Reports **every** parked await with `text` as its exception, releasing
-    /// the promises (ADR-0034 D1).
+    /// Reports every parked await of a `doomed` world with `text` as its
+    /// exception, releasing the promises (ADR-0034 D1).
     ///
     /// Called wherever the answer can no longer arrive: the document is being
-    /// replaced, or the page is closing. Both halves matter — the driver would
-    /// otherwise wait out its own timeout, and the `JsValue` would outlive the
-    /// runtime that owns it, which aborts the process.
-    ///
-    /// All worlds, not a chosen one: a commit renumbers the main world and
-    /// rebuilds the isolated ones together, and the page closes as a whole.
-    /// A per-world variant would be dead code until something tears down one
-    /// world alone, and dead code here reads as coverage that is not there.
-    fn fail_pending_awaits(&self, text: &str) {
-        let parked = std::mem::take(&mut *self.pending_awaits.borrow_mut());
+    /// replaced, a frame is going away, or the page is closing. Both halves
+    /// matter — the driver would otherwise wait out its own timeout, and the
+    /// `JsValue` would outlive the runtime that owns it, which aborts the
+    /// process.
+    fn fail_pending_awaits(&self, text: &str, doomed: impl Fn(WorldId) -> bool) {
+        let (parked, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *self.pending_awaits.borrow_mut())
+                .into_iter()
+                .partition(|entry| doomed(entry.world));
+        *self.pending_awaits.borrow_mut() = kept;
         for entry in parked {
             self.hooks.emit(PageRecord::AwaitSettled {
                 token: entry.token,
@@ -7390,11 +7546,15 @@ impl Page {
     fn handle_stylesheet_event(&self, id: RequestId, event: NetEvent) {
         match event {
             NetEvent::Headers {
-                status, headers, ..
+                status,
+                headers,
+                internal,
+                ..
             } => {
                 if let Some(sheet) = self.pending_sheets.borrow_mut().get_mut(&id) {
+                    let (status, headers) = wire_head(status, &headers, internal.as_deref());
                     sheet.status = status;
-                    sheet.content_type = header_content_type(&headers);
+                    sheet.content_type = header_content_type(headers);
                 }
             }
             NetEvent::Chunk { data, .. } => {
@@ -7866,6 +8026,7 @@ impl Page {
         let entered = ENTERED_PAGE.set(self, || {
             WorldEnter::enter(&*self.worlds, world, &mut |cx| {
                 if let Some(f) = once.take() {
+                    self.sync_named_properties(cx);
                     slot = Some(f(cx));
                 }
             })
@@ -7902,20 +8063,24 @@ impl Page {
                 scope,
                 state: Rc::clone(&self.state),
             };
-            // The only entry into JS from the event loop, so this is where the
-            // parser's DOM mutations become visible to Window named access.
-            // A no-op unless the document's element ids changed.
-            if let Err(error) = oxidepage_bindings::sync_named_properties(&cx) {
-                self.hooks.report_resource_error(format!(
-                    "failed to sync window named properties: {error:?}"
-                ));
-            }
+            self.sync_named_properties(&cx);
             f(&cx)
         });
         if owns_budget {
             self.script_budget.disarm();
         }
         result
+    }
+
+    /// Makes the parser's DOM mutations visible to Window named access. Part of
+    /// every entry into JS from the event loop, whichever world it enters; a
+    /// no-op unless the element ids changed.
+    fn sync_named_properties(&self, cx: &BindCx<'_>) {
+        if let Err(error) = oxidepage_bindings::sync_named_properties(cx) {
+            self.hooks.report_resource_error(format!(
+                "failed to sync window named properties: {error:?}"
+            ));
+        }
     }
 
     /// Reports a JS error, naming the script budget when it caused the abort.
@@ -8514,6 +8679,16 @@ fn format_from_ext(url: &str) -> Option<oxidepage_style::FontFormatHint> {
         "otf" => FontFormatHint::Opentype,
         _ => return None,
     })
+}
+
+/// The status and headers the server sent, out of a [`NetEvent::Headers`]: a
+/// loader asks what it *got*, not what CORS lets script see (ADR-0046).
+fn wire_head<'a>(
+    status: u16,
+    headers: &'a [(String, String)],
+    internal: Option<&'a oxidepage_net::InternalHead>,
+) -> (u16, &'a [(String, String)]) {
+    internal.map_or((status, headers), |wire| (wire.status, &wire.headers))
 }
 
 /// Extracts the `Content-Type` header value from a header list.

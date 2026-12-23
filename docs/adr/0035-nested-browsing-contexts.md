@@ -282,6 +282,20 @@ own** frame only, because a child's render-blocking sheet must not block the
 parent's scripts; `await_subresources` for the top document waits on the **sum**
 over the tree, because `waitUntil: load` is meant to include the iframes.
 
+**Amended (2026-12-23): two items above shipped late.**
+
+- *A frame's document completes from the event loop.* `load_frame_document` ends
+  at `DOMContentLoaded` and leaves `load` owed (`Frame::load_pending`). The
+  `complete_frame_loads` task source pays it, children before embedders, once no
+  request of that document is pending: `complete`, `load` on the frame's window,
+  then `load` on the `<iframe>`. There are no counters. What delays a frame is
+  read off the maps that already route its responses, so nothing can drift.
+- *A frame's timers and rAF callbacks leave with its worlds.* They wait on the
+  page's heap and queue, so `WorldState::release_js` asks for them through
+  `HostHooks::forget_world`, and evaluations a driver holds in the frame are
+  failed first (`Page::release_frame_worlds`). Without it, removing an `<iframe>`
+  with a live timer aborted the process in `JS_FreeRuntime`.
+
 ### D6 — Reflow is a pre-order walk, and a child never feeds back
 
 `Page::flush_layout` becomes a loop over the frame tree in pre-order. A parent

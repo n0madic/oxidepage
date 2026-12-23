@@ -38,6 +38,12 @@ pub(crate) enum CollectionData {
         root: NodeId,
         classes: Vec<LocalName>,
     },
+    /// Live `document.scripts`/`forms`/`images`/…: the document's HTML
+    /// elements of one [`DocumentElements`] kind.
+    Document {
+        root: NodeId,
+        kind: DocumentElements,
+    },
     /// Live `DOMTokenList` over an element attribute's tokens.
     TokenList { element: NodeId, attr: LocalName },
     /// Live `form.elements`: the listed controls owned by this form, in tree
@@ -51,6 +57,33 @@ pub(crate) enum CollectionData {
     SelectedOptions(NodeId),
     /// Live `control.labels`.
     Labels(NodeId),
+}
+
+/// Which elements one of HTML's document collections holds (§3.1.7, "DOM tree
+/// accessors").
+#[derive(Clone, Copy)]
+pub(crate) enum DocumentElements {
+    /// Every HTML element with this local name.
+    Named(&'static str),
+    /// `document.links`: `<a>` and `<area>` elements with an `href`.
+    Links,
+}
+
+impl DocumentElements {
+    fn matches(self, el: &oxidepage_dom::node::ElementData) -> bool {
+        // An SVG `<script>` or `<a>` is not one of these.
+        el.is_html_element()
+            && match self {
+                Self::Named(name) => &*el.name.local == name,
+                Self::Links => {
+                    matches!(&*el.name.local, "a" | "area")
+                        && el
+                            .attrs()
+                            .iter()
+                            .any(|a| a.name.ns.is_empty() && &*a.name.local == "href")
+                }
+            }
+    }
 }
 
 impl CollectionData {
@@ -109,6 +142,11 @@ impl CollectionData {
                         let el = dom.node(id).as_element().expect("filtered to elements");
                         el.classes().iter().any(|c| **c == **class)
                     })
+                })
+            }
+            CollectionData::Document { root, kind } => {
+                Self::element_descendants(dom, *root, |dom, id| {
+                    kind.matches(dom.node(id).as_element().expect("filtered to elements"))
                 })
             }
             CollectionData::TokenList { .. } => Vec::new(),

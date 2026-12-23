@@ -1026,10 +1026,54 @@ css/cssom-view/scroll-behavior-smooth.html	BODY element scroll-behavior should n
 css/cssom-view/scroll-behavior-smooth.html	HTML element scroll-behavior should propagate to viewport	NOTRUN
 css/cssom-view/scroll-behavior-smooth.html	__harness__	ERROR
 css/cssom-view/scroll-behavior-smooth.html	scroll-behavior: smooth on DIV element	NOTRUN
-css/cssom-view/scroll-behavior-subframe-root.html	__harness__	TIMEOUT
-css/cssom-view/scroll-behavior-subframe-root.html	iframe loaded	NOTRUN
-css/cssom-view/scroll-behavior-subframe-window.html	__harness__	TIMEOUT
-css/cssom-view/scroll-behavior-subframe-window.html	iframe loaded	NOTRUN
+css/cssom-view/scroll-behavior-subframe-root.html	Make sure the page is ready for animation.	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe setting scrollLeft with smooth scroll-behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe setting scrollTop with smooth scroll-behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with auto scroll-behavior ; scroll() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with auto scroll-behavior ; scrollBy() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with auto scroll-behavior ; scrollIntoView() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with auto scroll-behavior ; scrollTo() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scroll() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scroll() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scroll() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollBy() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollBy() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollBy() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollIntoView() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollIntoView() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollIntoView() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollTo() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollTo() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollTo() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-root.html	__harness__	OK
+css/cssom-view/scroll-behavior-subframe-window.html	Aborting an ongoing smooth scrolling on the main frame with an instant scrolling	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Aborting an ongoing smooth scrolling on the main frame with another smooth scrolling	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with auto behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with default behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with instant behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with smooth behavior	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	Make sure the page is ready for animation.	FAIL
+css/cssom-view/scroll-behavior-subframe-window.html	__harness__	OK
 css/cssom-view/scroll-no-layout-box.html	__harness__	OK
 css/cssom-view/scroll-offsets-fractional-zoom.html	__harness__	OK
 css/cssom-view/scroll-overflow-clip-quirks-001.html	__harness__	OK
@@ -1057,9 +1101,8 @@ css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html	
 css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html	scrollIntoView({"block":"start","inline":"end"})	FAIL
 css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html	scrollIntoView({"block":"start","inline":"start"})	FAIL
 css/cssom-view/scrollIntoView-horizontal-tb-writing-mode.html	__harness__	OK
-css/cssom-view/scrollIntoView-iframes.html	__harness__	TIMEOUT
-css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in cross-origin iframe can scroll in inner window	TIMEOUT
-css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in cross-origin iframe can't scroll in parent window	NOTRUN
+css/cssom-view/scrollIntoView-iframes.html	__harness__	OK
+css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in cross-origin iframe can scroll in inner window	FAIL
 css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in same-origin iframe can scroll in inner window	FAIL
 css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in same-origin iframe can scroll in parent window	FAIL
 css/cssom-view/scrollIntoView-inline-image.html	__harness__	OK
@@ -4994,8 +5037,8 @@ dom/nodes/prepend-on-Document.html	Document.prepend() with text as an argument, 
 dom/nodes/prepend-on-Document.html	Document.prepend() with two elements as the argument, on a Document having no child.	FAIL
 dom/nodes/prepend-on-Document.html	Document.prepend() without any argument, on a Document having no child.	FAIL
 dom/nodes/prepend-on-Document.html	__harness__	OK
-dom/nodes/query-target-in-load-event.html	__harness__	TIMEOUT
-dom/nodes/query-target-in-load-event.html	document.querySelector(":target") must work when called in the window.load event	NOTRUN
+dom/nodes/query-target-in-load-event.html	__harness__	OK
+dom/nodes/query-target-in-load-event.html	document.querySelector(":target") must work when called in the window.load event	FAIL
 dom/nodes/querySelector-mixed-case.html	__harness__	OK
 dom/nodes/remove-and-adopt-thcrash.html	Check that removing a node and then adopting its parent into a different window/document doesn't crash.	FAIL
 dom/nodes/remove-and-adopt-thcrash.html	__harness__	OK

@@ -341,6 +341,20 @@ fn route(_method: &str, path: &str, body: &str, head: &str) -> Vec<u8> {
             "<root><item>xml-text</item></root>",
         ),
         "/xhr-500" => resp(500, "Internal Server Error", "text/plain", &[], "boom"),
+        "/error-page.js" => resp(
+            404,
+            "Not Found",
+            "text/javascript",
+            &[],
+            "window.errorPageRan = true;",
+        ),
+        "/error-page.css" => resp(
+            404,
+            "Not Found",
+            "text/css",
+            &[],
+            "body { color: rgb(9, 9, 9) }",
+        ),
         _ => resp(404, "Not Found", "text/plain", &[], "nope"),
     }
 }
@@ -985,6 +999,48 @@ fn cross_origin_no_cors_response_is_opaque() {
     assert_eq!(page.eval_to_string("window.oStatus").unwrap(), "0");
     assert_eq!(page.eval_to_string("window.oHasCT").unwrap(), "false");
     assert_eq!(page.eval_to_string("window.oBody").unwrap(), "");
+}
+
+/// An error page is not a script or a stylesheet, whichever origin served it.
+/// The opaque response script sees has status 0, and the loader used to read
+/// that one: a cross-origin 404 body ran.
+#[test]
+fn a_cross_origin_error_page_is_neither_run_nor_applied() {
+    let port = spawn_server();
+    let other = spawn_server();
+    let page = loopback_page();
+    page.navigate(
+        &format!("http://127.0.0.1:{port}/index.html"),
+        WaitUntil::Load,
+    )
+    .unwrap();
+    page.eval(&format!(
+        "window.outcomes = [];
+         for (const [tag, props] of [
+             ['script', {{ src: 'http://127.0.0.1:{other}/error-page.js' }}],
+             ['link', {{ rel: 'stylesheet', href: 'http://127.0.0.1:{other}/error-page.css' }}],
+         ]) {{
+             const el = Object.assign(document.createElement(tag), props);
+             el.onload = () => outcomes.push(tag + ' load');
+             el.onerror = () => outcomes.push(tag + ' error');
+             document.head.append(el);
+         }}"
+    ))
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string("outcomes.sort().join()").unwrap(),
+        "link error,script error"
+    );
+    assert_eq!(
+        page.eval_to_string("typeof errorPageRan").unwrap(),
+        "undefined"
+    );
+    assert_ne!(
+        page.eval_to_string("getComputedStyle(document.body).color")
+            .unwrap(),
+        "rgb(9, 9, 9)"
+    );
 }
 
 /// Regression: `fetch(url, {headers: {...}})` took the plain-object path, which

@@ -59,6 +59,10 @@ pub enum NetworkEvent {
         timestamp: f64,
     },
     /// Response headers arrived.
+    ///
+    /// `status`, `headers` and `mime_type` are the wire's: this record is the
+    /// *operator's*, and a cross-origin response that is opaque to script is
+    /// not opaque to whoever drives the page (ADR-0046).
     Responded {
         id: RequestId,
         status: u16,
@@ -70,9 +74,8 @@ pub enum NetworkEvent {
         /// Repeated from the request, because CDP's `responseReceived` carries
         /// it too and a driver that reads it there must not be told `Other`.
         resource_type: ResourceType,
-        /// The network response's `Timing-Allow-Origin`, which `headers` may
-        /// not show: an opaque response's are blanked (ADR-0044).
-        timing_allow_origin: Option<String>,
+        /// The part of the same response that may reach script.
+        exposed: ExposedHead,
         timestamp: f64,
     },
     /// The body is complete.
@@ -110,6 +113,44 @@ pub enum NetworkEvent {
         resource_type: ResourceType,
         timestamp: f64,
     },
+}
+
+/// What Resource Timing — the one consumer of this record that answers to
+/// *script* — may learn from a response (ADR-0044, ADR-0046).
+///
+/// Built from the CORS-filtered head, so an opaque response has status 0, no
+/// type and no header bytes here whatever the wire said.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExposedHead {
+    pub status: u16,
+    pub mime_type: String,
+    /// `name: value\r\n` per visible field; the status line's share is unknown
+    /// and left out.
+    pub header_len: u64,
+    /// The response's `Timing-Allow-Origin`, read before the filter: the check
+    /// it feeds applies to the network response.
+    pub timing_allow_origin: Option<String>,
+}
+
+impl ExposedHead {
+    pub(crate) fn new(
+        status: u16,
+        headers: &[(String, String)],
+        timing_allow_origin: Option<String>,
+    ) -> Self {
+        Self {
+            status,
+            mime_type: crate::service::mime_of(&crate::service::header_value(
+                headers,
+                "content-type",
+            )),
+            header_len: headers
+                .iter()
+                .map(|(n, v)| (n.len() + v.len() + 4) as u64)
+                .sum(),
+            timing_allow_origin,
+        }
+    }
 }
 
 impl NetworkEvent {

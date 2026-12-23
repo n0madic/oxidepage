@@ -55,6 +55,7 @@ impl HostHooks for Hooks {
         0.0
     }
     fn cancel_animation_frame(&self, _id: f64) {}
+    fn forget_world(&self, _world: oxidepage_bindings::WorldId) {}
     fn start_fetch(&self, _request: NetRequest) -> RequestId {
         let n = self.next_id.get() + 1;
         self.next_id.set(n);

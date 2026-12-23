@@ -42,7 +42,9 @@ v1 limits.
   `dir`, `hidden` (with `"until-found"`), `inert`, `accessKey`, `autofocus`
   and `tabIndex` (with HTML's per-element defaults); `innerText`,
   `draggable`, `spellcheck`, `contentEditable` and `popover` are not
-  installed. Event loop v1: timers (min-heap), microtask checkpoints, observer
+  installed. `Document` has the `scripts`, `forms`, `images`, `links`, `embeds`
+  and `plugins` collections; the obsolete `anchors`, `applets` and `all` are
+  not installed. Event loop v1: timers (min-heap), microtask checkpoints, observer
   delivery, the `document.readyState` /
   `readystatechange` / `DOMContentLoaded` / `load` lifecycle, inline classic
   scripts executing at parser suspension points. `console`, `window`, minimal
@@ -896,6 +898,11 @@ clears `contentDocument` a turn later. Removing `src` later navigates
 to `about:blank` and fires `load` again, and several source changes in one
 task are one navigation with one `load`, as a browser's cancellation makes
 them.
+A frame's document runs its own lifecycle in its own realm: `readyState`,
+`readystatechange`, `DOMContentLoaded`, then `load` on its window once its
+stylesheets, scripts, images, fonts and nested frames are in, and only then
+`load` on the `<iframe>`. The page's own `load` waits for all of it. The page
+has one image store, whichever frame an `<img>` is in.
 `sandbox` enforces **`allow-scripts` and `allow-same-origin` only** — the rest
 of HTML's tokens are not implemented and the attribute reflects as a string
 rather than a `DOMTokenList`, so nothing can appear to grant one of them. A
@@ -927,8 +934,10 @@ shaping (`downloadThroughput`/`uploadThroughput` other than `-1`,
 would report a throttle that is not there. Auth is **Basic** only; Digest, NTLM
 and Negotiate are refused rather than downgraded, and there is no credential
 cache. No HAR recording, no WebSocket interception (there is no `WebSocket` in
-the engine), no service workers. Response timing phases are absent, and
-`requestWillBeSent` carries `initiator: { type: "other" }`.
+the engine), no service workers. A response is reported as the server sent it,
+including a cross-origin one that is opaque to script (ADR-0046). Response
+timing phases are absent, and `requestWillBeSent` carries
+`initiator: { type: "other" }`.
 
 **Files.** `URL.createObjectURL`/`revokeObjectURL` and the `blob:` scheme are
 in (ADR-0042): one store per page, answered above the scheme gate like `data:`

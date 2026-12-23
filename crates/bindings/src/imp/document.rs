@@ -5,6 +5,7 @@ use oxidepage_dom::node::{DocumentData, html_name};
 use oxidepage_dom::{LocalName, Namespace, NodeKind, Prefix, QualName, QuirksMode};
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
+use crate::collections::{CollectionData, DocumentElements};
 use crate::cx::BindCx;
 use crate::events::{EventData, UiKind, UiPayload};
 use crate::imp::names::{NameKind, validate, validate_and_extract, validate_xml_name};
@@ -38,6 +39,49 @@ pub(crate) fn implementation(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, J
     cx.same_object(this, "implementation", move |cx| {
         cx.new_dom_implementation(this)
     })
+}
+
+/// One of HTML's document collections, under `[SameObject]` key `member`.
+///
+/// Rooted at `this` and not at the page's document: every document has its own,
+/// rendered or not.
+fn document_collection(
+    cx: &BindCx<'_>,
+    this: NodeId,
+    member: &'static str,
+    kind: DocumentElements,
+) -> Result<JsValue, JsThrow> {
+    cx.same_object(this, member, |cx| {
+        cx.new_collection(
+            "HTMLCollection",
+            CollectionData::Document { root: this, kind },
+        )
+    })
+}
+
+pub(crate) fn images(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    document_collection(cx, this, "images", DocumentElements::Named("img"))
+}
+
+pub(crate) fn embeds(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    document_collection(cx, this, "embeds", DocumentElements::Named("embed"))
+}
+
+/// The same object as `embeds`, as HTML says.
+pub(crate) fn plugins(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    embeds(cx, this)
+}
+
+pub(crate) fn links(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    document_collection(cx, this, "links", DocumentElements::Links)
+}
+
+pub(crate) fn forms(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    document_collection(cx, this, "forms", DocumentElements::Named("form"))
+}
+
+pub(crate) fn scripts(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    document_collection(cx, this, "scripts", DocumentElements::Named("script"))
 }
 
 fn write_text(cx: &BindCx<'_>, this: NodeId, text: String) -> Result<(), JsThrow> {
@@ -193,11 +237,15 @@ pub(crate) fn input_encoding(cx: &BindCx<'_>, this: NodeId) -> Result<String, Js
 /// (so deferred scripts and `DOMContentLoaded` listeners see it), `"complete"`
 /// from `domComplete` — the `load` event fires with it already set.
 pub(crate) fn ready_state(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
-    if !is_page_document(cx, this) {
+    // The context that renders `this`, which need not be the asking realm's:
+    // an embedder polls `iframe.contentDocument.readyState`.
+    let ready = match cx.state.frame.global.frame_of_document(this) {
+        Some(frame) => frame.ready_state(),
+        None if is_page_document(cx, this) => cx.state.ready_state(),
         // Nothing is ever loading in a document with no browsing context.
-        return Ok("complete".to_owned());
-    }
-    Ok(cx.state.ready_state().as_str().to_owned())
+        None => crate::state::ReadyState::Complete,
+    };
+    Ok(ready.as_str().to_owned())
 }
 
 pub(crate) fn onreadystatechange(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {

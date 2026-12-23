@@ -74,6 +74,13 @@ pub trait HostHooks {
     /// `cancelAnimationFrame`: cancels a pending animation-frame callback.
     fn cancel_animation_frame(&self, id: f64);
 
+    /// Drops every value of `world` these hooks hold — its timers' callbacks and
+    /// arguments, its animation-frame callbacks.
+    ///
+    /// Part of [`WorldState::release_js`]: the world's runtime is freed next, and
+    /// a value that outlives it aborts the process.
+    fn forget_world(&self, world: WorldId);
+
     /// Starts a `fetch`/XHR network request; returns its id. Completion flows
     /// back as a `NetEvent` the page routes to `deliver_net_event`.
     fn start_fetch(&self, request: NetRequest) -> RequestId;
@@ -1994,7 +2001,7 @@ impl FrameShared {
     /// `document`.
     #[must_use]
     pub fn new_child(&self, frame: FrameId, document: NodeId, viewport: Viewport) -> Rc<Self> {
-        Self::from_parts(
+        let child = Self::from_parts(
             Rc::clone(&self.global),
             frame,
             document,
@@ -2006,7 +2013,70 @@ impl FrameShared {
             // One image store for the whole page (ADR-0035 D7).
             Some(self.layout.borrow().image_store()),
             Some(self.frame),
-        )
+        );
+        // The initial `about:blank` is completely loaded from birth: no parser
+        // will ever move it on, and a context with no `src` keeps it.
+        child.ready_state.set(ReadyState::Complete);
+        child
+    }
+
+    /// `document.readyState` of this context's document.
+    #[must_use]
+    pub fn ready_state(&self) -> ReadyState {
+        self.ready_state.get()
+    }
+
+    /// A monotonic Unix-epoch timestamp in milliseconds; see
+    /// [`WorldState::epoch_now_ms`].
+    fn epoch_now_ms(&self) -> f64 {
+        self.time_origin_epoch_ms + self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Records a lifecycle milestone: the timing entry `PerformanceTiming`
+    /// reads, and — for the three milestones that are also readiness
+    /// transitions — `document.readyState`.
+    ///
+    /// The caller fires `readystatechange` after this returns: dispatching an
+    /// event needs a JS context, which the milestone marks (called between
+    /// tasks) do not have.
+    pub fn mark_timing(&self, milestone: crate::state::TimingMilestone) {
+        use crate::state::TimingMilestone as M;
+        let now = self.epoch_now_ms();
+        match milestone {
+            M::NavigationStart => self.ready_state.set(ReadyState::Loading),
+            M::DomInteractive => self.ready_state.set(ReadyState::Interactive),
+            M::DomCompleteLoadStart => self.ready_state.set(ReadyState::Complete),
+            _ => {}
+        }
+        let mut t = self.timing.borrow_mut();
+        match milestone {
+            M::NavigationStart => {
+                // Reset the previous document's timing, then collapse the
+                // network phases (no distinct DNS/connect/request for injected
+                // HTML) into one timestamp.
+                *t = DocumentTiming::default();
+                t.navigation_start = now;
+                t.fetch_start = now;
+                t.domain_lookup_start = now;
+                t.domain_lookup_end = now;
+                t.connect_start = now;
+                t.connect_end = now;
+                t.request_start = now;
+                t.response_start = now;
+            }
+            M::ResponseEndDomLoading => {
+                t.response_end = now;
+                t.dom_loading = now;
+            }
+            M::DomInteractive => t.dom_interactive = now,
+            M::DomContentLoadedStart => t.dom_content_loaded_event_start = now,
+            M::DomContentLoadedEnd => t.dom_content_loaded_event_end = now,
+            M::DomCompleteLoadStart => {
+                t.dom_complete = now;
+                t.load_event_start = now;
+            }
+            M::LoadEnd => t.load_event_end = now,
+        }
     }
 
     /// The rendered document of this browsing context.
@@ -2317,6 +2387,9 @@ impl WorldState {
                 data.borrow_mut().release_values_of(self.id);
             }
         }
+        // The callbacks it scheduled, which wait on the page's one timer heap
+        // and frame queue rather than in a container of this world's.
+        self.hooks.forget_world(self.id);
         // The wrapper cache and the interface table hold the prototypes
         // everything else points at, so they go last among the big ones; order
         // is not load-bearing within this function, only that it runs before
@@ -2397,61 +2470,19 @@ impl WorldState {
     /// milestones stay ordered even if the wall clock steps).
     #[must_use]
     pub fn epoch_now_ms(&self) -> f64 {
-        self.frame.time_origin_epoch_ms + self.frame.start.elapsed().as_secs_f64() * 1000.0
+        self.frame.epoch_now_ms()
     }
 
-    /// Records a document-lifecycle milestone on [`WorldState::timing`].
-    /// `document.readyState`.
+    /// `document.readyState` of this world's document.
     #[must_use]
     pub fn ready_state(&self) -> ReadyState {
-        self.frame.ready_state.get()
+        self.frame.ready_state()
     }
 
-    /// Records a lifecycle milestone: the timing entry `PerformanceTiming`
-    /// reads, and — for the three milestones that are also readiness
-    /// transitions — `document.readyState`.
-    ///
-    /// The caller fires `readystatechange` after this returns: dispatching an
-    /// event needs a JS context, which the milestone marks (called between
-    /// tasks) do not have.
+    /// Records a lifecycle milestone of this world's document; see
+    /// [`FrameShared::mark_timing`].
     pub fn mark_timing(&self, milestone: crate::state::TimingMilestone) {
-        use crate::state::TimingMilestone as M;
-        let now = self.epoch_now_ms();
-        match milestone {
-            M::NavigationStart => self.frame.ready_state.set(ReadyState::Loading),
-            M::DomInteractive => self.frame.ready_state.set(ReadyState::Interactive),
-            M::DomCompleteLoadStart => self.frame.ready_state.set(ReadyState::Complete),
-            _ => {}
-        }
-        let mut t = self.frame.timing.borrow_mut();
-        match milestone {
-            M::NavigationStart => {
-                // Reset the previous document's timing, then collapse the
-                // network phases (no distinct DNS/connect/request for injected
-                // HTML) into one timestamp.
-                *t = DocumentTiming::default();
-                t.navigation_start = now;
-                t.fetch_start = now;
-                t.domain_lookup_start = now;
-                t.domain_lookup_end = now;
-                t.connect_start = now;
-                t.connect_end = now;
-                t.request_start = now;
-                t.response_start = now;
-            }
-            M::ResponseEndDomLoading => {
-                t.response_end = now;
-                t.dom_loading = now;
-            }
-            M::DomInteractive => t.dom_interactive = now,
-            M::DomContentLoadedStart => t.dom_content_loaded_event_start = now,
-            M::DomContentLoadedEnd => t.dom_content_loaded_event_end = now,
-            M::DomCompleteLoadStart => {
-                t.dom_complete = now;
-                t.load_event_start = now;
-            }
-            M::LoadEnd => t.load_event_end = now,
-        }
+        self.frame.mark_timing(milestone);
     }
 
     /// Marks entry/exit of the parser-inserted classic script task.

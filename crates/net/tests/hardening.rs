@@ -564,6 +564,15 @@ async fn cross_origin_no_cors_response_is_blanked() {
         b"opaque-body",
         "the body is kept for image decode"
     );
+    // The engine's own readers still see what the server answered.
+    assert_eq!(out.head.wire_status(), 200);
+    assert!(
+        out.head
+            .wire_headers()
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("x-secret") && value == "leak"),
+        "the unfiltered head must survive beside the blanked one"
+    );
 }
 
 // --- L4: per-hop request-count budget ---------------------------------------

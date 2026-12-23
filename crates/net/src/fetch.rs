@@ -361,6 +361,21 @@ impl NetRequest {
         }
     }
 
+    /// A nested browsing context's document (GET, credentialed).
+    ///
+    /// A navigation, so its response is not subject to CORS — a `no-cors`
+    /// subresource's is opaque, and the frame would lose the charset its server
+    /// declared. Unlike a top-level one it always has an initiator, which is
+    /// what keeps `SameSite` cookies out of a cross-site frame.
+    #[must_use]
+    pub fn frame_navigation(url: impl Into<String>, document_url: impl Into<String>) -> Self {
+        Self {
+            mode: RequestMode::Navigate,
+            resource_type: ResourceType::Document,
+            ..Self::subresource(url, document_url)
+        }
+    }
+
     /// An ES module load initiated by a document (GET, CORS mode,
     /// same-origin credentials — the module fetch rules).
     #[must_use]
@@ -415,13 +430,29 @@ pub enum ResponseType {
     Opaque,
 }
 
+/// What the server answered, kept beside a head the visibility filter changed:
+/// Fetch's *internal response* of a filtered one (ADR-0046).
+#[derive(Clone, Debug)]
+pub struct InternalHead {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+}
+
 /// The head of a completed response.
+///
+/// `status`, `status_text` and `headers` are what **script** may observe. The
+/// engine's own readers — a loader deciding whether it got a script or an error
+/// page, the network record a driver watches — use the `wire_*` accessors.
 #[derive(Debug)]
 pub struct ResponseHead {
     pub status: u16,
     pub status_text: String,
     pub final_url: String,
     pub headers: Vec<(String, String)>,
+    /// The unfiltered head, when filtering took anything away. **Never** for
+    /// script.
+    pub internal: Option<Box<InternalHead>>,
     pub redirected: bool,
     /// The response's visibility class (basic / cors / opaque).
     pub response_type: ResponseType,
@@ -430,6 +461,28 @@ pub struct ResponseHead {
     /// the network response, and an opaque one shows script no headers at all
     /// (ADR-0044).
     pub timing_allow_origin: Option<String>,
+}
+
+impl ResponseHead {
+    /// The status the server sent, whatever script is allowed to see.
+    #[must_use]
+    pub fn wire_status(&self) -> u16 {
+        self.internal.as_ref().map_or(self.status, |i| i.status)
+    }
+
+    /// The reason phrase that goes with [`Self::wire_status`].
+    #[must_use]
+    pub fn wire_status_text(&self) -> &str {
+        self.internal
+            .as_ref()
+            .map_or(&self.status_text, |i| &i.status_text)
+    }
+
+    /// The headers the server sent, whatever script is allowed to see.
+    #[must_use]
+    pub fn wire_headers(&self) -> &[(String, String)] {
+        self.internal.as_ref().map_or(&self.headers, |i| &i.headers)
+    }
 }
 
 /// [`timing_allow_origin_of`] over a `HeaderMap`, reading only that field
@@ -941,24 +994,37 @@ impl FetchEngine {
             // cross-origin) response is blanked at the net boundary — status 0
             // and no headers, body kept for image decode — while a CORS
             // response exposes only its CORS-visible headers.
-            let (status_code, status_text, response_headers) = match response_type {
-                ResponseType::Opaque => (0, String::new(), Vec::new()),
+            // The unfiltered head travels beside it for the engine's own
+            // readers (ADR-0046).
+            let wire = InternalHead {
+                status: status.as_u16(),
+                status_text: status.canonical_reason().unwrap_or("").to_owned(),
+                headers: header_pairs(&parts.headers),
+            };
+            let (visible, internal) = match response_type {
+                ResponseType::Basic => (wire, None),
                 ResponseType::Cors => (
-                    status.as_u16(),
-                    status.canonical_reason().unwrap_or("").to_owned(),
-                    cors_visible_headers(&parts.headers, request.credentials),
+                    InternalHead {
+                        headers: cors_visible_headers(&parts.headers, request.credentials),
+                        ..wire.clone()
+                    },
+                    Some(Box::new(wire)),
                 ),
-                ResponseType::Basic => (
-                    status.as_u16(),
-                    status.canonical_reason().unwrap_or("").to_owned(),
-                    header_pairs(&parts.headers),
+                ResponseType::Opaque => (
+                    InternalHead {
+                        status: 0,
+                        status_text: String::new(),
+                        headers: Vec::new(),
+                    },
+                    Some(Box::new(wire)),
                 ),
             };
             let head = ResponseHead {
-                status: status_code,
-                status_text,
+                status: visible.status,
+                status_text: visible.status_text,
                 final_url: url.to_string(),
-                headers: response_headers,
+                headers: visible.headers,
+                internal,
                 redirected,
                 response_type,
                 timing_allow_origin: timing_allow_origin_in(&parts.headers),
@@ -1006,6 +1072,7 @@ impl FetchEngine {
                 headers,
                 redirected: false,
                 response_type: ResponseType::Basic,
+                internal: None,
                 timing_allow_origin: None,
             },
             body: Bytes::from(f.bytes),
@@ -1275,6 +1342,7 @@ fn data_outcome(url: &Url, max_bytes: u64) -> NetResult<FetchOutcome> {
             headers: vec![("content-type".to_owned(), body.content_type)],
             redirected: false,
             response_type: ResponseType::Basic,
+            internal: None,
             timing_allow_origin: None,
         },
         body: Bytes::from(body.bytes),
@@ -1321,6 +1389,7 @@ fn blob_outcome(
             ],
             redirected: false,
             response_type: ResponseType::Basic,
+            internal: None,
             timing_allow_origin: None,
         },
         body: bytes,
@@ -1627,6 +1696,7 @@ fn cached_outcome(cached: crate::cache::CachedResponse, url: &Url) -> FetchOutco
             headers: header_pairs(&cached.headers),
             redirected: false,
             response_type: ResponseType::Basic,
+            internal: None,
             timing_allow_origin: timing_allow_origin_in(&cached.headers),
         },
         body: cached.body,
@@ -2055,6 +2125,12 @@ mod tests {
             Some(&u("https://a.test")),
             &u("https://b.test/")
         ));
+        // A frame's document is a navigation *with* an initiator, so a
+        // cross-site embedder still counts as one.
+        let framed = NetRequest::frame_navigation("https://b.test/", "https://a.test/page");
+        assert_eq!(framed.mode, RequestMode::Navigate);
+        let initiator = framed.initiator_origin.as_deref().map(u);
+        assert!(!is_same_site(initiator.as_ref(), &u(&framed.url)));
         // Schemeful: http vs https is cross-site.
         assert!(!is_same_site(
             Some(&u("http://a.test")),

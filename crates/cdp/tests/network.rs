@@ -124,6 +124,58 @@ fn a_network_event_names_the_frame_that_started_it() {
     );
 }
 
+/// A driver watches the wire, not what CORS lets the page see: a cross-origin
+/// `no-cors` response is opaque to script (status 0, no headers) and still
+/// reports its real head here, as Chrome's does.
+#[test]
+fn a_cross_origin_response_reports_its_real_head() {
+    let other = Fixtures::start(vec![
+        ("/lib.js", "window.libRan = true;"),
+        ("/frame", "<!doctype html><title>Other</title>"),
+    ]);
+    // Two documents, so both fetch paths are covered: a parser-inserted script
+    // and a frame's document block, a dynamic script does not.
+    let fixtures = Fixtures::start(vec![(
+        "/a",
+        &format!(
+            "<!doctype html><script src='{lib}'></script><iframe src='{frame}'></iframe>\
+             <script>document.head.append(Object.assign(document.createElement('script'), \
+             {{ src: '{missing}' }}))</script>",
+            lib = other.url("/lib.js"),
+            frame = other.url("/frame"),
+            missing = other.url("/missing.js"),
+        ),
+    )]);
+    let harness = Harness::start();
+    let (mut client, session, _) = harness.attached();
+    client.call_on(&session, "Network.enable", json!({}));
+    client.call_on(
+        &session,
+        "Page.navigate",
+        json!({ "url": fixtures.url("/a") }),
+    );
+    let events = client.drain_events(Duration::from_millis(800));
+    let response = |url: String| -> &Value {
+        &events
+            .iter()
+            .find(|e| {
+                e["method"] == "Network.responseReceived" && e["params"]["response"]["url"] == url
+            })
+            .unwrap_or_else(|| panic!("no response for {url}"))["params"]["response"]
+    };
+    let lib = response(other.url("/lib.js"));
+    assert_eq!(lib["status"], 200);
+    assert!(
+        lib["headers"].as_object().is_some_and(|headers| headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("content-type"))),
+        "the wire's headers, not script's empty view: {lib}"
+    );
+    assert_ne!(lib["mimeType"], "");
+    assert_eq!(response(other.url("/frame"))["status"], 200);
+    assert_eq!(response(other.url("/missing.js"))["status"], 404);
+}
+
 #[test]
 fn a_response_body_reads_back() {
     let body = "<!doctype html><title>Readable</title><p>hello</p>";

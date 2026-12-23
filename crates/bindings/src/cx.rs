@@ -2299,6 +2299,7 @@ impl BindCx<'_> {
                 | CollectionData::ByTagName { .. }
                 | CollectionData::ByTagNameNS { .. }
                 | CollectionData::ByClassName { .. }
+                | CollectionData::Document { .. }
         );
         let key = self
             .state

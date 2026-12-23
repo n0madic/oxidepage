@@ -94,6 +94,7 @@ impl HostHooks for TestHooks {
     }
 
     fn cancel_animation_frame(&self, _id: f64) {}
+    fn forget_world(&self, _world: oxidepage_bindings::WorldId) {}
 
     fn start_fetch(&self, _request: NetRequest) -> RequestId {
         // No network in bindings tests; hand back a unique id.
@@ -1802,6 +1803,7 @@ fn xhr_wrapper_released_after_completion() {
                 final_url: "http://example.test/data".to_owned(),
                 redirected: false,
                 response_type: ResponseType::Basic,
+                internal: None,
                 timing_allow_origin: None,
             },
         );
@@ -3783,4 +3785,57 @@ fn canvas_get_context_returns_null_for_unsupported_contexts() {
            try { return c.getContext('webgl', { antialias: true }) === null; } \
            catch (e) { return false; } })()"
     ));
+}
+
+/// HTML's DOM tree accessors: live, same-object, in tree order, and scoped to
+/// the document they are read from.
+#[test]
+fn document_collections_are_live_and_match_by_element_and_attribute() {
+    let h = Harness::new(
+        "<!DOCTYPE html><html><head><script id=s1></script></head><body>
+         <form name=f></form><img id=i><embed><a id=l1 href=x>1</a><a name=n>2</a>
+         <map><area href=y></map><svg><script></script></svg><script id=s2></script></body></html>",
+    );
+    for (name, expected) in [
+        ("scripts", "SCRIPT#s1 SCRIPT#s2"),
+        ("forms", "FORM#"),
+        ("images", "IMG#i"),
+        ("embeds", "EMBED#"),
+        ("plugins", "EMBED#"),
+        ("links", "A#l1 AREA#"),
+    ] {
+        assert_eq!(
+            h.eval_string(&format!(
+                "[...document.{name}].map(e => e.tagName + '#' + e.id).join(' ')"
+            )),
+            expected,
+            "document.{name}"
+        );
+        assert!(
+            h.eval_bool(&format!(
+                "document.{name} instanceof HTMLCollection && document.{name} === document.{name}"
+            )),
+            "document.{name} is one HTMLCollection"
+        );
+    }
+    // Live, and named access works as on every other HTMLCollection.
+    assert_eq!(
+        h.eval_string(
+            "const live = document.scripts; const before = live.length;
+             document.body.append(document.createElement('script'));
+             before + ',' + live.length + ',' + live.s2.id + ',' + live[0].id"
+        ),
+        "2,3,s2,s1"
+    );
+    // HTML has `plugins` return the very object `embeds` does.
+    assert!(h.eval_bool("document.plugins === document.embeds"));
+    // A document with no browsing context has its own.
+    assert_eq!(
+        h.eval_string(
+            "const other = document.implementation.createHTMLDocument('t');
+             other.body.innerHTML = '<script></script>';
+             other.scripts.length + ',' + (other.scripts !== document.scripts)"
+        ),
+        "1,true"
+    );
 }

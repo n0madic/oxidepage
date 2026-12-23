@@ -716,6 +716,12 @@ partial interface Document {
   [CEReactions] attribute DOMString title;
   readonly attribute HTMLElement? body;
   readonly attribute HTMLElement? head;
+  [SameObject] readonly attribute HTMLCollection images;
+  [SameObject] readonly attribute HTMLCollection embeds;
+  [SameObject] readonly attribute HTMLCollection plugins;
+  [SameObject] readonly attribute HTMLCollection links;
+  [SameObject] readonly attribute HTMLCollection forms;
+  [SameObject] readonly attribute HTMLCollection scripts;
   // Only the argument-less overload of `open()`: the three-argument form is
   // `window.open` under another name and needs a browsing context to return.
   // It returns the document, as the spec says, so `document.open().write(…)`

@@ -854,6 +854,12 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_getter(&proto_document, "body", gen_document_get_body)?;
     cx.define_getter(&proto_document, "head", gen_document_get_head)?;
+    cx.define_getter(&proto_document, "images", gen_document_get_images)?;
+    cx.define_getter(&proto_document, "embeds", gen_document_get_embeds)?;
+    cx.define_getter(&proto_document, "plugins", gen_document_get_plugins)?;
+    cx.define_getter(&proto_document, "links", gen_document_get_links)?;
+    cx.define_getter(&proto_document, "forms", gen_document_get_forms)?;
+    cx.define_getter(&proto_document, "scripts", gen_document_get_scripts)?;
     cx.define_method(&proto_document, "open", 0, gen_document_open)?;
     cx.define_method(&proto_document, "close", 0, gen_document_close)?;
     cx.define_method(&proto_document, "write", 0, gen_document_write)?;
@@ -7374,6 +7380,36 @@ fn gen_document_get_head(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, Js
     let this = cx.this_document(&call.this)?;
     let ret = imp::document::head(cx, this)?;
     cx.opt_node_to_js(ret)
+}
+
+fn gen_document_get_images(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::images(cx, this)
+}
+
+fn gen_document_get_embeds(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::embeds(cx, this)
+}
+
+fn gen_document_get_plugins(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::plugins(cx, this)
+}
+
+fn gen_document_get_links(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::links(cx, this)
+}
+
+fn gen_document_get_forms(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::forms(cx, this)
+}
+
+fn gen_document_get_scripts(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::scripts(cx, this)
 }
 
 fn gen_document_open(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {

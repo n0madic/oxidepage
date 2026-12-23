@@ -639,6 +639,52 @@ fn a_basic_challenge_is_answered_under_the_same_id() {
     assert_eq!(seen.borrow().as_slice(), ["wonderland"], "the realm parsed");
 }
 
+/// The challenge is the operator's to answer, so it is read off the wire: a
+/// `no-cors` cross-origin 401 is opaque to script, and used to be to the driver.
+#[test]
+fn a_cross_origin_subresource_challenge_is_answered_too() {
+    let port = spawn_server();
+    let harness = Harness::new();
+    let control = harness.service.intercept();
+    control.enable(0, "s", Vec::new(), /* handle_auth */ true);
+    let log = Rc::clone(&harness.log);
+    harness
+        .service
+        .set_observer(Some(Rc::new(move |event, _frame| {
+            match &event {
+                NetworkEvent::Paused { id, .. } => control.send(InterceptCommand::release(*id)),
+                NetworkEvent::AuthRequired { id, .. } => control.send(InterceptCommand::Auth {
+                    id: *id,
+                    response: AuthResponse::Provide {
+                        username: String::from("alice"),
+                        password: String::from("secret"),
+                    },
+                }),
+                _ => {}
+            }
+            log.borrow_mut().push(event);
+        })));
+
+    // Both paths a subresource takes: the parser's, then the event loop's.
+    let request = || {
+        NetRequest::subresource(
+            format!("http://127.0.0.1:{port}/auth"),
+            "http://embedder.test/",
+        )
+    };
+    let authorized = "authorized Basic YWxpY2U6c2VjcmV0";
+    let blocking = harness
+        .service
+        .fetch_blocking(request())
+        .expect("a response");
+    assert_eq!(String::from_utf8_lossy(&blocking.body), authorized);
+    assert_eq!(blocking.head.status, 0, "still opaque to script");
+
+    let id = harness.service.start_resource(request());
+    harness.pump(|h| h.terminal_count() == 2);
+    assert_eq!(harness.body_of(id), authorized);
+}
+
 #[test]
 fn a_default_auth_answer_lets_the_challenge_through() {
     let port = spawn_server();

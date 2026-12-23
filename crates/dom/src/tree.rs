@@ -682,6 +682,17 @@ impl DomTree {
             .collect()
     }
 
+    /// Whether any resource update — a sheet, a script, an image, a nested
+    /// context — is queued and not yet drained, i.e. whether a load the tree
+    /// already asks for has still to start.
+    #[must_use]
+    pub fn has_pending_resource_updates(&self) -> bool {
+        !(self.style_updates.is_empty()
+            && self.script_updates.is_empty()
+            && self.image_updates.is_empty()
+            && self.frame_updates.is_empty())
+    }
+
     /// Queues an `<iframe>` context transition, **pinning** the element until
     /// the drain releases it.
     ///

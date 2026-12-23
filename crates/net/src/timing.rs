@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use oxidepage_base::RequestId;
 
 use crate::fetch::ResourceType;
-use crate::record::NetworkEvent;
+use crate::record::{ExposedHead, NetworkEvent};
 
 /// A finished fetch. Times are Unix-epoch milliseconds.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,11 +69,9 @@ struct Open {
 #[derive(Debug)]
 struct Response {
     at: f64,
-    status: u16,
     final_url: String,
-    mime_type: String,
-    header_len: u64,
-    timing_allow_origin: Option<String>,
+    /// Not the wire's head: these entries are handed to script.
+    exposed: ExposedHead,
 }
 
 /// Pairs each request's milestones into a [`ResourceTiming`].
@@ -117,27 +115,16 @@ impl TimingRecorder {
             }
             NetworkEvent::Responded {
                 id,
-                status,
-                headers,
                 final_url,
-                mime_type,
-                timing_allow_origin,
+                exposed,
                 timestamp,
                 ..
             } => {
                 if let Some(open) = self.open.get_mut(id) {
                     open.response = Some(Response {
                         at: *timestamp,
-                        status: *status,
                         final_url: final_url.clone(),
-                        mime_type: mime_type.clone(),
-                        // `name: value\r\n` per field, plus the status line's
-                        // share is unknown and left out.
-                        header_len: headers
-                            .iter()
-                            .map(|(n, v)| (n.len() + v.len() + 4) as u64)
-                            .sum(),
-                        timing_allow_origin: timing_allow_origin.clone(),
+                        exposed: exposed.clone(),
                     });
                 }
                 None
@@ -156,11 +143,11 @@ impl TimingRecorder {
                     start: open.start,
                     response_start: response.at,
                     end: *timestamp,
-                    status: response.status,
-                    mime_type: response.mime_type,
+                    status: response.exposed.status,
+                    mime_type: response.exposed.mime_type,
                     encoded_len: *encoded_len,
-                    transfer_len: *encoded_len + response.header_len,
-                    timing_allow_origin: response.timing_allow_origin,
+                    transfer_len: *encoded_len + response.exposed.header_len,
+                    timing_allow_origin: response.exposed.timing_allow_origin,
                 })
             }
             NetworkEvent::Failed { id, .. } => {
@@ -212,7 +199,11 @@ mod tests {
             id: id(n),
             status: 200,
             status_text: "OK".into(),
-            timing_allow_origin: crate::fetch::timing_allow_origin_of(&headers),
+            exposed: ExposedHead::new(
+                200,
+                &headers,
+                crate::fetch::timing_allow_origin_of(&headers),
+            ),
             headers,
             final_url: format!("https://a.test/{n}"),
             mime_type: "text/css".into(),

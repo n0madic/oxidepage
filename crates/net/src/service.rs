@@ -46,15 +46,15 @@ use crate::client::HttpClient;
 use crate::cookies::CookieJar;
 use crate::error::{NetError, NetResult};
 use crate::fetch::{
-    FetchEngine, FetchOutcome, NetRequest, RequestDefaults, ResourceType, ResponseHead,
-    ResponseType, SharedFetchParts, basic_auth_header, parse_auth_challenge,
+    FetchEngine, FetchOutcome, InternalHead, NetRequest, RequestDefaults, ResourceType,
+    ResponseHead, ResponseType, SharedFetchParts, basic_auth_header, parse_auth_challenge,
 };
 use crate::intercept::{
     AuthChallenge, AuthResponse, AuthSource, DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse,
     InterceptCommand, InterceptControl, RequestOverrides,
 };
 use crate::policy::ResourcePolicy;
-use crate::record::{NetworkEvent, RequestLog};
+use crate::record::{ExposedHead, NetworkEvent, RequestLog};
 use crate::timing::{ResourceTiming, TimingRecorder};
 
 /// A net→page progress event, tagged with the originating [`RequestId`].
@@ -69,6 +69,8 @@ pub enum NetEvent {
         final_url: String,
         redirected: bool,
         response_type: ResponseType,
+        /// See [`ResponseHead::internal`]. **Never** for script.
+        internal: Option<Box<InternalHead>>,
         /// See [`ResponseHead::timing_allow_origin`].
         timing_allow_origin: Option<String>,
     },
@@ -623,19 +625,23 @@ impl NetService {
         let resource_type = open.resource_type;
         match outcome {
             Ok(FetchOutcome { head, body }) => {
-                let content_type = header_value(&head.headers, "content-type");
+                let content_type = header_value(head.wire_headers(), "content-type");
                 self.log
                     .borrow_mut()
                     .retain(id, body.clone(), &content_type);
                 self.notify(NetworkEvent::Responded {
                     id,
-                    status: head.status,
-                    status_text: head.status_text.clone(),
-                    headers: head.headers.clone(),
+                    status: head.wire_status(),
+                    status_text: head.wire_status_text().to_owned(),
+                    headers: head.wire_headers().to_vec(),
                     final_url: head.final_url.clone(),
                     mime_type: mime_of(&content_type),
                     resource_type,
-                    timing_allow_origin: head.timing_allow_origin.clone(),
+                    exposed: ExposedHead::new(
+                        head.status,
+                        &head.headers,
+                        head.timing_allow_origin.clone(),
+                    ),
                     timestamp: epoch_ms(),
                 });
                 self.notify(NetworkEvent::Finished {
@@ -671,10 +677,15 @@ impl NetService {
                 status_text,
                 headers,
                 final_url,
+                internal,
                 timing_allow_origin,
                 ..
             } => {
-                let content_type = header_value(headers, "content-type");
+                let (wire_status, wire_status_text, wire_headers) = match internal {
+                    Some(wire) => (wire.status, &wire.status_text, &wire.headers),
+                    None => (*status, status_text, headers),
+                };
+                let content_type = header_value(wire_headers, "content-type");
                 let resource_type = {
                     // Only if still open: a response that lands after the page
                     // aborted the request has already reported its outcome.
@@ -687,13 +698,13 @@ impl NetService {
                 };
                 self.notify(NetworkEvent::Responded {
                     id: *id,
-                    status: *status,
-                    status_text: status_text.clone(),
-                    headers: headers.clone(),
+                    status: wire_status,
+                    status_text: wire_status_text.clone(),
+                    headers: wire_headers.clone(),
                     final_url: final_url.clone(),
                     mime_type: mime_of(&content_type),
                     resource_type,
-                    timing_allow_origin: timing_allow_origin.clone(),
+                    exposed: ExposedHead::new(*status, headers, timing_allow_origin.clone()),
                     timestamp: epoch_ms(),
                 });
             }
@@ -915,8 +926,8 @@ impl NetService {
                 Ok(out) if !cancel.load(Ordering::Relaxed) => {
                     if let Some(mut retry) = retry
                         && let Some(challenge) = parse_auth_challenge(
-                            &out.head.headers,
-                            out.head.status,
+                            out.head.wire_headers(),
+                            out.head.wire_status(),
                             &out.head.final_url,
                         )
                     {
@@ -1360,8 +1371,8 @@ impl NetService {
         // The retry is a *second pause* under the same id, not a new mechanism.
         if intercepted && self.intercept.config().handle_auth {
             let challenge = parse_auth_challenge(
-                &outcome.head.headers,
-                outcome.head.status,
+                outcome.head.wire_headers(),
+                outcome.head.wire_status(),
                 &outcome.head.final_url,
             );
             if let Some(challenge) = challenge {
@@ -1421,6 +1432,7 @@ fn emit_outcome(tx: &Sender<NetEvent>, id: RequestId, outcome: FetchOutcome) {
         final_url: head.final_url,
         redirected: head.redirected,
         response_type: head.response_type,
+        internal: head.internal,
         timing_allow_origin: head.timing_allow_origin,
     });
     if !body.is_empty() {
@@ -1473,6 +1485,7 @@ fn fulfilled_outcome(url: &str, response: FulfilledResponse) -> FetchOutcome {
             headers,
             redirected: false,
             response_type: ResponseType::Basic,
+            internal: None,
             timing_allow_origin,
         },
         body: Bytes::from(body),
@@ -1570,7 +1583,7 @@ fn epoch_ms() -> f64 {
 }
 
 /// A header value by case-insensitive name.
-fn header_value(headers: &[(String, String)], name: &str) -> String {
+pub(crate) fn header_value(headers: &[(String, String)], name: &str) -> String {
     headers
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -1579,7 +1592,7 @@ fn header_value(headers: &[(String, String)], name: &str) -> String {
 }
 
 /// The MIME type of a `Content-Type`, without parameters.
-fn mime_of(content_type: &str) -> String {
+pub(crate) fn mime_of(content_type: &str) -> String {
     content_type
         .split(';')
         .next()
