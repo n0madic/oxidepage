@@ -2016,7 +2016,6 @@ custom-elements/CustomElementRegistry.html	customElements.define must rethrow an
 custom-elements/CustomElementRegistry.html	customElements.define must rethrow an exception thrown while retrieving Symbol.iterator on observedAttributes	FAIL
 custom-elements/CustomElementRegistry.html	customElements.define must throw a NotSupportedError when element definition is running flag is set	FAIL
 custom-elements/CustomElementRegistry.html	customElements.define must throw when the element interface is not a constructor	FAIL
-custom-elements/CustomElementRegistry.html	customElements.define must upgrade elements in the shadow-including tree order	FAIL
 custom-elements/CustomElementRegistry.html	customElements.whenDefined must return a rejected promise when the given name is not a valid custom element name	FAIL
 custom-elements/Document-createElement-customized-builtins.html	__harness__	OK
 custom-elements/Document-createElement-customized-builtins.html	document.createElement must report an exception thrown by a custom built-in element constructor	FAIL
@@ -2579,9 +2578,6 @@ custom-elements/connected-callbacks.html	Inserting the shadow host of a custom e
 custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into a new document must enqueue and invoke connectedCallback	FAIL
 custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into an HTML document created by createDocument must enqueue and invoke connectedCallback	FAIL
 custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into an HTML document fetched by XHR must enqueue and invoke connectedCallback	FAIL
-custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into the document must enqueue and invoke connectedCallback	FAIL
-custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into the document of an iframe must enqueue and invoke connectedCallback	FAIL
-custom-elements/connected-callbacks.html	Inserting the shadow host of a custom element into the document of the template elements must enqueue and invoke connectedCallback	FAIL
 custom-elements/connected-callbacks.html	__harness__	OK
 custom-elements/cross-realm-callback-report-exception.html	__harness__	OK
 custom-elements/cross-realm-callback-report-exception.html	adoptedCallback	FAIL
@@ -2623,9 +2619,6 @@ custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom
 custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from aa new document must enqueue and invoke disconnectedCallback	FAIL
 custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from aan HTML document created by createDocument must enqueue and invoke disconnectedCallback	FAIL
 custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from aan HTML document fetched by XHR must enqueue and invoke disconnectedCallback	FAIL
-custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from athe document must enqueue and invoke disconnectedCallback	FAIL
-custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from athe document of an iframe must enqueue and invoke disconnectedCallback	FAIL
-custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from athe document of the template elements must enqueue and invoke disconnectedCallback	FAIL
 custom-elements/disconnected-callbacks.html	__harness__	OK
 custom-elements/element-internals-aria-element-reflection.html	Caching invariant different attributes.	FAIL
 custom-elements/element-internals-aria-element-reflection.html	Caching invariant different elements.	FAIL

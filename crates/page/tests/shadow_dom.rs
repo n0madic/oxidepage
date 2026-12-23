@@ -337,3 +337,91 @@ fn shadow_mutation_after_load_relayouts() {
         "60"
     );
 }
+
+/// Builds `<div>#shadow{markup}</div>` detached, then inserts the host: the
+/// order every component that fills its shadow root in the constructor uses.
+fn late_host(setup: &str, markup: &str) -> oxidepage_page::Page {
+    let page = page(&format!(
+        "<!DOCTYPE html><body><script>\
+           window.log = [];\
+           {setup}\
+           window.host = document.createElement('div');\
+           window.root = host.attachShadow({{mode:'open'}});\
+           root.innerHTML = `{markup}`;\
+           document.body.append(host);\
+         </script></body>"
+    ));
+    page.settle(std::time::Duration::from_millis(500));
+    page
+}
+
+#[test]
+fn a_style_built_before_its_host_is_inserted_applies() {
+    let page = late_host("", "<style>p { color: rgb(1, 2, 3); }</style><p>x</p>");
+    let color = "getComputedStyle(root.querySelector('p')).color";
+    assert_eq!(s(&page, color), "rgb(1, 2, 3)");
+    // Moving the host within one task queues remove and insert back to back.
+    page.eval_to_string("document.body.prepend(host)").unwrap();
+    page.settle(std::time::Duration::from_millis(500));
+    assert_eq!(s(&page, color), "rgb(1, 2, 3)");
+}
+
+#[test]
+fn custom_elements_in_a_late_shadow_tree_get_their_callbacks() {
+    let page = late_host(
+        "customElements.define('x-in', class extends HTMLElement {\
+           connectedCallback() { log.push('connected'); }\
+           disconnectedCallback() { log.push('disconnected'); }\
+         });",
+        "<x-in></x-in>",
+    );
+    assert_eq!(s(&page, "log.join()"), "connected");
+    assert_eq!(
+        s(&page, "host.remove(); log.join()"),
+        "connected,disconnected"
+    );
+}
+
+#[test]
+fn define_and_upgrade_reach_into_shadow_trees() {
+    let page = late_host("", "<x-late></x-late>");
+    assert_eq!(
+        s(
+            &page,
+            "customElements.define('x-late', class extends HTMLElement {});\
+             root.firstChild instanceof customElements.get('x-late')"
+        ),
+        "true"
+    );
+    // `upgrade()` covers a detached host, which `define()` cannot see.
+    assert_eq!(
+        s(
+            &page,
+            "const d = document.createElement('div');\
+             d.attachShadow({mode:'open'}).innerHTML = '<x-late></x-late>';\
+             customElements.upgrade(d);\
+             d.shadowRoot.firstChild instanceof customElements.get('x-late')"
+        ),
+        "true"
+    );
+}
+
+/// `innerHTML` never runs a script, so this one is built by hand.
+#[test]
+fn a_script_in_a_late_shadow_tree_runs_once_when_its_host_is_inserted() {
+    let page = page(
+        "<!DOCTYPE html><body><script>\
+           window.runs = 0;\
+           const host = document.createElement('div');\
+           const script = document.createElement('script');\
+           script.textContent = 'window.runs++';\
+           host.attachShadow({mode:'closed'}).append(script);\
+           window.before = window.runs;\
+           document.body.append(host);\
+           window.after = window.runs;\
+           document.body.prepend(host);\
+         </script></body>",
+    );
+    page.settle(std::time::Duration::from_millis(500));
+    assert_eq!(s(&page, "[before, after, runs].join()"), "0,1,1");
+}

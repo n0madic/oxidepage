@@ -464,6 +464,9 @@ pub struct ElementData {
     /// HTML script "force async" flag. DOM-created scripts start true;
     /// parser-created scripts keep the default false.
     pub(crate) script_force_async: bool,
+    /// Whether an `<img>`'s current `src` has already delivered its `load` or
+    /// `error` (see [`DomTree::mark_image_settled`](crate::DomTree::mark_image_settled)).
+    pub(crate) image_settled: bool,
     /// Custom-element lifecycle state (HTML "custom element state"). Definitions
     /// live in the bindings layer; the DOM tracks only per-element state and a
     /// reaction-intent queue on [`DomTree`](crate::DomTree).
@@ -489,6 +492,7 @@ impl ElementData {
             mathml_annotation_xml_integration_point: false,
             script_already_started: false,
             script_force_async: false,
+            image_settled: false,
             custom_state: CustomElementState::default(),
             form: None,
         }

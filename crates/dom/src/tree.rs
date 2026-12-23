@@ -723,11 +723,10 @@ impl DomTree {
         }
     }
 
-    /// Queues a context transition for every `<iframe>` in the subtree rooted
-    /// at `root` (mirrors [`Self::note_image_owners`]).
-    fn note_frame_owners(&mut self, root: NodeId, disconnected: bool) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
+    /// Queues a context transition for every `<iframe>` in `subtree` (mirrors
+    /// [`Self::note_image_owners`]).
+    fn note_frame_owners(&mut self, subtree: &[NodeId], disconnected: bool) {
+        for &id in subtree {
             let is_iframe = self
                 .node(id)
                 .as_element()
@@ -754,9 +753,7 @@ impl DomTree {
             return;
         }
         // Walk the whole tree in order and upgrade matching undefined elements.
-        let doc = self.document;
-        let ids: Vec<NodeId> = self.inclusive_descendants(doc).collect();
-        for id in ids {
+        for id in self.shadow_including_inclusive_descendants(self.document) {
             if self.element_matches_undefined(id, &name) {
                 self.custom_reactions
                     .push(CustomElementReaction::Upgrade(id));
@@ -907,21 +904,37 @@ impl DomTree {
         }
     }
 
-    /// Queues an image update for every `<img>` with a `src` in the subtree
-    /// rooted at `root` (mirrors [`Self::note_stylesheet_owners`] on connect).
-    fn note_image_owners(&mut self, root: NodeId) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
-            if self.node(id).is_image_element() {
+    /// Queues an image update for every `<img>` with a `src` in `subtree`
+    /// (mirrors [`Self::note_stylesheet_owners`] on connect).
+    ///
+    /// Except one whose current `src` has already delivered its event: HTML
+    /// does not update the image data on insertion, so this hook exists only
+    /// for an image that never went through the attribute hook (markup, a
+    /// clone). Queueing a settled one fired `load` again on every move, and
+    /// `img.onload = () => box.append(img)` never came to rest.
+    fn note_image_owners(&mut self, subtree: &[NodeId]) {
+        for &id in subtree {
+            let is_unsettled_image = {
+                let node = self.node(id);
+                node.is_image_element() && node.as_element().is_some_and(|el| !el.image_settled)
+            };
+            if is_unsettled_image {
                 self.push_image_update(id);
             }
         }
     }
 
+    /// Records that `node`'s current `src` has delivered its `load` or `error`,
+    /// until the attribute is written again.
+    pub fn mark_image_settled(&mut self, node: NodeId) {
+        if let Some(el) = self.arena.get_mut(node).and_then(Node::as_element_mut) {
+            el.image_settled = true;
+        }
+    }
+
     /// Queues every connected HTML `<script>` in a newly connected subtree.
-    fn note_script_owners(&mut self, root: NodeId) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
+    fn note_script_owners(&mut self, subtree: &[NodeId]) {
+        for &id in subtree {
             if self.node(id).is_connected()
                 && self.node(id).as_element().is_some_and(|el| {
                     el.is_html_element() && el.name.local == local_name!("script")
@@ -936,9 +949,8 @@ impl DomTree {
     /// connected: `Custom` elements get a `connectedCallback`; `Undefined`
     /// elements whose name is now defined get upgraded (the upgrade itself
     /// delivers the initial `connectedCallback`). Tree order.
-    fn note_custom_element_connect(&mut self, root: NodeId) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
+    fn note_custom_element_connect(&mut self, subtree: &[NodeId]) {
+        for &id in subtree {
             let Some((state, local)) = self
                 .node(id)
                 .as_element()
@@ -964,9 +976,8 @@ impl DomTree {
     /// Enqueues `disconnectedCallback` reactions for every `Custom` element in
     /// a connected subtree that is about to be removed. Must run *before* the
     /// subtree is detached (while `is_connected` still holds).
-    fn note_custom_element_disconnect(&mut self, root: NodeId) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
+    fn note_custom_element_disconnect(&mut self, subtree: &[NodeId]) {
+        for &id in subtree {
             if self.node(id).is_connected()
                 && self
                     .node(id)
@@ -2092,6 +2103,36 @@ impl DomTree {
         })
     }
 
+    /// Shadow-including inclusive descendants of `root`, in shadow-including
+    /// tree order (DOM §4.8): a host, then its shadow tree, then its children.
+    ///
+    /// The walk for anything that follows **connectedness**. A shadow tree
+    /// connects and disconnects with its host, so a hook that walks
+    /// [`Self::inclusive_descendants`] instead misses everything a component
+    /// built in its shadow root *before* its host was inserted — the node
+    /// reports `isConnected` while its `<style>`, `<script>`, `<iframe>`,
+    /// `<img>` or `connectedCallback` never happens.
+    ///
+    /// Collected, because every caller mutates the tree as it goes.
+    #[must_use]
+    pub fn shadow_including_inclusive_descendants(&self, root: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            let node = self.node(id);
+            // Popped in reverse: the shadow root first, then the children in
+            // tree order.
+            let mut child = node.last_child;
+            while let Some(current) = child {
+                stack.push(current);
+                child = self.node(current).prev_sibling;
+            }
+            stack.extend(node.as_element().and_then(ElementData::shadow_root));
+        }
+        out
+    }
+
     /// The node after `id` in tree order, without leaving `root`'s subtree.
     fn following_in_subtree(&self, id: NodeId, root: NodeId) -> Option<NodeId> {
         let node = self.node(id);
@@ -3142,11 +3183,14 @@ impl DomTree {
             self.update_element_state_subtree(n);
             self.note_option_list_changed(n);
             if self.node(n).is_connected() {
-                self.note_stylesheet_owners(n, false);
-                self.note_image_owners(n);
-                self.note_script_owners(n);
-                self.note_frame_owners(n, false);
-                self.note_custom_element_connect(n);
+                // One walk for all of them: the hooks only queue, so none can
+                // change the list another reads.
+                let subtree = self.shadow_including_inclusive_descendants(n);
+                self.note_stylesheet_owners(&subtree, false);
+                self.note_image_owners(&subtree);
+                self.note_script_owners(&subtree);
+                self.note_frame_owners(&subtree, false);
+                self.note_custom_element_connect(&subtree);
             }
         }
         self.note_children_changed(parent);
@@ -3165,10 +3209,9 @@ impl DomTree {
     }
 
     /// Queues a [`StyleUpdate`] for each `<style>`/`<link rel=stylesheet>` in
-    /// the subtree rooted at `root`. `removed` selects the *Removed* variants.
-    fn note_stylesheet_owners(&mut self, root: NodeId, removed: bool) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
-        for id in ids {
+    /// `subtree`. `removed` selects the *Removed* variants.
+    fn note_stylesheet_owners(&mut self, subtree: &[NodeId], removed: bool) {
+        for &id in subtree {
             let (is_style, is_sheet_link) = {
                 let node = self.node(id);
                 (node.is_style_element(), node.is_stylesheet_link())
@@ -3209,9 +3252,10 @@ impl DomTree {
         // tree, and `disconnectedCallback` reactions for connected custom
         // elements — both must be captured while `is_connected` still holds.
         if self.node(node).is_connected() {
-            self.note_stylesheet_owners(node, true);
-            self.note_frame_owners(node, true);
-            self.note_custom_element_disconnect(node);
+            let subtree = self.shadow_including_inclusive_descendants(node);
+            self.note_stylesheet_owners(&subtree, true);
+            self.note_frame_owners(&subtree, true);
+            self.note_custom_element_disconnect(&subtree);
         }
         // A slot leaving a shadow tree re-assigns the host's slottables;
         // hint them while the containing-root chain still holds.
@@ -3307,14 +3351,13 @@ impl DomTree {
         self.set_connectedness_composed(node, connected);
     }
 
-    /// Sets `IS_CONNECTED` on `root` and all its composed descendants
-    /// (recursing through shadow roots), maintaining the `id` index for
-    /// light-tree elements only — shadow ids are scoped to their tree and
-    /// must not leak into the document's `getElementById`.
+    /// Sets `IS_CONNECTED` on `root` and all its shadow-including descendants,
+    /// maintaining the `id` index for light-tree elements only — shadow ids are
+    /// scoped to their tree and must not leak into the document's
+    /// `getElementById`.
     fn set_connectedness_composed(&mut self, root: NodeId, connected: bool) {
-        let ids: Vec<NodeId> = self.inclusive_descendants(root).collect();
         let track_pins = !self.pins.is_empty();
-        for id in ids {
+        for id in self.shadow_including_inclusive_descendants(root) {
             let was_connected = self.node(id).is_connected();
             self.arena
                 .node_mut(id)
@@ -3339,13 +3382,6 @@ impl DomTree {
                 } else {
                     self.index_remove(&el_id, id);
                 }
-            }
-            let shadow = self
-                .node(id)
-                .as_element()
-                .and_then(ElementData::shadow_root);
-            if let Some(shadow) = shadow {
-                self.set_connectedness_composed(shadow, connected);
             }
         }
     }
@@ -3636,6 +3672,11 @@ impl DomTree {
             && !self.in_template_contents(element)
         {
             self.push_image_update(element);
+        }
+        if *attr_local == local_name!("src")
+            && let Some(el) = self.arena.node_mut(element).as_element_mut()
+        {
+            el.image_settled = false;
         }
         // An `<input>` that stops being `type=file` loses its selected files
         // (ADR-0032 D11). Not gated on connectedness: a detached input whose

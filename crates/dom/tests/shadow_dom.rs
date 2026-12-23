@@ -3,7 +3,10 @@
 
 use oxidepage_base::DomExceptionKind;
 use oxidepage_dom::node::{attr_name, html_name};
-use oxidepage_dom::{DomTree, NodeId, ParseOptions, ShadowMode, parse_document};
+use oxidepage_dom::{
+    CustomElementReaction, CustomElementState, DomTree, FrameUpdate, NodeId, ParseOptions,
+    ShadowMode, StyleUpdate, parse_document,
+};
 
 fn parse(html: &str) -> DomTree {
     parse_document(html, ParseOptions::default()).tree
@@ -210,4 +213,88 @@ fn freeing_host_subtree_frees_shadow_tree() {
     assert!(tree.get(sr).is_none());
     assert!(tree.get(inner).is_none());
     assert!(!tree.has_shadow_roots());
+}
+
+/// A component builds its shadow tree *before* its host is inserted — the
+/// constructor pattern — so every connect hook has to follow the host's
+/// connectedness into the shadow root, and every disconnect hook back out.
+#[test]
+fn hooks_follow_a_host_attached_after_its_shadow_tree_was_built() {
+    let mut tree = parse("<body></body>");
+    tree.define_custom_element("x-in".to_owned());
+    let body = find_element(&tree, "body");
+    let outer = new_element(&mut tree, "div");
+    let root = tree.attach_shadow(outer, ShadowMode::Closed).unwrap();
+    // One level deeper, so a walk that crosses only the first boundary fails.
+    let inner = new_element(&mut tree, "div");
+    tree.append_child(root, inner).unwrap();
+    let nested = tree.attach_shadow(inner, ShadowMode::Open).unwrap();
+    let [style, script, iframe, img, custom] =
+        ["style", "script", "iframe", "img", "x-in"].map(|local| {
+            let el = new_element(&mut tree, local);
+            tree.append_child(nested, el).unwrap();
+            el
+        });
+    tree.set_attribute(img, attr_name("src".into()), "a.png".into());
+    // Writing `src` loads even a detached image; only the insertion is at issue.
+    assert_eq!(tree.take_image_updates(), vec![img]);
+    assert!(tree.take_style_updates().is_empty(), "nothing is connected");
+    assert!(tree.take_frame_updates().is_empty(), "nothing is connected");
+    // Creating an element whose name is already defined queues its own upgrade.
+    let _ = tree.take_custom_element_reactions();
+
+    tree.append_child(body, outer).unwrap();
+    assert_eq!(
+        tree.take_style_updates(),
+        vec![StyleUpdate::StyleElement(style)]
+    );
+    assert_eq!(tree.take_script_updates(), vec![script]);
+    assert_eq!(
+        tree.take_frame_updates(),
+        vec![FrameUpdate::Connected(iframe)]
+    );
+    assert_eq!(tree.take_image_updates(), vec![img]);
+    assert_eq!(
+        tree.take_custom_element_reactions(),
+        vec![CustomElementReaction::Upgrade(custom)]
+    );
+    tree.set_custom_state(custom, CustomElementState::Custom);
+
+    tree.remove_child(body, outer).unwrap();
+    assert_eq!(
+        tree.take_style_updates(),
+        vec![StyleUpdate::StyleElementRemoved(style)]
+    );
+    assert_eq!(
+        tree.take_frame_updates(),
+        vec![FrameUpdate::Disconnected(iframe)]
+    );
+    assert_eq!(
+        tree.take_custom_element_reactions(),
+        vec![CustomElementReaction::Disconnected(custom)]
+    );
+}
+
+/// DOM §4.8: a host, then its shadow tree, then its light children.
+#[test]
+fn shadow_including_tree_order_visits_the_shadow_tree_before_the_children() {
+    let mut tree = DomTree::new();
+    let root = new_element(&mut tree, "div");
+    let [host, light, last] = ["section", "b", "i"].map(|local| new_element(&mut tree, local));
+    tree.append_child(root, host).unwrap();
+    tree.append_child(host, light).unwrap();
+    tree.append_child(root, last).unwrap();
+    let shadow = tree.attach_shadow(host, ShadowMode::Open).unwrap();
+    let [first, second] = ["p", "q"].map(|local| new_element(&mut tree, local));
+    tree.append_child(shadow, first).unwrap();
+    tree.append_child(shadow, second).unwrap();
+    assert_eq!(
+        tree.shadow_including_inclusive_descendants(root),
+        vec![root, host, shadow, first, second, light, last]
+    );
+    // A subtree walk stays inside its root.
+    assert_eq!(
+        tree.shadow_including_inclusive_descendants(host),
+        vec![host, shadow, first, second, light]
+    );
 }

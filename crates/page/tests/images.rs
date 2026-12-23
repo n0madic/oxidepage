@@ -554,3 +554,74 @@ fn image_in_template_contents_does_not_load() {
     page.settle(Duration::from_secs(5));
     assert_eq!(counter.load(Ordering::SeqCst), before + 1);
 }
+
+/// A component's `<img>` sits in a shadow tree built before its host is
+/// inserted, so nothing but the host's insertion can start the load.
+#[test]
+fn an_image_in_a_late_shadow_tree_loads() {
+    let (page, counter) = run("");
+    page.eval_to_string(
+        "window.n = 0;\
+         const host = document.createElement('div');\
+         const root = host.attachShadow({mode: 'open'});\
+         root.innerHTML = '<img src=\"/img.png\" onload=\"window.n++\">';\
+         window.img = root.firstChild;\
+         document.body.append(host);",
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string("[window.n, img.naturalWidth].join()")
+            .unwrap(),
+        "1,100"
+    );
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+}
+
+/// Insertion is not a relevant mutation: an image that has already fired must
+/// not fire again for being moved. It used to, so the ordinary preload idiom —
+/// append the image from its own `load` handler — kept re-triggering itself.
+#[test]
+fn inserting_a_loaded_image_does_not_fire_load_again() {
+    for insert in [
+        // The light tree, and a shadow tree whose host does the moving.
+        "const node = img;",
+        "const node = document.createElement('div');\
+         node.attachShadow({mode: 'open'}).append(img);",
+    ] {
+        let (page, _) = run("");
+        page.eval_to_string(&format!(
+            "window.n = 0;\
+             window.img = new Image();\
+             {insert}\
+             img.onload = () => {{ if (++window.n < 50) document.body.append(node); }};\
+             img.src = '/img.png';"
+        ))
+        .unwrap();
+        page.settle(Duration::from_secs(1));
+        assert_eq!(page.eval_to_string("window.n").unwrap(), "1", "{insert}");
+
+        // Writing `src` is one, even with the value it already has.
+        page.eval_to_string("img.src = '/img.png'").unwrap();
+        page.settle(Duration::from_secs(1));
+        assert_eq!(page.eval_to_string("window.n").unwrap(), "2", "{insert}");
+    }
+}
+
+/// The `data:` route settles inside the drain itself, with no wait to join, so
+/// two updates queued by one task have to be recognised there.
+#[test]
+fn a_data_url_image_inserted_after_its_src_fires_load_once() {
+    let (page, _) = run("");
+    let url = format!("data:image/png;base64,{}", base64_encode(&png_bytes(2, 2)));
+    page.eval_to_string(&format!(
+        "window.n = 0;\
+         const el = new Image();\
+         el.onload = () => {{ window.n++; }};\
+         el.src = '{url}';\
+         document.body.append(el);"
+    ))
+    .unwrap();
+    page.settle(Duration::from_secs(1));
+    assert_eq!(page.eval_to_string("window.n").unwrap(), "1");
+}

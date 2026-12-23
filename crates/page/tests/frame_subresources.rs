@@ -520,3 +520,47 @@ fn a_named_target_carries_the_initiators_referrer() {
          initiated the navigation"
     );
 }
+
+/// An `<iframe>` in a shadow tree navigates, in either order of insertion.
+///
+/// Appended to a connected root it got a context, but its relative `src` was
+/// resolved against the *shadow root's* URL and failed. Built into a detached
+/// host — how an embedded widget hides its frame — it never got a context.
+#[test]
+fn an_iframe_in_a_shadow_tree_loads_its_src() {
+    for insert in [
+        "document.body.append(host); root.append(frame);",
+        "root.append(frame); document.body.append(host);",
+    ] {
+        let (port, paths) = spawn_server();
+        let page = page();
+        page.navigate(
+            &format!("http://127.0.0.1:{port}/index.html"),
+            WaitUntil::Load,
+        )
+        .unwrap();
+        paths.lock().unwrap().clear();
+        page.eval_to_string(&format!(
+            "window.log = [];\
+             const host = document.createElement('div');\
+             const root = host.attachShadow({{ mode: 'closed' }});\
+             const frame = document.createElement('iframe');\
+             frame.onload = () => log.push('load');\
+             frame.onerror = () => log.push('error');\
+             frame.src = 'nested/frame.html';\
+             {insert}\
+             log.push(frame.contentWindow !== null);"
+        ))
+        .unwrap();
+        page.settle(Duration::from_secs(5));
+        assert_eq!(
+            page.eval_to_string("log.join()").unwrap(),
+            "true,load",
+            "{insert}"
+        );
+        assert!(
+            paths_of(&paths).contains(&"/nested/frame.html".to_owned()),
+            "{insert}"
+        );
+    }
+}

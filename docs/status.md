@@ -241,6 +241,10 @@ v1 limits.
   events, stops at the root otherwise). Shadow ids never leak into the
   document `getElementById`. This makes web components render: constructors
   calling `attachShadow` (Swiper et al.) now build their shadow markup.
+  A shadow tree connects and disconnects with its host, whichever was built
+  first: `<style>`, `<script>`, `<img>`, `<iframe>` and custom-element
+  callbacks in a tree filled *before* its host is inserted all run, and
+  `customElements.define()`/`upgrade()` reach into shadow trees.
   No event retargeting, declarative Shadow DOM, `slotchange`, `:host(...)`,
   or `exportparts` in v1. Decisions and v1 limits: ADR-0010.
 - **Abort / clone / timing / observers (v1)**: done.

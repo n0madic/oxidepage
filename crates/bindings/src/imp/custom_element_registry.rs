@@ -189,14 +189,14 @@ pub(crate) fn when_defined(cx: &BindCx<'_>, _this: u64, name: String) -> Result<
 
 pub(crate) fn upgrade(cx: &BindCx<'_>, _this: u64, root: JsValue) -> Result<(), JsThrow> {
     let root_id = cx.this_node(&root)?;
-    // Enqueue upgrades for defined, still-undefined elements in the subtree.
+    // Enqueue upgrades for defined, still-undefined elements in the subtree,
+    // shadow trees included.
     // Delivery is the `[CEReactions]` trampoline's job: it pops the element
     // queue this call opened before returning to script, which is what makes the
     // upgrade synchronous. Draining by hand here would over-drain — the whole
     // FIFO, including the parser's backup entries.
     let mut dom = cx.state.dom.borrow_mut();
-    let ids: Vec<_> = dom.inclusive_descendants(root_id).collect();
-    for id in ids {
+    for id in dom.shadow_including_inclusive_descendants(root_id) {
         if dom.custom_state(id) == CustomElementState::Undefined {
             let local = dom
                 .get(id)

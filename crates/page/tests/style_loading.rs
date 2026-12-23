@@ -343,3 +343,25 @@ fn broken_link_does_not_hang_load() {
         Some("block")
     );
 }
+
+/// Insert, remove, insert in one task: the drain skips a repeated `<style>`
+/// update as already parsed, which must not outlive the removal in between.
+#[test]
+fn a_style_element_moved_within_one_task_still_applies() {
+    let page = oxidepage_page::load_html_page("<body><div>x</div></body>", PageOptions::default())
+        .unwrap();
+    page.eval_to_string(
+        "const style = document.createElement('style');\
+         style.textContent = 'div { color: rgb(9, 9, 9) }';\
+         document.body.append(style);\
+         style.remove();\
+         document.body.append(style);",
+    )
+    .unwrap();
+    page.settle(std::time::Duration::from_millis(500));
+    let div = find(&page.dom(), "div");
+    assert_eq!(
+        page.computed_style_value(div, "color").as_deref(),
+        Some("rgb(9, 9, 9)")
+    );
+}

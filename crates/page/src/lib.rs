@@ -5171,9 +5171,11 @@ impl Page {
                     .find(|a| a.name.ns.is_empty() && &*a.name.local == name)
                     .map(|a| a.value.to_string())
             };
+            // Not the node document: an `<iframe>` in a shadow tree is owned
+            // by its shadow root, whose "URL" is `about:blank`, and a relative
+            // `src` does not resolve against that.
             let parent = dom
-                .get(owner)
-                .and_then(|n| n.owner())
+                .containing_document(owner)
                 .unwrap_or_else(|| dom.document());
             (
                 attr("srcdoc"),
@@ -6037,12 +6039,18 @@ impl Page {
 
     fn drain_image_updates(&self) {
         let updates = self.state.dom.borrow_mut().take_image_updates();
+        // `img.src = …; box.append(img)` queues the element twice, and the load
+        // reads the attribute as it is now: the second start could only fire a
+        // second event.
+        let mut started: HashSet<NodeId> = HashSet::new();
         for node in updates {
             // `start_image_load` takes its own pin for the in-flight window, so
             // the queue's pin (`push_image_update`) is released after it, never
             // before: the settled path fires an event, and a GC inside that
             // callback would find the node unpinned.
-            self.start_image_load(node);
+            if started.insert(node) {
+                self.start_image_load(node);
+            }
             self.release_image_pin(node);
         }
     }
@@ -6146,12 +6154,19 @@ impl Page {
         };
         if let Some(event) = settled {
             self.unregister_image_waiter(node);
-            self.fire_element_event(node, event);
+            self.fire_image_event(node, event);
             return;
         }
         self.register_image_waiter(node, url);
         let frame = self.frame_of(node).map(|frame| frame.id());
         self.start_image_load_url(url, &self.document_url_for(node), frame);
+    }
+
+    /// Fires an `<img>`'s `load` or `error`, recording it as delivered *first*:
+    /// the handler may insert the image, which must not queue it again.
+    fn fire_image_event(&self, node: NodeId, event: &str) {
+        self.state.dom.borrow_mut().mark_image_settled(node);
+        self.fire_element_event(node, event);
     }
 
     /// Registers `node` as a waiter on `url` and pins it for the wait.
@@ -6640,7 +6655,7 @@ impl Page {
                     .is_some_and(|current| current == url)
             };
             if still_ours {
-                self.fire_element_event(node, event);
+                self.fire_image_event(node, event);
             }
             // The other end of the pin `start_image_load` took, released after
             // dispatch.
@@ -7186,6 +7201,9 @@ impl Page {
                     self.upsert_inline_stylesheet(&frame, node);
                 }
                 StyleUpdate::StyleElementRemoved(node) | StyleUpdate::LinkElementRemoved(node) => {
+                    // A `<style>` moved within one task queues insert, remove,
+                    // insert: the last one has a sheet to put back.
+                    parsed.remove(&node);
                     frame
                         .shared()
                         .style
