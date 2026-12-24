@@ -60,7 +60,8 @@ design document left open. This ADR records them.
    declare → `meta().set("url", …)` → `eval`, and the loader stamps
    `import.meta.url` on each nested module before returning it. This nested-meta
    path depends on a rquickjs 0.12.0 implementation detail, so `rquickjs` is
-   pinned to `=0.12.0` and a module smoke test guards it.
+   pinned to `=0.12.0` and a module smoke test guards it. (Pinned to `=0.15.0`
+   since December 2026, for RUSTSEC-2026-0709; the test still guards the path.)
 
 6. **fetch/XHR promises are built with a JS bootstrap helper.** `makePromise()`
    → `{promise, resolve, reject}` (mirroring the existing `makeDomException`

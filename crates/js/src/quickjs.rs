@@ -33,8 +33,8 @@ use rquickjs::{
 use crate::error::{JsError, JsThrow, StackFrame, parse_stack};
 use crate::value::{JsObject, JsValue};
 use crate::{
-    HostCall, HostFn, JobsOutcome, JsEngine, JsRealm, JsScope, ModuleSource, PromiseState,
-    PropertyDef, RealmOptions, ValueKind,
+    HostCall, HostFn, JsEngine, JsRealm, JsScope, ModuleSource, PromiseState, PropertyDef,
+    RealmOptions, ValueKind,
 };
 
 /// The QuickJS-NG engine backend.
@@ -103,11 +103,11 @@ impl QuickJsRealm {
 impl QuickJsRealm {
     /// Re-anchors this realm's native-stack budget at the current stack depth.
     ///
-    /// QuickJS records a runtime's stack ceiling **once, in `JS_NewRuntime`**
-    /// (`quickjs.c:2019`), and rquickjs's own `update_stack_top` compiles to
-    /// nothing without the `parallel` feature (`runtime/raw.rs:194`) — so
-    /// `Context::with`'s call to it is a no-op for us. A realm therefore
-    /// measures `max_stack_size` from wherever it happened to be *created*,
+    /// QuickJS records a runtime's stack ceiling **once, in `JS_NewRuntime`**,
+    /// and rquickjs's own `RawRuntime::update_stack_top` compiles to nothing
+    /// without the `parallel` feature — so `Context::with`'s call to it is a
+    /// no-op for us. A realm therefore measures `max_stack_size` from wherever
+    /// it happened to be *created*,
     /// giving a realm created deep in the page thread's stack an effective
     /// budget of `max_stack_size + (creation_depth - entry_depth)`: unbounded,
     /// and anchored to the wrong frame. With one runtime per world a world is
@@ -154,28 +154,8 @@ impl JsRealm for QuickJsRealm {
             .set_loader(SourceResolver(Rc::clone(&source)), SourceLoader(source));
     }
 
-    fn pump_jobs(&self) -> JobsOutcome {
-        self.anchor_stack();
-        let mut out = JobsOutcome::default();
-        loop {
-            match self.inner.rt.execute_pending_job() {
-                Ok(true) => out.executed += 1,
-                Ok(false) => break,
-                Err(job_error) => {
-                    out.executed += 1;
-                    let error = job_error.0.with(|ctx| {
-                        let scope = QuickScope {
-                            ctx,
-                            inner: Rc::clone(&self.inner),
-                        };
-                        let caught = scope.ctx.catch();
-                        scope.exception_from(caught)
-                    });
-                    out.errors.push(error);
-                }
-            }
-        }
-        out
+    fn pump_jobs(&self) -> Vec<JsError> {
+        self.with_scope(|scope| scope.pump_jobs())
     }
 
     fn has_pending_jobs(&self) -> bool {
@@ -944,21 +924,25 @@ impl<'js> JsScope for QuickScope<'js> {
             .map_err(|e| self.error_from(e))
     }
 
-    fn pump_jobs(&self) -> JobsOutcome {
-        let mut out = JobsOutcome::default();
-        while self.ctx.execute_pending_job() {
-            out.executed += 1;
-            if self.ctx.has_exception() {
-                let caught = self.ctx.catch();
-                out.errors.push(self.exception_from(caught));
-            }
+    fn pump_jobs(&self) -> Vec<JsError> {
+        // `drain_jobs` stops at the first job that throws, so it is called until
+        // the queue is empty. rquickjs keeps the last 32 of those exceptions
+        // alive inside the runtime, along with whatever they reference, and
+        // offers no way to release them earlier. That is rare enough to live
+        // with: a throw inside a promise reaction rejects a promise instead.
+        let mut errors = Vec::new();
+        while let Err(failed) = self.ctx.drain_jobs() {
+            errors.push(match failed.into_value(&self.ctx) {
+                Ok(exception) => self.exception_from(exception),
+                Err(e) => self.error_from(e),
+            });
         }
-        out
+        errors
     }
 
     fn eval_module(&self, source: &str, url: &str) -> Result<JsValue, JsError> {
         // Declare (compile), set `import.meta.url`, then evaluate. Setting
-        // meta on a declared-but-not-yet-evaluated module is the 0.12.0 path
+        // meta on a declared-but-not-yet-evaluated module is the path
         // that also carries `import.meta.url` into statically-imported
         // (nested) modules loaded by the loader (see ADR-0004).
         let module =

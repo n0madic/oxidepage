@@ -45,7 +45,7 @@ document.
 ### D1. One thread per page; the handles are `Send` façades over channels
 
 `Page` is `!Send` and stays that way. This is not an accident to be engineered
-around: rquickjs is pinned to `=0.12.0` **without** the `parallel` feature, so a
+around: rquickjs is pinned (ADR-0004) **without** the `parallel` feature, so a
 `Runtime` and every value in it are thread-affine; and stylo's style-sharing
 cache, bloom filter and the `ACTIVE_TREE` handle deref are thread-locals
 (ADR-0005 D3). The DOM arena is `Rc`-shared throughout. A `Page` that could move

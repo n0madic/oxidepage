@@ -239,7 +239,9 @@ today's discriminating power.
 
 `JobsOutcome.errors` becomes `Vec<JsError>` and `set_rejection_tracker` takes
 `Fn(JsError, bool)`; both flattened to `String` *inside* the `js` crate before,
-throwing away the structure this ADR exists to keep.
+throwing away the structure this ADR exists to keep. (Since December 2026
+`pump_jobs` returns that `Vec<JsError>` itself: rquickjs 0.15 no longer counts
+the jobs it ran, which was the other half of `JobsOutcome`.)
 
 `ScriptError` (`crates/bindings/src/console.rs`) is the plain-data projection
 the embedder receives, since `JsError::Exception` carries the thrown `JsValue`

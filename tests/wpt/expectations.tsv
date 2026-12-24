@@ -5051,7 +5051,6 @@ url/toascii.window.js	xn--zn7c.com (using URL)	FAIL
 url/toascii.window.js	xn--zn7c.com (using URL.host)	FAIL
 url/toascii.window.js	xn--zn7c.com (using URL.hostname)	FAIL
 url/url-constructor.any.js	Parsing: <..> against <abc://x/y/z/C:/>	FAIL
-url/url-constructor.any.js	Parsing: <..> against <file://x/C:/>	FAIL
 url/url-constructor.any.js	Parsing: </..//localhost//pig> against <file://lion/>	FAIL
 url/url-constructor.any.js	Parsing: </////mouse> against <file:///elephant>	FAIL
 url/url-constructor.any.js	Parsing: <////one/two> against <file:///>	FAIL
@@ -5085,10 +5084,7 @@ url/url-constructor.any.js	Parsing: <file:///.//> against <file:////>	FAIL
 url/url-constructor.any.js	Parsing: <file:////foo> without base	FAIL
 url/url-constructor.any.js	Parsing: <file:////one/two> against <file:///>	FAIL
 url/url-constructor.any.js	Parsing: <file:///w|/m> without base	FAIL
-url/url-constructor.any.js	Parsing: <file://1.2.3.4/C:/> without base	FAIL
-url/url-constructor.any.js	Parsing: <file://[1::8]/C:/> without base	FAIL
 url/url-constructor.any.js	Parsing: <file://\/localhost//cat> without base	FAIL
-url/url-constructor.any.js	Parsing: <file://example.net/C:/> without base	FAIL
 url/url-constructor.any.js	Parsing: <file://localhost////foo> without base	FAIL
 url/url-constructor.any.js	Parsing: <file://localhost//a//../..//> without base	FAIL
 url/url-constructor.any.js	Parsing: <file://localhost//a//../..//foo> without base	FAIL
@@ -5101,7 +5097,6 @@ url/url-constructor.any.js	Parsing: <file:\\\\#guppy> without base	FAIL
 url/url-constructor.any.js	Parsing: <file:\\\\> without base	FAIL
 url/url-constructor.any.js	Parsing: <file:\\\\?fox> without base	FAIL
 url/url-constructor.any.js	Parsing: <file:\\localhost//> without base	FAIL
-url/url-constructor.any.js	Parsing: <foo://host/ !"$%&'()*+,-./:;<=>@[\]^_`{|}~> without base	FAIL
 url/url-constructor.any.js	Parsing: <http://10.0.0.XN--pokxncvks> without base	FAIL
 url/url-constructor.any.js	Parsing: <http://10.0.0.xN--pokxncvks> without base	FAIL
 url/url-constructor.any.js	Parsing: <http://10.0.0.xn--pokxncvks> without base	FAIL
@@ -5114,12 +5109,7 @@ url/url-constructor.any.js	Parsing: <non-special:opaque      #hi> without base #
 url/url-constructor.any.js	Parsing: <non-special:opaque     #hi> without base	FAIL
 url/url-constructor.any.js	Parsing: <non-special:opaque  #hi> without base	FAIL
 url/url-constructor.any.js	Parsing: <non-special:opaque  ?hi> without base	FAIL
-url/url-constructor.any.js	Parsing: <wss://host/ !"$%&'()*+,-./:;<=>@[\]^_`{|}~> without base	FAIL
 url/url-constructor.any.js	__harness__	OK
-url/url-origin.any.js	Origin parsing: <blob:blob:https://example.org/> without base	FAIL
-url/url-origin.any.js	Origin parsing: <blob:ftp://host/path> without base	FAIL
-url/url-origin.any.js	Origin parsing: <blob:ws://example.org/> without base	FAIL
-url/url-origin.any.js	Origin parsing: <blob:wss://example.org/> without base	FAIL
 url/url-origin.any.js	Origin parsing: <http://10.0.0.XN--pokxncvks> without base	FAIL
 url/url-origin.any.js	Origin parsing: <http://10.0.0.xN--pokxncvks> without base	FAIL
 url/url-origin.any.js	Origin parsing: <http://10.0.0.xn--pokxncvks> without base	FAIL
@@ -5129,7 +5119,6 @@ url/url-origin.any.js	Origin parsing: <http://a.b.c.xn--pokxncvks> without base	
 url/url-origin.any.js	Origin parsing: <https://xn--/> without base	FAIL
 url/url-origin.any.js	__harness__	OK
 url/url-searchparams.any.js	__harness__	OK
-url/url-setters-a-area.window.js	<a>: Setting <a:/>.pathname = '     !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the default encode set. Tabs and newlines are removed.	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL
@@ -5148,7 +5137,6 @@ url/url-setters-a-area.window.js	<a>: Setting <sc:space    #fragment>.hash = ''	
 url/url-setters-a-area.window.js	<a>: Setting <sc:space  ?query#fragment>.hash = ''	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <sc:space  ?query#fragment>.search = ''	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <sc:space ?query>.search = ''	FAIL
-url/url-setters-a-area.window.js	<area>: Setting <a:/>.pathname = '     !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the default encode set. Tabs and newlines are removed.	FAIL
 url/url-setters-a-area.window.js	<area>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<area>: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<area>: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL
@@ -5169,7 +5157,6 @@ url/url-setters-a-area.window.js	<area>: Setting <sc:space  ?query#fragment>.sea
 url/url-setters-a-area.window.js	<area>: Setting <sc:space ?query>.search = ''	FAIL
 url/url-setters-a-area.window.js	__harness__	OK
 url/url-setters-stripping.any.js	__harness__	OK
-url/url-setters.any.js	URL: Setting <a:/>.pathname = '     !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the default encode set. Tabs and newlines are removed.	FAIL
 url/url-setters.any.js	URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters.any.js	URL: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters.any.js	URL: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL

@@ -201,9 +201,8 @@ fn pump_jobs_runs_promise_reactions() {
         assert!(matches!(s.eval("x", "t").unwrap(), JsValue::Number(n) if n == 0.0));
     });
     assert!(realm.has_pending_jobs());
-    let outcome = realm.pump_jobs();
-    assert!(outcome.executed >= 1);
-    assert!(outcome.errors.is_empty());
+    assert!(realm.pump_jobs().is_empty());
+    assert!(!realm.has_pending_jobs());
     realm.with_scope(|s| {
         assert!(matches!(s.eval("x", "t").unwrap(), JsValue::Number(n) if n == 42.0));
     });
@@ -244,10 +243,98 @@ fn scope_level_pump_jobs() {
             "t",
         )
         .unwrap();
-        let outcome = s.pump_jobs();
-        assert!(outcome.executed >= 1);
+        assert!(s.pump_jobs().is_empty());
         assert!(matches!(s.eval("y", "t").unwrap(), JsValue::Number(n) if n == 7.0));
     });
+}
+
+/// The bare realm has the engine's own `queueMicrotask`, whose callback throws
+/// out of the job itself — unlike a promise reaction, which rejects a promise.
+#[test]
+fn a_job_that_throws_does_not_stop_the_ones_behind_it() {
+    const SOURCE: &str = "globalThis.log = [];\
+         queueMicrotask(() => { log.push(1); throw new TypeError('first'); });\
+         queueMicrotask(() => { log.push(2); });\
+         queueMicrotask(() => { log.push(3); throw 'second'; });\
+         queueMicrotask(() => { log.push(4); });";
+    let check = |errors: Vec<oxidepage_js::JsError>, s: &dyn oxidepage_js::JsScope| {
+        let seen: Vec<_> = errors.iter().map(|e| (e.name(), e.to_string())).collect();
+        assert_eq!(
+            seen,
+            [(Some("TypeError"), "first".into()), (None, "second".into())]
+        );
+        assert!(matches!(s.eval("log.join()", "t").unwrap(), JsValue::String(l) if l == "1,2,3,4"));
+    };
+    let realm = realm();
+    realm.with_scope(|s| {
+        s.eval(SOURCE, "t").unwrap();
+        check(s.pump_jobs(), s);
+        s.eval(SOURCE, "t").unwrap();
+    });
+    let errors = realm.pump_jobs();
+    realm.with_scope(|s| check(errors, s));
+}
+
+/// Running out of the script budget is the one error a promise reaction throws
+/// out of its job, because script must not be able to catch it.
+#[test]
+fn an_interrupted_reaction_is_reported_and_the_queue_goes_on() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        s.eval(
+            "Promise.resolve().then(() => { for (;;) {} }).catch(() => { globalThis.caught = 1 });\
+             Promise.resolve().then(() => { globalThis.after = 1 });",
+            "t",
+        )
+        .unwrap();
+    });
+    // Only now, so that the one interrupt lands in the loop.
+    let interrupted = Cell::new(false);
+    realm.set_interrupt(Some(Box::new(move || !interrupted.replace(true))));
+    let errors = realm.pump_jobs();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].to_string().contains("interrupted"), "{errors:?}");
+    realm.with_scope(|s| {
+        assert!(matches!(
+            s.eval("typeof caught + after", "t").unwrap(),
+            JsValue::String(v) if v == "undefined1"
+        ));
+    });
+}
+
+/// The engine holds on to what a job threw. Tearing the realm down has to
+/// release it before the runtime goes, or QuickJS aborts the process.
+#[test]
+fn a_host_object_thrown_by_a_job_is_released_with_the_realm() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        let host = s.new_host_object(None, 7, 42).unwrap();
+        s.set(&s.global(), "host", &JsValue::Object(host)).unwrap();
+        s.eval("queueMicrotask(() => { throw host; })", "t")
+            .unwrap();
+        assert_eq!(s.pump_jobs().len(), 1);
+    });
+    drop(realm);
+}
+
+/// Whoever reads a rejection reason reports it, so the tracker must not go on
+/// calling the same promise unhandled.
+#[test]
+fn reading_a_rejection_reason_marks_the_promise_handled() {
+    let realm = realm();
+    let seen: Rc<std::cell::RefCell<Vec<(String, bool)>>> = Rc::default();
+    let sink = Rc::clone(&seen);
+    realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
+        sink.borrow_mut().push((reason.to_string(), is_handled));
+    })));
+    realm.with_scope(|s| {
+        let promise = s.eval("Promise.reject(new Error('mine'))", "t").unwrap();
+        assert_eq!(s.promise_rejection(&promise).unwrap().to_string(), "mine");
+    });
+    assert_eq!(
+        *seen.borrow(),
+        [("mine".to_owned(), false), ("mine".to_owned(), true)]
+    );
 }
 
 #[test]
@@ -372,13 +459,13 @@ fn host_payload_miss_leaves_no_pending_exception() {
         let proxied = s.eval("new Proxy({}, {})", "t").unwrap();
         assert_eq!(s.host_payload(&proxied), None);
 
-        s.eval("Promise.resolve().then(() => {})", "t").unwrap();
-        let outcome = s.pump_jobs();
-        assert_eq!(outcome.executed, 1);
+        s.eval("Promise.resolve().then(() => { globalThis.ran = 1 })", "t")
+            .unwrap();
+        let errors = s.pump_jobs();
+        assert!(matches!(s.eval("ran", "t").unwrap(), JsValue::Number(n) if n == 1.0));
         assert!(
-            outcome.errors.is_empty(),
-            "brand-check miss poisoned the context: {:?}",
-            outcome.errors
+            errors.is_empty(),
+            "brand-check miss poisoned the context: {errors:?}"
         );
     });
 }
@@ -478,13 +565,14 @@ fn module_with_static_import_and_import_meta_url() {
     let mut files = std::collections::HashMap::new();
     files.insert(
         "app/dep.js".to_owned(),
-        "export const value = 40;".to_owned(),
+        "export const value = 40; export const url = import.meta.url;".to_owned(),
     );
     realm.set_module_loader(Rc::new(MemModules { files }));
 
     let entry = r#"
-        import { value } from './dep.js';
+        import { value, url } from './dep.js';
         globalThis.result = value + 2;
+        globalThis.nestedUrl = url;
         globalThis.metaUrl = import.meta.url;
     "#;
     realm.with_scope(|s| {
@@ -498,6 +586,10 @@ fn module_with_static_import_and_import_meta_url() {
         assert!(matches!(s.eval("globalThis.result", "t").unwrap(), JsValue::Number(n) if n == 42.0));
         assert!(
             matches!(s.eval("globalThis.metaUrl", "t").unwrap(), JsValue::String(u) if u == "app/main.js")
+        );
+        // The path rquickjs is pinned for (ADR-0004).
+        assert!(
+            matches!(s.eval("globalThis.nestedUrl", "t").unwrap(), JsValue::String(u) if u == "app/dep.js")
         );
     });
 }
@@ -556,6 +648,20 @@ fn exception_splits_into_name_message_and_frames() {
             rendered.starts_with("boom\n    at cb (http://x/t.js:1:"),
             "{rendered}"
         );
+    });
+}
+
+/// Columns count from 1 on every line. The protocol layer subtracts one.
+#[test]
+fn a_frame_column_is_one_based_on_every_line() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        for (source, line) in [("throw new Error()", 1), ("\nthrow new Error()", 2)] {
+            let err = s.eval(source, "t").unwrap_err();
+            let frame = &err.stack()[0];
+            // At `Error`.
+            assert_eq!((frame.line, frame.column), (line, 11), "{source:?}");
+        }
     });
 }
 

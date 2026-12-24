@@ -83,28 +83,11 @@ pub trait JsEngine: 'static {
 pub struct RealmOptions {
     /// Hard cap on the realm's heap, in bytes.
     pub memory_limit: Option<usize>,
-    /// Native stack limit, in bytes.
+    /// Native stack limit, in bytes. The backend takes a value over 16 MiB, like
+    /// `0`, as no limit at all.
     pub max_stack_size: Option<usize>,
     /// GC trigger threshold, in bytes.
     pub gc_threshold: Option<usize>,
-}
-
-/// Outcome of draining the engine's promise-job queue.
-#[derive(Debug, Default)]
-pub struct JobsOutcome {
-    /// Number of jobs executed (including ones that threw).
-    pub executed: usize,
-    /// Exceptions thrown by jobs. Structured, not rendered: a promise
-    /// reaction that throws is reported to the embedder exactly like an
-    /// uncaught script exception, so it needs the same stack.
-    pub errors: Vec<JsError>,
-}
-
-impl JobsOutcome {
-    pub fn merge(&mut self, other: JobsOutcome) {
-        self.executed += other.executed;
-        self.errors.extend(other.errors);
-    }
 }
 
 /// Arguments of a host-function invocation, already converted to
@@ -275,8 +258,12 @@ pub trait JsScope {
     fn array_get(&self, array: &JsObject, index: usize) -> Result<JsValue, JsError>;
 
     /// Drains the engine job queue from inside the scope (microtask
-    /// checkpoints that run while a scope is active).
-    fn pump_jobs(&self) -> JobsOutcome;
+    /// checkpoints that run while a scope is active) and returns what the jobs
+    /// threw, in order. A job that throws does not stop the ones behind it.
+    ///
+    /// Structured, not rendered: a job that throws is reported to the embedder
+    /// exactly like an uncaught script exception, so it needs the same stack.
+    fn pump_jobs(&self) -> Vec<JsError>;
 
     /// Declares and evaluates an ES module with the given `url` (its
     /// `import.meta.url` and the base for resolving its static imports).
@@ -291,6 +278,9 @@ pub trait JsScope {
     /// The rejection reason of an already-rejected promise, rendered like an
     /// uncaught exception (message plus stack when the reason is an `Error`).
     /// `None` unless `value` is a Promise in the `Rejected` state.
+    ///
+    /// The caller takes the reason over, so the promise counts as handled from
+    /// here on and the rejection tracker is told so.
     fn promise_rejection(&self, value: &JsValue) -> Option<JsError>;
 }
 
@@ -311,8 +301,8 @@ pub trait JsRealm: 'static {
     /// through `source`.
     fn set_module_loader(&self, source: Rc<dyn ModuleSource>);
 
-    /// Drains the engine job queue (promise reactions).
-    fn pump_jobs(&self) -> JobsOutcome;
+    /// Drains the engine job queue, like [`JsScope::pump_jobs`].
+    fn pump_jobs(&self) -> Vec<JsError>;
     fn has_pending_jobs(&self) -> bool;
 
     /// Runs a full garbage collection cycle. Host-object finalizations it

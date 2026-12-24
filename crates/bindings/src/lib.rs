@@ -2112,8 +2112,7 @@ pub fn fire_raf_callback(cx: &BindCx<'_>, callback: &JsValue, timestamp: f64) {
 /// looping until all three settle.
 pub fn microtask_checkpoint(cx: &BindCx<'_>) {
     loop {
-        let outcome = cx.scope.pump_jobs();
-        for error in outcome.errors {
+        for error in cx.scope.pump_jobs() {
             cx.report_callback_error(&error);
         }
         // Reactions run before observer delivery: an upgrade or lifecycle

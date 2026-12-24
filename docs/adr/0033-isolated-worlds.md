@@ -55,6 +55,9 @@ more expensive option rather than the cheaper one:
   whole risk ("a wrapper from one world leaking into another") would be caught
   by nothing, and every cross-world seam would need its own audited check.
 
+(Checked again with 0.15.0 in December 2026: both still hold, and so does the
+stack-ceiling behaviour D2 relies on. The line numbers here are 0.12.0's.)
+
 One runtime per world makes nested entry legal (distinct `RefCell`s), needs no
 new `unsafe`, and **gives the leak barrier for free**: a foreign value fails
 `restore` with `Error::UnrelatedRuntime`, and because `host_payload` does

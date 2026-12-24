@@ -971,6 +971,21 @@ fn unhandled_promise_rejections_are_reported() {
     );
 }
 
+/// A module's own error comes back as a rejected promise, which is reported
+/// where it is read — and must not be reported again as an unhandled one.
+#[test]
+fn a_throwing_module_is_reported_once() {
+    let page = load_html_page(
+        "<html><body><script type=module>throw new TypeError('from a module')</script></body></html>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(1));
+    let errors = page.drain_errors();
+    let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(messages, ["from a module"], "{errors:?}");
+}
+
 /// A runaway script must not wedge the event loop: the budget aborts it, the
 /// parse continues, and the abort is reported as such.
 #[test]

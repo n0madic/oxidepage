@@ -198,5 +198,5 @@ JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindi
 
 - **P6 "Absent beats fake":** APIs we do not implement are **not installed**. Feature detection must work. No always-failing stubs, no silent no-ops — deliberate, documented exceptions only.
 - **P7 "Conformance is automated":** correctness is measured against WPT, not against recollection of the spec.
-- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (stylo ↔ selectors/cssparser/html5ever ↔ `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the `rust-version` floor; rquickjs is pinned to `=0.12.0` for the nested-module `meta()` path). Read the comment before bumping.
+- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (stylo ↔ selectors/cssparser/html5ever ↔ `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the `rust-version` floor; rquickjs is pinned to `=0.15.0` for the nested-module `meta()` path). Read the comment before bumping.
 - Testing has no shared helper crate: tests that need HTTP hand-roll a loopback server on `127.0.0.1:0`. Net tests reach it via `ResourcePolicy::permissive_localhost()`; the default policy blocks private hosts, and **CI never touches the real internet**.
