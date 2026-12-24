@@ -20,14 +20,12 @@
 
 use oxidepage_base::{Rect, Transform2D};
 use oxidepage_dom::DomTree;
-use servo_arc::Arc as ServoArc;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Box as BoxStyle;
-use style::selector_parser::PseudoElement;
 use style::values::computed::Length;
 use style::values::computed::transform::{Rotate, Scale, Transform, TransformOperation, Translate};
 
-use crate::tree::{BoxId, LayoutTree, PseudoBox};
+use crate::tree::{BoxId, LayoutTree};
 
 /// Whether `style` sets any of the four transform properties. A cheap
 /// pre-filter (and the CSS "establishes a containing block for fixed and
@@ -132,19 +130,6 @@ pub fn resolve(style: &ComputedValues, border_box: Rect) -> Option<Transform2D> 
     )
 }
 
-/// The computed style a box paints with: its principal style, or the matching
-/// pseudo-element style (a `::marker` inherits the item's, as `layout::marker`
-/// makes it). `None` for anonymous boxes, which cannot be transformed.
-fn style_for_box(dom: &DomTree, tree: &LayoutTree, id: BoxId) -> Option<ServoArc<ComputedValues>> {
-    let b = tree.box_(id);
-    let node = b.dom_node?;
-    match b.pseudo {
-        None | Some(PseudoBox::Marker) => dom.primary_style(node),
-        Some(PseudoBox::Before) => dom.pseudo_style(node, &PseudoElement::Before),
-        Some(PseudoBox::After) => dom.pseudo_style(node, &PseudoElement::After),
-    }
-}
-
 /// Post-layout pass: caches every transformed box's **local** matrix on
 /// [`crate::LayoutBox::transform`].
 ///
@@ -163,7 +148,11 @@ pub(crate) fn resolve_transforms(tree: &mut LayoutTree, dom: &DomTree) {
         }
         let size = tree.box_(id).final_layout.size;
         let local = Rect::from_xywh(0.0, 0.0, size.width, size.height);
-        let matrix = style_for_box(dom, tree, id).and_then(|style| resolve(&style, local));
+        let b = tree.box_(id);
+        let matrix = b
+            .dom_node
+            .and_then(|node| crate::generated::computed_style(dom, node, b.pseudo))
+            .and_then(|style| resolve(&style, local));
         tree.box_mut(id).transform = matrix;
     }
 }

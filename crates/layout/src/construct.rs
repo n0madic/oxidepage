@@ -32,20 +32,20 @@ use servo_arc::Arc as ServoArc;
 use style::computed_values::pointer_events::T as PointerEvents;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
-use style::selector_parser::PseudoElement as StyloPseudoElement;
 use style::values::computed::font::LineHeight;
 use style::values::computed::{
-    Clear, Content, ContentItem, Display, Float, MaxSize as StyloMaxSize, Size as StyloSize,
-    TextIndent, TextTransform,
+    Clear, Display, Float, MaxSize as StyloMaxSize, Size as StyloSize, TextIndent, TextTransform,
 };
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 use crate::fonts::FontSystem;
+use crate::generated::{GeneratedContent, generated_content};
 use crate::marker::MarkerPosition;
+use crate::positioning::PositionedInlines;
 use crate::text;
 use crate::tree::{
-    BoxId, BoxKind, IfcData, IntrinsicSizeKeyword, IntrinsicSizeTarget, LayoutBox, LayoutTree,
-    PseudoBox, ReplacedContent, ReplacedContext, TextBrush,
+    BoxId, BoxKind, IfcData, InlineOwner, IntrinsicSizeKeyword, IntrinsicSizeTarget, LayoutBox,
+    LayoutTree, PseudoBox, ReplacedContent, ReplacedContext, TextBrush,
 };
 
 /// Builds the whole box tree for `dom` (styles must already be resolved).
@@ -85,25 +85,15 @@ pub fn build_layout_tree(
     tree
 }
 
-/// The string content and computed style of a `::before`/`::after`
-/// pseudo-element (WP-J: string `content` items only).
-struct PseudoText {
-    style: ServoArc<ComputedValues>,
-    text: String,
-}
-
 /// One recorded inline formatting context, shaped in phase 2.
 enum IfcSource {
-    /// The IFC spans all children of `root`, with optional pseudo-element
-    /// text at the edges.
+    /// The IFC spans all children of `root`, its generated content included.
     Element {
         root: NodeId,
         root_style: ServoArc<ComputedValues>,
         /// A `list-style-position: inside` marker: the first inline content of
         /// the item, shaped in the item's own style (see [`crate::marker`]).
         marker: Option<String>,
-        before: Option<PseudoText>,
-        after: Option<PseudoText>,
     },
     /// An anonymous block wrapping the inline-level `items` (children of a
     /// mixed container); `root_style` is the ServoAnonymousBox style.
@@ -195,12 +185,23 @@ impl Builder<'_> {
                     display.inside() == DisplayInside::Flow && {
                         let children = self.dom.flat_tree_children(node);
                         children.iter().any(|&c| self.is_or_contains_block(c))
+                            || self.generates_block(node)
                     }
                 }
             }
         })();
         self.contains_block_memo.insert(node, result);
         result
+    }
+
+    /// Whether the inline element `node` has an in-flow block-level
+    /// `::before`/`::after`.
+    fn generates_block(&self, node: NodeId) -> bool {
+        has_inline_content(self.dom, node)
+            && [PseudoBox::Before, PseudoBox::After]
+                .into_iter()
+                .filter_map(|which| generated_content(self.dom, node, which))
+                .any(|content| content.is_in_flow_block())
     }
 
     /// Collects `node`'s layout-participating children, flattening
@@ -425,8 +426,8 @@ impl Builder<'_> {
         container_style: &ServoArc<ComputedValues>,
         inside_marker: Option<String>,
     ) {
-        let before = self.pseudo_text(container_node, PseudoBox::Before);
-        let after = self.pseudo_text(container_node, PseudoBox::After);
+        let before = generated_content(self.dom, container_node, PseudoBox::Before);
+        let after = generated_content(self.dom, container_node, PseudoBox::After);
 
         let mut children = Vec::new();
         self.expanded_children(container_node, &mut children);
@@ -439,8 +440,6 @@ impl Builder<'_> {
                     container_node,
                     container_style.clone(),
                     Some(marker),
-                    None,
-                    None,
                 );
             }
             return;
@@ -529,8 +528,6 @@ impl Builder<'_> {
                 container_node,
                 container_style.clone(),
                 inside_marker,
-                before,
-                after,
             );
             return;
         }
@@ -639,7 +636,7 @@ impl Builder<'_> {
         }
 
         // Pseudo-element content becomes a flex/grid item at the edges.
-        if let Some(before) = self.pseudo_text(container_node, PseudoBox::Before) {
+        if let Some(before) = generated_content(self.dom, container_node, PseudoBox::Before) {
             let pseudo_box = self.build_pseudo_box(container_node, PseudoBox::Before, before);
             self.attach_child(container_box, pseudo_box);
         }
@@ -657,7 +654,7 @@ impl Builder<'_> {
             self.push_element_boxes(container_box, &children, /* skip_whitespace */ true);
         }
 
-        if let Some(after) = self.pseudo_text(container_node, PseudoBox::After) {
+        if let Some(after) = generated_content(self.dom, container_node, PseudoBox::After) {
             let pseudo_box = self.build_pseudo_box(container_node, PseudoBox::After, after);
             self.attach_child(container_box, pseudo_box);
         }
@@ -716,19 +713,15 @@ impl Builder<'_> {
         container_node: NodeId,
         root_style: ServoArc<ComputedValues>,
         marker: Option<String>,
-        before: Option<PseudoText>,
-        after: Option<PseudoText>,
     ) {
         self.tree.box_mut(container_box).kind = BoxKind::InlineRoot;
-        self.find_embedded_inline_boxes(container_box, container_node);
+        self.find_embedded_inline_boxes(container_box, container_node, None);
         self.ifc_sources.push((
             container_box,
             IfcSource::Element {
                 root: container_node,
                 root_style,
                 marker,
-                before,
-                after,
             },
         ));
     }
@@ -870,7 +863,12 @@ impl Builder<'_> {
     /// Builds a standalone box for a `::before`/`::after` pseudo-element.
     /// `dom_node` is the *owning* element with the pseudo tag set, so
     /// geometry APIs (which look up principal boxes only) never see it.
-    fn build_pseudo_box(&mut self, owner: NodeId, which: PseudoBox, pseudo: PseudoText) -> BoxId {
+    fn build_pseudo_box(
+        &mut self,
+        owner: NodeId,
+        which: PseudoBox,
+        pseudo: GeneratedContent,
+    ) -> BoxId {
         let mut layout_box =
             LayoutBox::new(BoxKind::Block, Some(owner), taffy_style_for(&pseudo.style));
         // Pseudo boxes use the block/IFC path below and never receive the
@@ -893,33 +891,6 @@ impl Builder<'_> {
             ));
         }
         box_id
-    }
-
-    /// The computed style and string `content` of a pseudo-element, if the
-    /// cascade produced one that generates a box (WP-J: string items only;
-    /// counters/attr()/quotes are Phase 6+).
-    fn pseudo_text(&self, node: NodeId, which: PseudoBox) -> Option<PseudoText> {
-        let pe = match which {
-            PseudoBox::Before => StyloPseudoElement::Before,
-            PseudoBox::After => StyloPseudoElement::After,
-            // A marker's content comes from `list-style-type`, not from the
-            // `content` cascade (see [`crate::marker`]).
-            PseudoBox::Marker => return None,
-        };
-        let style = self.dom.pseudo_style(node, &pe)?;
-        if style.get_display().inside() == DisplayInside::None {
-            return None;
-        }
-        let Content::Items(item_data) = &style.get_counters().content else {
-            return None;
-        };
-        let mut text = String::new();
-        for item in &item_data.items[..item_data.alt_start] {
-            if let ContentItem::String(s) = item {
-                text.push_str(s);
-            }
-        }
-        Some(PseudoText { style, text })
     }
 
     /// Wraps runs of inline-level children in anonymous blocks; other
@@ -991,7 +962,7 @@ impl Builder<'_> {
 
         for &item in &items {
             if self.dom.node(item).data().kind() == NodeKind::Element {
-                self.find_embedded_inline_boxes_for_node(anon_id, item);
+                self.find_embedded_inline_boxes_for_node(anon_id, item, None);
             }
         }
         self.ifc_sources.push((
@@ -1003,18 +974,30 @@ impl Builder<'_> {
         ));
     }
 
-    /// Walks the inline subtree under `node`, building boxes for atomic
+    /// Walks the inline subtree under `root`, building boxes for atomic
     /// inlines (and out-of-flow elements) that participate in `ifc_box`'s
     /// inline layout as `InlineBox` placeholders (blitz-dom
-    /// `find_inline_layout_embedded_boxes`).
-    fn find_embedded_inline_boxes(&mut self, ifc_box: BoxId, root: NodeId) {
-        let children = self.dom.flat_tree_children(root);
-        for child in children {
-            self.find_embedded_inline_boxes_for_node(ifc_box, child);
+    /// `find_inline_layout_embedded_boxes`). `positioned` is the innermost
+    /// positioned inline element around them.
+    fn find_embedded_inline_boxes(
+        &mut self,
+        ifc_box: BoxId,
+        root: NodeId,
+        positioned: Option<NodeId>,
+    ) {
+        self.embed_generated_box(ifc_box, root, PseudoBox::Before, positioned);
+        for child in self.dom.flat_tree_children(root) {
+            self.find_embedded_inline_boxes_for_node(ifc_box, child, positioned);
         }
+        self.embed_generated_box(ifc_box, root, PseudoBox::After, positioned);
     }
 
-    fn find_embedded_inline_boxes_for_node(&mut self, ifc_box: BoxId, node: NodeId) {
+    fn find_embedded_inline_boxes_for_node(
+        &mut self,
+        ifc_box: BoxId,
+        node: NodeId,
+        positioned: Option<NodeId>,
+    ) {
         match self.dom.node(node).data().kind() {
             NodeKind::Element => {}
             _ => return,
@@ -1023,30 +1006,54 @@ impl Builder<'_> {
             return;
         }
 
-        let display = self.display_of(node);
+        let (display, position, _) = flow_triple(self.primary_style(node).as_ref());
         match (display.outside(), display.inside()) {
             (DisplayOutside::None, DisplayInside::None) => {}
             (DisplayOutside::None, DisplayInside::Contents) => {
-                self.find_embedded_inline_boxes(ifc_box, node);
-            }
-            (DisplayOutside::Inline, DisplayInside::Flow) => {
-                if is_atomic_inline_tag(self.dom, node) {
-                    if let Some(child_box) = self.build_box(node) {
-                        self.attach_child(ifc_box, child_box);
-                    }
-                } else if self.tag_is(node, "br") {
-                    // No box; contributes a preserved "\n" during shaping.
-                } else {
-                    self.find_embedded_inline_boxes(ifc_box, node);
+                for child in self.dom.flat_tree_children(node) {
+                    self.find_embedded_inline_boxes_for_node(ifc_box, child, positioned);
                 }
             }
-            // Atomic inline (inline-block/-flex/-grid) or out-of-flow block.
+            (DisplayOutside::Inline, DisplayInside::Flow) if has_inline_content(self.dom, node) => {
+                let positioned = if position == Position::Static {
+                    positioned
+                } else {
+                    Some(node)
+                };
+                self.find_embedded_inline_boxes(ifc_box, node, positioned);
+            }
+            // No box; contributes a preserved "\n" during shaping.
+            (DisplayOutside::Inline, DisplayInside::Flow) if self.tag_is(node, "br") => {}
+            // Atomic inline (replaced, inline-block/-flex/-grid) or out-of-flow
+            // block.
             (_, _) => {
                 if let Some(child_box) = self.build_box(node) {
-                    self.attach_child(ifc_box, child_box);
+                    self.embed_box(ifc_box, child_box, positioned);
                 }
             }
         }
+    }
+
+    /// Builds the box of a pseudo-element that is not plain text in the line
+    /// (see [`GeneratedContent::is_text_run`]; those are pushed during shaping).
+    fn embed_generated_box(
+        &mut self,
+        ifc_box: BoxId,
+        owner: NodeId,
+        which: PseudoBox,
+        positioned: Option<NodeId>,
+    ) {
+        if let Some(content) = generated_content(self.dom, owner, which)
+            && !content.is_text_run()
+        {
+            let child_box = self.build_pseudo_box(owner, which, content);
+            self.embed_box(ifc_box, child_box, positioned);
+        }
+    }
+
+    fn embed_box(&mut self, ifc_box: BoxId, child_box: BoxId, positioned: Option<NodeId>) {
+        self.tree.box_mut(child_box).positioned_inline = positioned;
+        self.attach_child(ifc_box, child_box);
     }
 
     /// Builds the grid translation of a table (WP-M): collects cells into a
@@ -1213,6 +1220,17 @@ fn is_atomic_inline_tag(dom: &DomTree, node: NodeId) -> bool {
             "img" | "svg" | "canvas" | "input" | "textarea" | "button"
         )
     })
+}
+
+/// Whether an element that is inline by its style lays its children out in the
+/// line. Replaced elements, form controls and `<br>` do not, and generate no
+/// `::before`/`::after` in it either.
+fn has_inline_content(dom: &DomTree, node: NodeId) -> bool {
+    !is_atomic_inline_tag(dom, node)
+        && !dom
+            .node(node)
+            .as_element()
+            .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("br"))
 }
 
 /// The `(display, position, float)` a box-generating node contributes, using
@@ -1502,15 +1520,21 @@ fn build_ifc(
         }
     };
 
-    // Map from DOM node to the atomic inline boxes built in phase 1. A pseudo
-    // box (a marker) carries its *owner*'s node, so it must not be mistaken for
-    // that element's atomic inline box.
-    let boxes_by_node: HashMap<NodeId, BoxId> = tree
+    // The atomic inline and out-of-flow boxes built in phase 1. Keyed by the
+    // pseudo tag too: a pseudo box carries its *owner*'s node and must not be
+    // mistaken for that element's own.
+    let boxes: HashMap<InlineOwner, BoxId> = tree
         .box_(box_id)
         .children
         .iter()
-        .filter(|&&child| tree.box_(child).pseudo.is_none())
-        .filter_map(|&child| tree.box_(child).dom_node.map(|n| (n, child)))
+        .filter_map(|&child| {
+            let b = tree.box_(child);
+            let owner = InlineOwner {
+                node: b.dom_node?,
+                pseudo: b.pseudo,
+            };
+            Some((owner, child))
+        })
         .collect();
 
     let mut parley_style = text::style(root_brush, root_style);
@@ -1519,58 +1543,43 @@ fn build_ifc(
     parley_style.vertical_align = VerticalAlign::BASELINE;
     let root_line_height =
         text::resolve_line_height(parley_style.line_height, parley_style.font_size);
-    let text_transform = *root_style.get_text_transform() & TextTransform::CASE_TRANSFORMS;
+    let text_transform = *root_style.get_text_transform();
 
-    let mut contributors: Vec<NodeId> = Vec::new();
+    let mut walker = IfcWalker {
+        dom,
+        boxes: &boxes,
+        root_line_height,
+        contributors: Vec::new(),
+        generated: Vec::new(),
+        positioned_inlines: PositionedInlines::default(),
+        positioned: None,
+    };
     let (layout, ifc_text) = fonts.with_contexts(|font_cx, layout_cx| {
         // `white-space-collapse` travels in each span's style (the root's
         // included), so parley collapses across span boundaries itself.
         let mut builder = layout_cx.tree_builder(font_cx, 1.0, true, &parley_style);
 
-        let walk = |builder: &mut TreeBuilder<'_, TextBrush>, contributors: &mut Vec<NodeId>| {
-            let mut cx = IfcWalker {
-                dom,
-                boxes_by_node: &boxes_by_node,
-                contributors,
-                root_line_height,
-            };
-            match source {
-                IfcSource::Element {
-                    root,
-                    marker,
-                    before,
-                    after,
-                    ..
-                } => {
-                    // The inside marker leads the item's content, ahead of
-                    // `::before`. It shapes in the item's own (root) style — and
-                    // so carries the item's brush, which is exactly right: a hit
-                    // on the bullet resolves to the item, and the bullet paints
-                    // in the item's colour.
-                    if let Some(marker) = marker {
-                        builder.push_text(marker);
-                    }
-                    if let Some(pseudo) = before {
-                        push_pseudo_span(builder, pseudo, root_line_height);
-                    }
-                    for child in dom.flat_tree_children(*root) {
-                        cx.walk(builder, child, text_transform);
-                    }
-                    if let Some(pseudo) = after {
-                        push_pseudo_span(builder, pseudo, root_line_height);
-                    }
+        match source {
+            IfcSource::Element { root, marker, .. } => {
+                // The inside marker leads the item's content, ahead of
+                // `::before`. It shapes in the item's own (root) style — and
+                // so carries the item's brush, which is exactly right: a hit
+                // on the bullet resolves to the item, and the bullet paints
+                // in the item's colour.
+                if let Some(marker) = marker {
+                    builder.push_text(marker);
                 }
-                IfcSource::Anonymous { items, .. } => {
-                    for &item in items {
-                        cx.walk(builder, item, text_transform);
-                    }
-                }
-                IfcSource::PseudoContent { text, .. } => {
-                    builder.push_text(text);
+                walker.walk_content(&mut builder, *root, text_transform);
+            }
+            IfcSource::Anonymous { items, .. } => {
+                for &item in items {
+                    walker.walk(&mut builder, item, text_transform);
                 }
             }
-        };
-        walk(&mut builder, &mut contributors);
+            IfcSource::PseudoContent { text, .. } => {
+                builder.push_text(text);
+            }
+        }
 
         let mut layout = parley::Layout::default();
         let ifc_text = builder.build_into(&mut layout);
@@ -1580,61 +1589,120 @@ fn build_ifc(
     tree.box_mut(box_id).ifc = Some(Box::new(IfcData {
         layout,
         text: ifc_text,
-        contributors,
+        contributors: walker.contributors,
+        generated: walker.generated,
+        positioned_inlines: walker.positioned_inlines,
     }));
 }
 
-/// `text-transform: capitalize`: uppercases the first letter unit of each
-/// word (v1: a word starts after any non-alphanumeric character; words split
-/// across text nodes are not tracked).
-fn capitalize_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut at_word_start = true;
-    for ch in input.chars() {
-        if ch.is_alphanumeric() {
-            if at_word_start {
-                out.extend(ch.to_uppercase());
-            } else {
-                out.push(ch);
-            }
-            at_word_start = false;
-        } else {
-            at_word_start = true;
-            out.push(ch);
-        }
-    }
-    out
-}
-
-/// Pushes a `::before`/`::after` text span into the IFC being built. The
-/// brush stays `None` (default), so geometry queries never attribute these
-/// runs to a DOM node.
-fn push_pseudo_span(
-    builder: &mut TreeBuilder<'_, TextBrush>,
-    pseudo: &PseudoText,
-    root_line_height: f32,
-) {
-    if pseudo.text.is_empty() {
-        return;
-    }
-    let mut span_style = text::style(TextBrush::default(), &pseudo.style);
-    let font_size = span_style.font_size;
-    span_style.line_height = text::parley::LineHeight::Absolute(
-        text::resolve_line_height(span_style.line_height, font_size).max(root_line_height),
-    );
-    builder.push_style_span(span_style);
-    builder.push_text(&pseudo.text);
-    builder.pop_style_span();
-}
-
+/// Feeds the content of one IFC to parley, collecting what the later passes
+/// need to know about where it came from (see [`IfcData`]).
 struct IfcWalker<'a> {
     dom: &'a DomTree,
-    boxes_by_node: &'a HashMap<NodeId, BoxId>,
-    contributors: &'a mut Vec<NodeId>,
+    boxes: &'a HashMap<InlineOwner, BoxId>,
     root_line_height: f32,
+    contributors: Vec<NodeId>,
+    generated: Vec<InlineOwner>,
+    positioned_inlines: PositionedInlines,
+    /// The innermost positioned inline element around the current node.
+    positioned: Option<usize>,
 }
 
 impl IfcWalker<'_> {
+    /// The content of an element laid out in this IFC: its children between its
+    /// `::before` and `::after`.
+    fn walk_content(
+        &mut self,
+        builder: &mut TreeBuilder<'_, TextBrush>,
+        element: NodeId,
+        text_transform: TextTransform,
+    ) {
+        self.push_generated(builder, element, PseudoBox::Before);
+        for child in self.dom.flat_tree_children(element) {
+            self.walk(builder, child, text_transform);
+        }
+        self.push_generated(builder, element, PseudoBox::After);
+    }
+
+    /// Pushes what a pseudo-element of `node` contributes to the line: a span of
+    /// text, or the placeholder of the box built for it.
+    fn push_generated(
+        &mut self,
+        builder: &mut TreeBuilder<'_, TextBrush>,
+        node: NodeId,
+        which: PseudoBox,
+    ) {
+        let Some(content) = generated_content(self.dom, node, which) else {
+            return;
+        };
+        let owner = InlineOwner {
+            node,
+            pseudo: Some(which),
+        };
+        if !content.is_text_run() {
+            self.push_box(builder, owner, Some(&content.style));
+        } else if !content.text.is_empty() {
+            self.push_span(builder, TextBrush::from_pseudo(node, which), &content.style);
+            builder.push_text(&content.text);
+            builder.pop_style_span();
+            self.generated.push(owner);
+        }
+    }
+
+    /// Opens the span of an inline element or a pseudo-element.
+    fn push_span(
+        &self,
+        builder: &mut TreeBuilder<'_, TextBrush>,
+        brush: TextBrush,
+        style: &ComputedValues,
+    ) {
+        let mut span_style = text::style(brush, style);
+        // Floor the span's line-height by the inline context's (CSS 2.1
+        // §10.8.1).
+        let font_size = span_style.font_size;
+        span_style.line_height = text::parley::LineHeight::Absolute(
+            text::resolve_line_height(span_style.line_height, font_size).max(self.root_line_height),
+        );
+        builder.push_style_span(span_style);
+    }
+
+    /// Pushes the placeholder of a box built in phase 1.
+    fn push_box(
+        &self,
+        builder: &mut TreeBuilder<'_, TextBrush>,
+        owner: InlineOwner,
+        style: Option<&ServoArc<ComputedValues>>,
+    ) {
+        let Some(&child_box) = self.boxes.get(&owner) else {
+            return;
+        };
+        let (_, position, float) = flow_triple(style);
+        let kind = if position.is_absolutely_positioned() {
+            InlineBoxKind::OutOfFlow
+        } else if float != Float::None {
+            InlineBoxKind::CustomOutOfFlow
+        } else {
+            InlineBoxKind::InFlow
+        };
+        builder.push_inline_box(InlineBox {
+            id: u64::from(child_box.0),
+            kind,
+            // Overridden by push_inline_box
+            index: 0,
+            // Width and height are set during layout
+            width: 0.0,
+            height: 0.0,
+            // v1 aligns every atomic inline by its
+            // bottom margin edge (`None`): an
+            // inline-block's own last-line baseline is
+            // not reported yet.
+            baseline: None,
+            vertical_align: style
+                .map(|s| text::vertical_align(s, text::style_line_height(s)))
+                .unwrap_or_default(),
+        });
+    }
+
     fn walk(
         &mut self,
         builder: &mut TreeBuilder<'_, TextBrush>,
@@ -1645,13 +1713,7 @@ impl IfcWalker<'_> {
             // A CDATASection is a Text node; it can reach the page's box tree
             // by being adopted out of an XML document.
             NodeData::Text(content) | NodeData::CdataSection(content) => {
-                // TODO: optimize case transforms to be non-allocating
-                match parent_text_transform {
-                    TextTransform::UPPERCASE => builder.push_text(&content.to_uppercase()),
-                    TextTransform::LOWERCASE => builder.push_text(&content.to_lowercase()),
-                    TextTransform::CAPITALIZE => builder.push_text(&capitalize_text(content)),
-                    _ => builder.push_text(content),
-                }
+                builder.push_text(&text::transform_case(content, parent_text_transform));
             }
             NodeData::Element(el) => {
                 if el.is_html_element()
@@ -1664,17 +1726,10 @@ impl IfcWalker<'_> {
                 let style = self.dom.primary_style(node);
                 let text_transform = style
                     .as_ref()
-                    .map(|s| *s.get_text_transform() & TextTransform::CASE_TRANSFORMS)
+                    .map(|s| *s.get_text_transform())
                     .unwrap_or(TextTransform::NONE);
 
-                let (display, position, float) = flow_triple(style.as_ref());
-                let box_kind = if position.is_absolutely_positioned() {
-                    InlineBoxKind::OutOfFlow
-                } else if float != Float::None {
-                    InlineBoxKind::CustomOutOfFlow
-                } else {
-                    InlineBoxKind::InFlow
-                };
+                let (display, position, _) = flow_triple(style.as_ref());
 
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {}
@@ -1709,26 +1764,23 @@ impl IfcWalker<'_> {
                             builder.push_text("\n");
                             builder.pop_style_span();
                         } else {
-                            let mut span_style = style
-                                .as_ref()
-                                .map(|s| text::style(TextBrush::from_node(node), s))
-                                .unwrap_or_default();
-
-                            // Floor the span's line-height by the inline
-                            // context's (CSS 2.1 §10.8.1).
-                            let font_size = span_style.font_size;
-                            span_style.line_height = text::parley::LineHeight::Absolute(
-                                text::resolve_line_height(span_style.line_height, font_size)
-                                    .max(self.root_line_height),
-                            );
-
-                            builder.push_style_span(span_style);
+                            match &style {
+                                Some(style) => {
+                                    self.push_span(builder, TextBrush::from_node(node), style);
+                                }
+                                None => builder.push_style_span(Default::default()),
+                            }
                             self.contributors.push(node);
 
-                            let children = self.dom.flat_tree_children(node);
-                            for child in children {
-                                self.walk(builder, child, text_transform);
+                            let around = self.positioned;
+                            if position != Position::Static {
+                                self.positioned = Some(self.positioned_inlines.push(node, around));
                             }
+                            if let Some(entry) = self.positioned {
+                                self.positioned_inlines.note_member(node, entry);
+                            }
+                            self.walk_content(builder, node, text_transform);
+                            self.positioned = around;
 
                             builder.pop_style_span();
                         }
@@ -1737,29 +1789,8 @@ impl IfcWalker<'_> {
                     // out-of-flow elements: placeholder referencing the box
                     // built in phase 1.
                     (_, _) => {
-                        if let Some(&child_box) = self.boxes_by_node.get(&node) {
-                            builder.push_inline_box(InlineBox {
-                                id: u64::from(child_box.0),
-                                kind: box_kind,
-                                // Overridden by push_inline_box
-                                index: 0,
-                                // Width and height are set during layout
-                                width: 0.0,
-                                height: 0.0,
-                                // v1 aligns every atomic inline by its
-                                // bottom margin edge (`None`): an
-                                // inline-block's own last-line baseline is
-                                // not reported yet.
-                                baseline: None,
-                                vertical_align: style
-                                    .as_ref()
-                                    .map(|s| {
-                                        let lh = text::style_line_height(s);
-                                        text::vertical_align(s, lh)
-                                    })
-                                    .unwrap_or_default(),
-                            });
-                        }
+                        let owner = InlineOwner { node, pseudo: None };
+                        self.push_box(builder, owner, style.as_ref());
                     }
                 }
             }

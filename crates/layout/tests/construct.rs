@@ -3,7 +3,7 @@
 use oxidepage_dom::select::enter_active_tree;
 use oxidepage_dom::{DomTree, NodeId, ParseOptions, parse_document};
 use oxidepage_layout::construct::build_layout_tree;
-use oxidepage_layout::{BoxKind, FontSystem, LayoutTree, ReplacedContent};
+use oxidepage_layout::{BoxKind, FontSystem, LayoutTree, PseudoBox, ReplacedContent};
 use oxidepage_style::{StyleEngine, Viewport};
 
 fn parse(html: &str) -> DomTree {
@@ -237,12 +237,10 @@ fn hidden_input_generates_no_box() {
     assert!(tree.box_for_node(input).is_none());
 }
 
-#[test]
-fn before_pseudo_in_inline_context_prepends_text() {
-    let mut dom = parse(
-        "<style>#d::before { content: 'AB' } #d::after { content: 'YZ' }</style>\
-         <div id=d>mid</div>",
-    );
+/// [`layout`], with the document's one `<style>` applied: pseudo-elements have no
+/// other way to get one.
+fn layout_styled(html: &str) -> (DomTree, LayoutTree) {
+    let mut dom = parse(html);
     let mut engine = StyleEngine::new(&dom, Viewport::default());
     let style_el = find_element(&dom, "style");
     let css = dom.text_content(style_el);
@@ -260,52 +258,139 @@ fn before_pseudo_in_inline_context_prepends_text() {
             &oxidepage_layout::ImageStore::default(),
         )
     };
+    (dom, tree)
+}
 
+/// The text of the lines of the first `<div>`.
+fn line_text<'a>(dom: &DomTree, tree: &'a LayoutTree) -> &'a str {
+    let div = tree.box_for_node(find_element(dom, "div")).unwrap();
+    &tree.box_(div).ifc.as_ref().unwrap().text
+}
+
+#[test]
+fn before_pseudo_in_inline_context_prepends_text() {
+    let (dom, tree) = layout_styled(
+        "<style>#d::before { content: 'AB' } #d::after { content: 'YZ' }</style>\
+         <div id=d>mid</div>",
+    );
     let div = tree.box_for_node(find_element(&dom, "div")).unwrap();
-    let div_box = tree.box_(div);
-    assert_eq!(div_box.kind, BoxKind::InlineRoot);
-    assert_eq!(div_box.ifc.as_ref().unwrap().text, "ABmidYZ");
+    assert_eq!(tree.box_(div).kind, BoxKind::InlineRoot);
+    assert_eq!(line_text(&dom, &tree), "ABmidYZ");
+}
+
+#[test]
+fn an_inline_element_generates_content_around_its_own() {
+    let (dom, tree) = layout_styled(
+        "<style>b::before { content: 'X' } b::after { content: 'Y' } \
+         i::before { content: '1' '2' }</style>\
+         <div>a<b>b<i>c</i>d</b>e<b></b></div>",
+    );
+    assert_eq!(line_text(&dom, &tree), "aXb12cdYeXY");
+}
+
+#[test]
+fn generated_text_takes_its_own_text_transform() {
+    let (dom, tree) = layout_styled(
+        "<style>b::before { content: 'ab'; text-transform: uppercase } \
+         i { text-transform: uppercase } i::before { content: 'cd'; text-transform: none } \
+         i::after { content: 'ef' }</style><div><b>x</b><i>y</i></div>",
+    );
+    assert_eq!(line_text(&dom, &tree), "ABxcdYEF");
+}
+
+#[test]
+fn elements_without_inline_content_generate_none() {
+    // Nothing to put it in: a line break, replaced elements, a hidden element.
+    let (dom, tree) = layout_styled(
+        "<style>br::before, img::after, input::before, .off::before { content: 'X' } \
+         .none::before { content: none } .gone::before { content: 'X'; display: none }</style>\
+         <div>a<br>b<img width=5 height=5><input type=hidden><span class=off \
+         style='display: none'>c</span><span class=none>d</span><span class=gone>e</span></div>",
+    );
+    assert_eq!(line_text(&dom, &tree), "a\nbde");
+    let div = tree.box_for_node(find_element(&dom, "div")).unwrap();
+    assert_eq!(tree.box_(div).children.len(), 1, "the image alone");
+}
+
+#[test]
+fn boxed_generated_content_is_placed_in_the_line_of_its_element() {
+    // An atomic inline is the same thing of the block holding the line; out of
+    // the flow, a block's own pseudo-element is a block beside it.
+    for (owner, styles) in [
+        (
+            "span",
+            &[
+                "display: inline-block",
+                "display: inline-flex",
+                "position: absolute",
+                "float: left",
+            ][..],
+        ),
+        ("div", &["display: inline-block", "display: inline-flex"]),
+    ] {
+        for style in styles {
+            let (dom, tree) = layout_styled(&format!(
+                "<style>{owner}::before {{ content: 'P'; {style} }}</style>\
+                 <div>a<span>b</span></div>"
+            ));
+            assert_eq!(line_text(&dom, &tree), "ab", "{owner}, {style}");
+            let div = tree.box_for_node(find_element(&dom, "div")).unwrap();
+            let [child] = tree.box_(div).children[..] else {
+                panic!("{owner}, {style}: one box, for the pseudo-element");
+            };
+            let child = tree.box_(child);
+            assert_eq!(child.pseudo, Some(PseudoBox::Before));
+            assert_eq!(child.dom_node, Some(find_element(&dom, owner)));
+            // Placed by the line, not merely attached to its box.
+            let placed = tree
+                .box_(div)
+                .ifc
+                .as_ref()
+                .unwrap()
+                .layout
+                .inline_boxes()
+                .len();
+            assert_eq!(placed, 1, "{owner}, {style}");
+        }
+    }
+}
+
+#[test]
+fn block_level_generated_content_breaks_the_line() {
+    let (dom, tree) = layout_styled(
+        "<style>span::before { content: 'P'; display: block }</style><div>a<span>b</span></div>",
+    );
+    let span = tree.box_for_node(find_element(&dom, "span"));
+    let span = tree.box_(span.expect("a box of its own, being split by a block"));
+    let texts: Vec<_> = span
+        .children
+        .iter()
+        .map(|&child| {
+            let child = tree.box_(child);
+            (child.pseudo, &*child.ifc.as_ref().unwrap().text)
+        })
+        .collect();
+    assert_eq!(texts, [(Some(PseudoBox::Before), "P"), (None, "b")]);
 }
 
 #[test]
 fn pseudo_boxes_flank_block_children() {
-    let mut dom = parse(
+    let (dom, tree) = layout_styled(
         "<style>#c::before { content: 'B' } #c::after { content: 'A' }</style>\
          <div id=c><p>block</p></div>",
     );
-    let mut engine = StyleEngine::new(&dom, Viewport::default());
-    let style_el = find_element(&dom, "style");
-    let css = dom.text_content(style_el);
-    let sheet = engine.make_stylesheet(&css, dom.url_extra_data());
-    engine.add_sheet_for_node(&dom, style_el, sheet);
-    engine.resolve_styles(&mut dom);
-    let mut fonts = FontSystem::new();
-    let tree = {
-        let _scope = enter_active_tree(&dom);
-        build_layout_tree(
-            &dom,
-            &engine,
-            &mut fonts,
-            Viewport::default(),
-            &oxidepage_layout::ImageStore::default(),
-        )
-    };
-
     let container = find_element(&dom, "div");
     let c_box_id = tree.box_for_node(container).unwrap();
     let c_box = tree.box_(c_box_id);
     assert_eq!(c_box.children.len(), 3);
 
     let before = tree.box_(c_box.children[0]);
-    assert_eq!(
-        before.pseudo,
-        Some(oxidepage_layout::tree::PseudoBox::Before)
-    );
+    assert_eq!(before.pseudo, Some(PseudoBox::Before));
     assert_eq!(before.dom_node, Some(container));
     assert_eq!(before.ifc.as_ref().unwrap().text, "B");
 
     let after = tree.box_(c_box.children[2]);
-    assert_eq!(after.pseudo, Some(oxidepage_layout::tree::PseudoBox::After));
+    assert_eq!(after.pseudo, Some(PseudoBox::After));
     assert_eq!(after.ifc.as_ref().unwrap().text, "A");
 
     // Pseudo boxes must not shadow the owner's principal box in the map.

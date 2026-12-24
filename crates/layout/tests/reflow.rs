@@ -1459,3 +1459,113 @@ fn table_columns_take_the_width_of_their_own_text() {
     );
     assert_eq!((first.2, table.2), (70.0, 100.0));
 }
+
+/// The border box of `#abs` in 10px Ahem, 10px lines.
+fn abs_in(body: &str) -> (f32, f32, f32, f32) {
+    abs_and_cb(&format!("{body}<p id=cb></p>"))[0]
+}
+
+/// An absolute bar along the bottom of its containing block.
+const BAR: &str = "<i id=abs style='position: absolute; left: 0; bottom: 0; width: 100%; \
+                   height: 2px'></i>";
+
+#[test]
+fn an_absolute_box_resolves_against_a_positioned_inline_element() {
+    assert_eq!(
+        abs_in(&format!(
+            "<div style='width: 200px; padding: 5px'>XX<span style='position: relative'>XXXX{BAR}\
+             </span>X</div>"
+        )),
+        (25.0, 13.0, 40.0, 2.0)
+    );
+    // Through anything between them that is no containing block itself…
+    assert_eq!(
+        abs_in(&format!(
+            "<div style='width: 200px'>XX<span style='position: relative'>X<b>X<u \
+             style='display: inline-block; vertical-align: top'>XX{BAR}</u></b></span>X</div>"
+        )),
+        (20.0, 8.0, 40.0, 2.0)
+    );
+    // …and no further than the nearest one that is.
+    assert_eq!(
+        abs_in(&format!(
+            "<div style='width: 200px'>XX<span style='position: relative'>X<b \
+             style='position: relative'>XX{BAR}</b>X</span>X</div>"
+        )),
+        (30.0, 8.0, 20.0, 2.0)
+    );
+    assert_eq!(
+        abs_in(&format!(
+            "<div style='width: 200px'>XX<span style='position: relative'>X<u \
+             style='display: inline-block; position: relative'>XX{BAR}</u>X</span>X</div>"
+        )),
+        (30.0, 8.0, 20.0, 2.0)
+    );
+}
+
+#[test]
+fn a_wrapped_inline_element_contains_from_its_first_line_to_its_last() {
+    // Lines: "XX XXX", "XX XX", "XXX" — starting at 30, ending at 30 again.
+    assert_eq!(
+        abs_in(
+            "<div style='width: 60px'>XX <span style='position: relative'>XXX XX XX XXX\
+             <i id=abs style='position: absolute; left: 0; top: 0; width: 5px; bottom: 0'></i>\
+             </span></div>"
+        ),
+        (30.0, 0.0, 5.0, 30.0)
+    );
+    // An end left of the start is no width at all, not a negative one.
+    assert_eq!(
+        abs_in(&format!(
+            "<div style='width: 60px'>XXXX <span style='position: relative'>X XXX{BAR}\
+             </span></div>"
+        )),
+        (50.0, 18.0, 0.0, 2.0)
+    );
+}
+
+#[test]
+fn an_empty_inline_element_contains_where_it_stands() {
+    assert_eq!(
+        abs_in(
+            "<div style='width: 200px'>XX<span style='position: relative'><i id=abs \
+             style='position: absolute; left: 3px; top: 1px; width: 5px; height: 5px'></i></span>\
+             X</div>"
+        ),
+        (23.0, 1.0, 5.0, 5.0)
+    );
+}
+
+#[test]
+fn a_fixed_box_ignores_a_positioned_inline_element() {
+    assert_eq!(
+        abs_in(
+            "<div style='width: 200px'>XX<span style='position: relative'>XX<i id=abs \
+             style='position: fixed; left: 1px; top: 2px; width: 5px; height: 5px'></i></span></div>"
+        ),
+        (1.0, 2.0, 5.0, 5.0)
+    );
+}
+
+#[test]
+fn an_inline_containing_block_follows_its_text_through_a_patch() {
+    let (mut dom, mut style, mut layout) = setup(&format!(
+        "<body style='margin: 0; font: 10px/1 Ahem'><div id=d style='width: 200px'>XX <span \
+         style='position: relative'>XXXX{BAR}</span></div></body>"
+    ));
+    let abs = find_by_id(&dom, "abs");
+    let rect = |layout: &LayoutEngine| {
+        let r = layout.border_box(abs).unwrap();
+        (r.origin.x, r.origin.y, r.size.width)
+    };
+    assert_eq!(rect(&layout), (30.0, 8.0, 40.0));
+
+    // Narrower: the span wraps onto a line of its own.
+    let d = find_by_id(&dom, "d");
+    set_style_attr(&mut dom, d, "width: 50px");
+    layout
+        .reflow(&mut dom, &mut style)
+        .expect("layout completes");
+    assert_eq!(layout.reflow_counts(), (1, 1), "patch path must be taken");
+    assert_eq!(rect(&layout), (0.0, 18.0, 40.0));
+}

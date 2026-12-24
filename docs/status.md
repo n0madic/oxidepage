@@ -115,8 +115,9 @@ v1 limits.
   parley inline formatting contexts (shaping + line breaking, atomic inlines,
   `<br>`, `text-transform`, all four `white-space-collapse` modes collapsed
   across span boundaries, CSS line-box sizing and `vertical-align` via
-  parley 0.12, ADR-0040), `::before`/`::after`
-  boxes with string `content`, tables laid out as CSS grid (col/rowspan), and
+  parley 0.12, ADR-0040), `::before`/`::after` with string `content` on block
+  and inline elements alike (in the line as text or an atomic inline, out of it,
+  or as a block that breaks it), tables laid out as CSS grid (col/rowspan), and
   scrollable overflow with real, clamped scroll offsets (`scroll` events
   dispatched as tasks). The whole CSSOM-View geometry surface is scripted:
   `getBoundingClientRect`/`getClientRects` (per-line rects for inline
@@ -148,8 +149,13 @@ v1 limits.
   overflows a narrower container, as in browsers, rather than shrinking to fit
   it. `display: grid-lanes`, `flex-wrap: balance`, `subgrid`, anchor positioning
   and vertical writing modes are not implemented; `align-content` has no effect
-  on a block container that holds only inline content, and `::before`/`::after`
-  generate no box on an inline element. What bounds the *pass* is a
+  on a block container that holds only inline content. An absolutely positioned
+  box resolves against a positioned *inline* element from the start of its first
+  line to the end of its last, but `offsetParent` still skips that element. Of
+  generated content, `counter()`, `open-quote`/`close-quote` (so `<q>` has no
+  marks) and images are not implemented, a `display: contents` element generates
+  none, and an inline-level pseudo-element of a block container that also holds
+  blocks takes a line of its own. What bounds the *pass* is a
   **layout deadline** (ADR-0037): 10 s of wall clock, armed once per flush and
   again by `reflow` itself for the geometry reads script triggers, polled on a
   stride from taffy's compute funnel and from the crate's own loops
@@ -308,7 +314,8 @@ v1 limits.
   absolutely positioned boxes are laid out against their real containing block
   (nearest positioned ancestor, viewport for `fixed`) while still *painting* in
   DOM/stacking order; text in a positioned inline element paints above positioned
-  siblings; inline `<svg>` renders as a replaced element built from its own markup,
+  siblings, and a positioned box among text goes below or above it by its
+  `z-index`; inline `<svg>` renders as a replaced element built from its own markup,
   kept as vector source and rasterized into the device size it paints at (so an
   icon at 10× its `viewBox`, or a logo at `dpr: 2`, stays sharp) with
   `currentColor` resolved from the element's computed `color`; SVG/WebP decoding is

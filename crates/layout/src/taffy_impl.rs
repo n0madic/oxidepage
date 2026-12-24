@@ -291,7 +291,9 @@ impl LayoutTree {
                 // table's content origin.
                 if inputs.run_mode == RunMode::PerformLayout {
                     let content_origin = self.content_origin(node_id, inputs.parent_size.width);
-                    self.push_out_of_flow_children(node_id, &mut output, |_| content_origin);
+                    for candidate in self.out_of_flow_children(node_id, |_| content_origin) {
+                        output.oof_candidates.push(candidate);
+                    }
                 }
 
                 output
@@ -341,31 +343,29 @@ impl LayoutTree {
         }
     }
 
-    /// Hands a box's out-of-flow children to taffy's positioning pass, for the
-    /// two layouts of ours (inline and table) taffy does not walk itself.
-    /// `static_position` places the child's margin box, in the box's own
+    /// A box's out-of-flow children as candidates for taffy's positioning pass,
+    /// for the two layouts of ours (inline and table) taffy does not walk
+    /// itself. `static_position` places the child's margin box, in the box's own
     /// border-box space.
-    pub(crate) fn push_out_of_flow_children(
+    pub(crate) fn out_of_flow_children(
         &self,
         node_id: NodeId,
-        output: &mut LayoutOutput,
         static_position: impl Fn(BoxId) -> Point<f32>,
-    ) {
+    ) -> Vec<OofCandidate> {
         let children = &self.layout_box_from_taffy(node_id).children;
-        for (order, &child) in children.iter().enumerate() {
-            let position = self.box_(child).style.position;
-            if position != Position::Absolute {
-                continue;
-            }
-            output.oof_candidates.push(OofCandidate {
+        children
+            .iter()
+            .enumerate()
+            .filter(|&(_, &child)| self.box_(child).style.position == Position::Absolute)
+            .map(|(order, &child)| OofCandidate {
                 node: child.into(),
                 order: order as u32,
-                position,
+                position: Position::Absolute,
                 static_position: static_position(child).map(|offset| {
                     taffy::AxisStaticPosition::from_edge(offset, taffy::AxisStaticEdge::Start)
                 }),
-            });
-        }
+            })
+            .collect()
     }
 }
 

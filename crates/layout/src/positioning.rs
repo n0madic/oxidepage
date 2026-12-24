@@ -22,9 +22,152 @@
 //! origin of the parent it was built under, on each axis whose insets are both
 //! `auto`.
 
+//!
+//! The containing block can also be an *inline* element (`position: relative` on
+//! an `<a>`, with an `absolute` underline inside), which has no box in this tree.
+//! Such a box goes under the one holding the element's lines, tagged with a
+//! [`ContainingInline`], and is laid out against the area the element covers in
+//! them, once they are broken (`crate::inline`).
+
+use std::collections::HashMap;
+
+use oxidepage_base::{NodeId, Rect};
 use taffy::Position;
 
-use crate::tree::{BoxId, LayoutTree};
+use crate::geometry::inline_item_rect;
+use crate::tree::{BoxId, LayoutTree, TextBrush};
+
+/// The inline element an out-of-flow box resolves against.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContainingInline {
+    pub node: NodeId,
+    /// What the element covers, relative to the border box of the box holding
+    /// its lines. Filled by the layout pass.
+    pub area: Rect,
+}
+
+/// The positioned inline elements of one inline formatting context.
+#[derive(Default)]
+pub(crate) struct PositionedInlines {
+    /// Each with the index of the one around it. In document order, so an outer
+    /// one precedes everything it contains.
+    entries: Vec<(NodeId, Option<usize>)>,
+    /// The innermost entry at or around each inline element that has one.
+    innermost: HashMap<NodeId, usize>,
+}
+
+impl PositionedInlines {
+    /// Records a positioned inline element inside the entry `around`.
+    pub(crate) fn push(&mut self, node: NodeId, around: Option<usize>) -> usize {
+        self.entries.push((node, around));
+        self.entries.len() - 1
+    }
+
+    /// Records that the inline element `node` is, or is inside, `entry`.
+    pub(crate) fn note_member(&mut self, node: NodeId, entry: usize) {
+        self.innermost.insert(node, entry);
+    }
+
+    /// The area each entry covers once the lines are broken, relative to the
+    /// content box: from the start of its first fragment to the end of its last
+    /// (CSS 2.1 §10.1). One pass over the items, whatever the nesting.
+    pub(crate) fn areas(
+        &self,
+        tree: &LayoutTree,
+        layout: &parley::Layout<TextBrush>,
+    ) -> HashMap<NodeId, Rect> {
+        let mut covered: Vec<Option<Fragments>> = vec![None; self.entries.len()];
+        // Where an out-of-flow box sits in the text: all there is to go by for
+        // an element that holds nothing else.
+        let mut anchors: Vec<Option<Fragments>> = vec![None; self.entries.len()];
+        for (index, line) in layout.lines().enumerate() {
+            let metrics = line.metrics();
+            for item in line.items() {
+                let (owner, out_of_flow) = match &item {
+                    parley::PositionedLayoutItem::GlyphRun(run) => {
+                        (run.style().brush.node(), false)
+                    }
+                    parley::PositionedLayoutItem::InlineBox(ibox) => {
+                        let b = tree.box_(BoxId::from(taffy::NodeId::from(ibox.id)));
+                        (b.positioned_inline, b.style.position == Position::Absolute)
+                    }
+                };
+                let Some(&entry) = owner.and_then(|node| self.innermost.get(&node)) else {
+                    continue;
+                };
+                let mut rect = inline_item_rect(metrics, &item);
+                let fragments = if out_of_flow {
+                    rect.origin.y = metrics.content_block_min_coord;
+                    rect.size.height =
+                        metrics.content_block_max_coord - metrics.content_block_min_coord;
+                    &mut anchors[entry]
+                } else {
+                    &mut covered[entry]
+                };
+                Fragments::add(fragments, Fragments::one(index, rect));
+            }
+        }
+        for fragments in [&mut covered, &mut anchors] {
+            for index in (0..self.entries.len()).rev() {
+                if let (_, Some(around)) = self.entries[index]
+                    && let Some(inner) = fragments[index]
+                {
+                    Fragments::add(&mut fragments[around], inner);
+                }
+            }
+        }
+        self.entries
+            .iter()
+            .zip(covered.into_iter().zip(anchors))
+            .filter_map(|(&(node, _), (covered, anchor))| Some((node, covered.or(anchor)?.area())))
+            .collect()
+    }
+}
+
+/// The first and last line an inline element is on, and what it covers of each.
+#[derive(Clone, Copy)]
+struct Fragments {
+    first: (usize, Rect),
+    last: (usize, Rect),
+}
+
+impl Fragments {
+    fn one(line: usize, rect: Rect) -> Self {
+        Self {
+            first: (line, rect),
+            last: (line, rect),
+        }
+    }
+
+    fn add(into: &mut Option<Self>, other: Self) {
+        let Some(this) = into else {
+            *into = Some(other);
+            return;
+        };
+        let join = |a: (usize, Rect), b: (usize, Rect), b_wins: bool| {
+            if a.0 == b.0 {
+                (a.0, a.1.union(&b.1))
+            } else if b_wins {
+                b
+            } else {
+                a
+            }
+        };
+        this.first = join(this.first, other.first, other.first.0 < this.first.0);
+        this.last = join(this.last, other.last, other.last.0 > this.last.0);
+    }
+
+    fn area(&self) -> Rect {
+        let (start, end) = (self.first.1, self.last.1);
+        Rect::from_xywh(
+            start.min_x(),
+            start.min_y(),
+            // An element that wraps can end left of where it starts.
+            (end.max_x() - start.min_x()).max(0.0),
+            (end.max_y() - start.min_y()).max(0.0),
+        )
+    }
+}
 
 /// Whether `box_id` establishes the containing block an out-of-flow box with
 /// the given positioning scheme resolves against. An `absolute` box is
@@ -63,17 +206,22 @@ fn establishes_containing_block(tree: &LayoutTree, box_id: BoxId, fixed: bool) -
 
 /// The containing block for an out-of-flow box: the nearest ancestor that
 /// establishes one for its positioning scheme (see
-/// [`establishes_containing_block`]), falling back to the root (viewport).
-fn containing_block(tree: &LayoutTree, box_id: BoxId, root: BoxId) -> BoxId {
+/// [`establishes_containing_block`]), falling back to the root (viewport). When
+/// that is an inline element, it is named beside the box holding its lines.
+fn containing_block(tree: &LayoutTree, box_id: BoxId, root: BoxId) -> (BoxId, Option<NodeId>) {
     let fixed = tree.box_(box_id).position == style::computed_values::position::T::Fixed;
-    let mut ancestor = tree.box_(box_id).parent;
-    while let Some(current) = ancestor {
-        if current == root || establishes_containing_block(tree, current, fixed) {
-            return current;
+    let mut current = box_id;
+    while let Some(ancestor) = tree.box_(current).parent {
+        let inline = tree.box_(current).positioned_inline;
+        if !fixed && inline.is_some() {
+            return (ancestor, inline);
         }
-        ancestor = tree.box_(current).parent;
+        if ancestor == root || establishes_containing_block(tree, ancestor, fixed) {
+            return (ancestor, None);
+        }
+        current = ancestor;
     }
-    root
+    (root, None)
 }
 
 /// Re-parents every out-of-flow box onto its CSS containing block. Runs once
@@ -99,7 +247,11 @@ pub(crate) fn hoist_out_of_flow(tree: &mut LayoutTree) {
         let Some(parent) = tree.box_(box_id).parent else {
             continue;
         };
-        let target = containing_block(tree, box_id, root);
+        let (target, inline) = containing_block(tree, box_id, root);
+        tree.box_mut(box_id).containing_inline = inline.map(|node| ContainingInline {
+            node,
+            area: Rect::default(),
+        });
         if target == parent {
             continue;
         }

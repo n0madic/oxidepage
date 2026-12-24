@@ -948,3 +948,63 @@ fn resize_observer_reports_the_untransformed_border_box() {
         "…while the visual rect is doubled"
     );
 }
+
+/// An inline element has no box, so what it generates and what it contains hang
+/// off the line it is in. Changing either restyles the element alone; the result
+/// has to be what the same markup gives when laid out from scratch.
+#[test]
+fn restyling_an_inline_element_updates_its_pseudo_elements_and_what_it_contains() {
+    let page = load_html_page(
+        "<!DOCTYPE html><style>
+             body { margin: 0; font: 10px/10px Ahem }
+             .text::before { content: 'XX' }
+             .box::before { content: ''; display: inline-block; width: 30px; height: 10px }
+             i { position: absolute; right: 0; top: 0; width: 5px; height: 5px }
+         </style>
+         <div id=line>XX<span id=s>XXX<i id=abs></i></span>X</div>
+         <script>
+             const rect = (id) => {
+                 const r = document.getElementById(id).getBoundingClientRect();
+                 return [r.x, r.width].join();
+             };
+             const step = (change) => {
+                 change(document.getElementById('s'));
+                 const patched = rect('s') + ' ' + rect('abs');
+                 const line = document.getElementById('line');
+                 const copy = line.cloneNode(true);
+                 line.replaceWith(copy);
+                 const fresh = rect('s') + ' ' + rect('abs');
+                 return patched === fresh ? patched : patched + ' but ' + fresh;
+             };
+         </script>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    for (change, expected) in [
+        ("s.style.position = 'relative'", "20,30 45,5"),
+        ("s.className = 'text'", "20,50 65,5"),
+        ("s.className = 'box'", "20,60 75,5"),
+        ("s.className = ''", "20,30 45,5"),
+        ("s.style.position = ''", "20,30 795,5"),
+    ] {
+        let got = page.eval_to_string(&format!("step((s) => {{ {change} }})"));
+        assert_eq!(got.unwrap(), expected, "{change}");
+    }
+}
+
+/// An icon-only link: nothing in it but a box from its `::before`.
+#[test]
+fn an_inline_element_covers_the_box_it_generates() {
+    let page = load_html_page(
+        "<!DOCTYPE html><style>
+             body { margin: 0; font: 10px/10px Ahem }
+             a::before { content: ''; display: inline-block; width: 20px; height: 10px }
+         </style><div>X<a id=a href=#></a>X</div>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    let rects = "[...a.getClientRects()].map((r) => [r.x, r.width, r.height].join()).join(' ')";
+    assert_eq!(page.eval_to_string(rects).unwrap(), "10,20,10");
+    let hit = "document.elementFromPoint(20, 5).id";
+    assert_eq!(page.eval_to_string(hit).unwrap(), "a");
+}

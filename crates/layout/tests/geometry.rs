@@ -16,9 +16,21 @@ fn find_by_id(tree: &DomTree, id_attr: &str) -> NodeId {
         .unwrap_or_else(|| panic!("no element with id={id_attr}"))
 }
 
+/// Lays `html` out, with every `<style>` in it applied.
 fn setup(html: &str) -> (DomTree, StyleEngine, LayoutEngine) {
     let mut dom = parse_document(html, ParseOptions::default()).tree;
     let mut style = StyleEngine::new(&dom, Viewport::default());
+    let style_els: Vec<NodeId> = dom
+        .inclusive_descendants(dom.document())
+        .filter(|&id| {
+            let el = dom.node(id).as_element();
+            el.is_some_and(|el| &*el.name.local == "style")
+        })
+        .collect();
+    for style_el in style_els {
+        let sheet = style.make_stylesheet(&dom.text_content(style_el), dom.url_extra_data());
+        style.add_sheet_for_node(&dom, style_el, sheet);
+    }
     let mut layout = LayoutEngine::new(Viewport::default());
     layout
         .reflow(&mut dom, &mut style)
@@ -778,4 +790,67 @@ fn box_quads_are_transformed_but_the_reported_size_is_not() {
 fn box_quads_are_absent_for_a_display_none_element() {
     let (dom, _s, layout) = setup("<body><div id=d style='display: none'></div></body>");
     assert!(layout.box_quads(find_by_id(&dom, "d")).is_none());
+}
+
+#[test]
+fn an_inline_element_covers_its_generated_text() {
+    let (dom, _s, layout) = setup(
+        "<style>#s::before { content: 'XX' } #s::after { content: 'X' }</style>\
+         <body style='margin: 0; font: 10px/10px Ahem'>\
+         <div id=d style='width: 200px'>a<span id=s>b</span>c</div></body>",
+    );
+    let span = find_by_id(&dom, "s");
+    let rect = layout.bounding_client_rect(&dom, span).unwrap();
+    assert_eq!((rect.origin.x, rect.size.width), (10.0, 40.0));
+    // …and answers for a point on it.
+    assert_eq!(layout.element_from_point(&dom, 15.0, 5.0), Some(span));
+    assert_eq!(layout.element_from_point(&dom, 45.0, 5.0), Some(span));
+    let d = find_by_id(&dom, "d");
+    assert_eq!(layout.element_from_point(&dom, 55.0, 5.0), Some(d));
+}
+
+#[test]
+fn a_box_generated_by_an_inline_element_is_hit_as_that_element() {
+    // A link stretched over its card, and an inline-block icon.
+    let (dom, _s, layout) = setup(
+        "<style>#card { position: relative; width: 100px; height: 50px } \
+         #a::after { content: ''; position: absolute; inset: 0 } \
+         #i::before { content: ''; display: inline-block; width: 20px; height: 10px }</style>\
+         <body style='margin: 0; font: 10px/10px Ahem'>\
+         <div id=card>X<span id=a>X</span></div><div id=d>X<span id=i>X</span></div></body>",
+    );
+    let hit = |x, y| layout.element_from_point(&dom, x, y);
+    assert_eq!(hit(90.0, 45.0), Some(find_by_id(&dom, "a")));
+    assert_eq!(hit(20.0, 55.0), Some(find_by_id(&dom, "i")));
+    assert_eq!(hit(5.0, 55.0), Some(find_by_id(&dom, "d")));
+}
+
+#[test]
+fn used_insets_count_from_an_inline_containing_block() {
+    let (dom, _s, layout) = setup(
+        "<body style='margin: 0; font: 10px/10px Ahem'><div style='width: 200px; padding: 5px'>XX\
+         <span style='position: relative'>XXXX<i id=abs style='position: absolute; left: 4px; \
+         top: 1px; width: 6px; height: 3px'></i></span></div></body>",
+    );
+    let used = layout.used_box_values(find_by_id(&dom, "abs")).unwrap();
+    // Top, right, bottom, left of the 40x10 the element covers.
+    assert_eq!(used.inset, [1.0, 30.0, 6.0, 4.0].map(Some));
+}
+
+#[test]
+fn text_over_a_box_with_a_negative_z_index_is_hit_first() {
+    // The highlighter: a bar behind the text of a link.
+    let (dom, _s, layout) = setup(
+        "<style>#a { position: relative } \
+         #a::after { content: ''; position: absolute; inset: 0 -10px; z-index: -1 }</style>\
+         <body style='margin: 0; font: 10px/10px Ahem'>\
+         <div id=d>X<span id=a><b id=b>XX</b></span></div></body>",
+    );
+    let hit = |x, y| layout.element_from_point(&dom, x, y);
+    assert_eq!(hit(15.0, 5.0), Some(find_by_id(&dom, "b")));
+    assert_eq!(
+        hit(35.0, 5.0),
+        Some(find_by_id(&dom, "a")),
+        "the bar itself"
+    );
 }

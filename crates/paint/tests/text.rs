@@ -10,9 +10,21 @@ use oxidepage_paint::{
 };
 use oxidepage_style::{StyleEngine, Viewport};
 
+/// The display list of `html`, with every `<style>` in it applied.
 fn display_list(html: &str) -> DisplayList {
     let mut dom = parse_document(html, ParseOptions::default()).tree;
     let mut style = StyleEngine::new(&dom, Viewport::default());
+    let style_els: Vec<_> = dom
+        .inclusive_descendants(dom.document())
+        .filter(|&id| {
+            let el = dom.node(id).as_element();
+            el.is_some_and(|el| &*el.name.local == "style")
+        })
+        .collect();
+    for style_el in style_els {
+        let sheet = style.make_stylesheet(&dom.text_content(style_el), dom.url_extra_data());
+        style.add_sheet_for_node(&dom, style_el, sheet);
+    }
     let mut engine = LayoutEngine::new(Viewport::default());
     engine
         .reflow(&mut dom, &mut style)
@@ -509,4 +521,96 @@ fn text_beside_a_block_takes_the_style_of_its_element() {
             .any(|i| matches!(i, DisplayItem::Fill { brush: Brush::Solid(c), .. } if *c == RED)),
         "underlined as well"
     );
+}
+
+/// The colour and glyph count of each run, in paint order.
+fn runs(list: &DisplayList) -> Vec<(Color, usize)> {
+    list.items
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::GlyphRun { color, glyphs, .. } => Some((*color, glyphs.len())),
+            _ => None,
+        })
+        .collect()
+}
+
+const GREEN: Color = Color::rgb(0, 128, 0);
+const BLACK: Color = Color::rgb(0, 0, 0);
+
+#[test]
+fn generated_text_paints_in_its_own_style() {
+    // Of an inline element, and of the block holding the line.
+    for owner in ["span", "div"] {
+        let list = display_list(&format!(
+            "<style>{owner}::before {{ content: 'XX'; color: #ff0000 }}\
+             {owner}::after {{ content: 'XXX'; color: green; visibility: hidden }}</style>\
+             {BODY}<div><span>X</span></div>"
+        ));
+        assert_eq!(runs(&list), [(RED, 2), (BLACK, 1)], "{owner}");
+    }
+}
+
+#[test]
+fn a_positioned_pseudo_element_paints_over_the_text_after_it() {
+    let list = display_list(&format!(
+        "<style>span::before {{ content: 'XX'; color: green; position: relative }}</style>\
+         {BODY}<div><span style='color: #ff0000'>X</span></div>"
+    ));
+    assert_eq!(runs(&list), [(RED, 1), (GREEN, 2)]);
+}
+
+#[test]
+fn a_pseudo_element_clips_its_own_background_to_its_text() {
+    let list = display_list(&format!(
+        "<style>span::after {{ content: 'XXX'; {T} }}</style>{BODY}<div><span>X</span></div>"
+    ));
+    let clips = text_clips(&list);
+    let [(clip, _)] = clips.as_slice() else {
+        panic!("one clip, got {}", clips.len());
+    };
+    let lengths: Vec<usize> = clip.runs.iter().map(|run| run.glyphs.len()).collect();
+    assert_eq!(lengths, [3], "the generated text and nothing else");
+}
+
+/// The colours of the solid fills and the glyph runs over the canvas, in paint
+/// order.
+fn paint_order(list: &DisplayList) -> Vec<Color> {
+    list.items
+        .iter()
+        .skip(1)
+        .filter_map(|item| match item {
+            DisplayItem::GlyphRun { color, .. }
+            | DisplayItem::Fill {
+                brush: Brush::Solid(color),
+                ..
+            } => Some(*color),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_box_in_the_text_stacks_by_its_z_index() {
+    const BLUE: Color = Color::rgb(0, 0, 255);
+    const BOX: &str = "position: absolute; left: 0; top: 0; width: 5px; height: 5px";
+    // In tree order: above everything, in place, below everything.
+    let list = display_list(&format!(
+        "{BODY}<div><i style='{BOX}; background: blue; z-index: 2'></i>\
+         <i style='{BOX}; background: green'></i>\
+         X<b style='position: relative; color: #123456'>X</b>\
+         <i style='{BOX}; background: red; z-index: -1'></i></div>"
+    ));
+    assert_eq!(
+        paint_order(&list),
+        [RED, BLACK, GREEN, Color::rgb(0x12, 0x34, 0x56), BLUE]
+    );
+}
+
+#[test]
+fn a_box_laid_out_against_an_outer_box_paints_once() {
+    let list = display_list(&format!(
+        "<style>a::after {{ content: ''; position: absolute; inset: 0; background: red }}</style>\
+         {BODY}<div style='position: relative'><p>X<a>X</a></p></div>"
+    ));
+    assert_eq!(paint_order(&list), [BLACK, BLACK, RED]);
 }

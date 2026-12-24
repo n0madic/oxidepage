@@ -60,6 +60,14 @@ built under, listed there as a `hoisted_child`) and takes each box's origin from
 precomputed table filled by walking the *layout* tree. That table also pins
 `position: fixed` boxes to the viewport, which document scrolling now leaves alone.
 
+**Amended (2026-12-24).** The nearest positioned ancestor can be an *inline*
+element, which has no box in the layout tree. Such an `absolute` box goes under
+the one holding the element's lines, tagged with the element
+(`positioning::ContainingInline`), and is laid out against the area the element
+covers there once the lines are broken, not by taffy's own pass. In paint and hit
+testing, a positioned box among text now goes below or above it by its `z-index`;
+it used to stay at its place in the text whatever the value.
+
 **D4 — Text inside a positioned inline element paints with the positioned
 descendants.** CSS 2.1 Appendix E paints in-flow inline content (step 5) before
 positioned descendants (steps 6–8), and a `position: relative` `<span>` *is* a

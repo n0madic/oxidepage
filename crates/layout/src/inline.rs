@@ -6,13 +6,16 @@
 //! The parley layout is `take`n out of the box and put back at the end so
 //! `&mut self` stays available for measuring atomic inline children.
 
+use std::collections::HashMap;
+
+use oxidepage_base::Rect;
 use parley::{AlignmentOptions, IndentOptions};
 use style::values::computed::CSSPixelLength;
 use taffy::{
     AvailableSpace, BlockContext, BlockFormattingContext, BoxSizing, CollapsibleMarginSet,
     CoreStyle as _, LayoutInput, LayoutOutput, LayoutPartialTree as _, MaybeMath as _,
-    MaybeResolve as _, NodeId, Overflow, Point, Position, ResolveOrZero as _, RunMode, Size,
-    SizingMode,
+    MaybeResolve as _, NodeId, OofCandidate, Overflow, Point, Position, ResolveOrZero as _,
+    RunMode, Size, SizingMode, compute_oof_layout_for_area,
 };
 
 use crate::taffy_impl::{overflow_within, resolve_calc_value};
@@ -361,14 +364,14 @@ impl LayoutTree {
 
         // Store sizes and positions of inline boxes. An out-of-flow one only
         // leaves its static position here; taffy sizes and places it below.
-        let mut static_positions: Vec<(BoxId, Point<f32>)> = Vec::new();
+        let mut static_positions: HashMap<BoxId, Point<f32>> = HashMap::new();
         for line in inline_layout.layout.lines() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let child_box_id = BoxId::from(taffy::NodeId::from(ibox.id));
                     let child = self.box_(child_box_id);
                     if child.style.position == Position::Absolute {
-                        static_positions.push((
+                        static_positions.insert(
                             child_box_id,
                             // At its place in the text, but at the top of the
                             // line: a zero-height box's own `y` is the baseline.
@@ -376,7 +379,7 @@ impl LayoutTree {
                                 x: ibox.x + container_pb.left,
                                 y: line.metrics().block_min_coord + container_pb.top,
                             },
-                        ));
+                        );
                         continue;
                     }
                     let padding = child
@@ -424,6 +427,23 @@ impl LayoutTree {
                 .lines()
                 .next()
                 .map(|line| content_box_inset.top + line.metrics().baseline)
+        };
+
+        // What the positioned inline elements cover, for the out-of-flow boxes
+        // they contain.
+        let contains_for_an_inline = |&child: &BoxId| self.box_(child).containing_inline.is_some();
+        let inline_areas = if inputs.run_mode == RunMode::PerformLayout
+            && self
+                .box_(box_id)
+                .children
+                .iter()
+                .any(contains_for_an_inline)
+        {
+            inline_layout
+                .positioned_inlines
+                .areas(self, &inline_layout.layout)
+        } else {
+            HashMap::new()
         };
 
         // Put layout back
@@ -478,14 +498,54 @@ impl LayoutTree {
                 x: container_pb.left,
                 y: container_pb.top,
             };
-            self.push_out_of_flow_children(node_id, &mut output, |child| {
+            let candidates = self.out_of_flow_children(node_id, |child| {
                 static_positions
-                    .iter()
-                    .find(|(id, _)| *id == child)
-                    .map_or(content_origin, |(_, position)| *position)
+                    .get(&child)
+                    .copied()
+                    .unwrap_or(content_origin)
             });
+            for candidate in candidates {
+                let child = BoxId::from(candidate.node);
+                let Some(inline) = self.box_(child).containing_inline else {
+                    output.oof_candidates.push(candidate);
+                    continue;
+                };
+                let area = inline_areas
+                    .get(&inline.node)
+                    .copied()
+                    .unwrap_or_default()
+                    .translate(content_origin.x, content_origin.y);
+                self.position_in_inline(node_id, candidate, area);
+            }
         }
         output
+    }
+
+    /// Lays out one out-of-flow box against the area an inline element covers
+    /// (relative to the border box of `line_box`, which holds its lines).
+    fn position_in_inline(&mut self, line_box: NodeId, candidate: OofCandidate, area: Rect) {
+        let child = BoxId::from(candidate.node);
+        let direction = self.box_(BoxId::from(line_box)).style.direction();
+        compute_oof_layout_for_area(
+            self,
+            line_box,
+            &[candidate],
+            taffy::OofPositioningArea {
+                size: Size {
+                    width: area.size.width,
+                    height: area.size.height,
+                },
+                offset: Point {
+                    x: area.origin.x,
+                    y: area.origin.y,
+                },
+            },
+            direction,
+            taffy::ContainingBlockClaims::ALL,
+        );
+        if let Some(inline) = &mut self.box_mut(child).containing_inline {
+            inline.area = area;
+        }
     }
 }
 

@@ -9,7 +9,10 @@ use std::sync::Arc;
 
 use oxidepage_base::{NodeId, Point, Rect};
 use oxidepage_dom::DomTree;
-use oxidepage_layout::{BoxId, IfcData, LayoutBox, LayoutEngine, TextBrush, inline_item_rect};
+use oxidepage_layout::{
+    BoxId, IfcData, InlineOwner, LayoutBox, LayoutEngine, TextBrush, computed_style,
+    inline_item_rect,
+};
 use servo_arc::Arc as ServoArc;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
@@ -78,6 +81,13 @@ pub(crate) fn paint_ifc(
     .into_iter()
     .peekable();
 
+    let stacked = stacked_boxes(tree, b, ifc);
+    if phase == InlinePhase::InFlow {
+        for &(_, child) in stacked.iter().filter(|(z_index, _)| *z_index < 0) {
+            builder.paint_inline_box(child);
+        }
+    }
+
     let items = ifc.layout.lines().flat_map(|line| line.items());
     for (ordinal, item) in items.enumerate() {
         // Before the phase check: the first item of an in-flow element can
@@ -87,9 +97,9 @@ pub(crate) fn paint_ifc(
         }
         match item {
             parley::PositionedLayoutItem::GlyphRun(glyph_run) => {
-                let owner = glyph_run.style().brush.node();
-                let in_positioned_inline = owner.is_some_and(|node| {
-                    positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
+                let owner = glyph_run.style().brush.owner();
+                let in_positioned_inline = owner.is_some_and(|owner| {
+                    positioned_owner.is_inside_positioned_inline(dom, owner, ifc_node)
                 });
                 let run_phase = if in_positioned_inline {
                     InlinePhase::Positioned
@@ -117,9 +127,11 @@ pub(crate) fn paint_ifc(
                 // descendant and must stack with that span's text, not
                 // with the in-flow content (CSS 2.1 Appendix E).
                 let child = BoxId::from(taffy::NodeId::from(ibox.id));
-                let owner = tree.box_(child).dom_node;
-                let in_positioned_inline = owner.is_some_and(|node| {
-                    positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
+                if has_z_index(tree.box_(child)) {
+                    continue; // one of `stacked`
+                }
+                let in_positioned_inline = box_owner(tree.box_(child)).is_some_and(|owner| {
+                    positioned_owner.is_inside_positioned_inline(dom, owner, ifc_node)
                 });
                 let box_phase = if in_positioned_inline {
                     InlinePhase::Positioned
@@ -133,6 +145,43 @@ pub(crate) fn paint_ifc(
             }
         }
     }
+
+    if phase == InlinePhase::Positioned {
+        for &(_, child) in stacked.iter().filter(|(z_index, _)| *z_index > 0) {
+            builder.paint_inline_box(child);
+        }
+    }
+}
+
+/// Whether a `z-index` takes the box out of its place in the text: below the
+/// in-flow content or above the positioned (CSS 2.1 Appendix E, steps 3 and 9).
+fn has_z_index(b: &LayoutBox) -> bool {
+    b.position != Position::Static && b.z_index != 0
+}
+
+/// The boxes of an IFC that have a `z-index`, bottom to top. Equal ones stay in
+/// the order of the text.
+fn stacked_boxes(
+    tree: &oxidepage_layout::LayoutTree,
+    b: &LayoutBox,
+    ifc: &IfcData,
+) -> Vec<(i32, BoxId)> {
+    if b.children.is_empty() && b.hoisted_children.is_empty() {
+        return Vec::new(); // nothing but text, as most are
+    }
+    let items = ifc.layout.lines().flat_map(|line| line.items());
+    let mut stacked: Vec<(i32, BoxId)> = items
+        .filter_map(|item| match item {
+            parley::PositionedLayoutItem::InlineBox(ibox) => {
+                let child = BoxId::from(taffy::NodeId::from(ibox.id));
+                let b = tree.box_(child);
+                has_z_index(b).then_some((b.z_index, child))
+            }
+            parley::PositionedLayoutItem::GlyphRun(_) => None,
+        })
+        .collect();
+    stacked.sort_by_key(|(z_index, _)| *z_index);
+    stacked
 }
 
 /// Whether `box_id`'s own inline formatting context emits any content in the
@@ -155,20 +204,27 @@ pub(crate) fn ifc_has_positioned_inline(
     for line in ifc.layout.lines() {
         for item in line.items() {
             let owner = match item {
-                parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.node(),
+                parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.owner(),
                 parley::PositionedLayoutItem::InlineBox(ibox) => {
-                    tree.box_(BoxId::from(taffy::NodeId::from(ibox.id)))
-                        .dom_node
+                    box_owner(tree.box_(BoxId::from(taffy::NodeId::from(ibox.id))))
                 }
             };
-            if owner.is_some_and(|node| {
-                positioned_owner.is_inside_positioned_inline(dom, node, ifc_node)
+            if owner.is_some_and(|owner| {
+                positioned_owner.is_inside_positioned_inline(dom, owner, ifc_node)
             }) {
                 return true;
             }
         }
     }
     false
+}
+
+/// The element or pseudo-element a box was generated for.
+fn box_owner(b: &LayoutBox) -> Option<InlineOwner> {
+    Some(InlineOwner {
+        node: b.dom_node?,
+        pseudo: b.pseudo,
+    })
 }
 
 /// The nearest DOM element enclosing an IFC box's content: its own node, or —
@@ -196,13 +252,18 @@ fn ifc_element(tree: &oxidepage_layout::LayoutTree, box_id: BoxId) -> Option<Nod
 /// an IFC can hold many runs.
 #[derive(Default)]
 struct PositionedOwnerCache {
-    answers: HashMap<NodeId, bool>,
+    answers: HashMap<InlineOwner, bool>,
 }
 
 impl PositionedOwnerCache {
-    /// The phase the inline element `node` paints in.
-    fn phase_of(&mut self, dom: &DomTree, node: NodeId, ifc_node: Option<NodeId>) -> InlinePhase {
-        if self.is_inside_positioned_inline(dom, node, ifc_node) {
+    /// The phase an inline element or pseudo-element paints in.
+    fn phase_of(
+        &mut self,
+        dom: &DomTree,
+        owner: InlineOwner,
+        ifc_node: Option<NodeId>,
+    ) -> InlinePhase {
+        if self.is_inside_positioned_inline(dom, owner, ifc_node) {
             InlinePhase::Positioned
         } else {
             InlinePhase::InFlow
@@ -212,28 +273,29 @@ impl PositionedOwnerCache {
     fn is_inside_positioned_inline(
         &mut self,
         dom: &DomTree,
-        node: NodeId,
+        owner: InlineOwner,
         ifc_node: Option<NodeId>,
     ) -> bool {
-        if let Some(cached) = self.answers.get(&node) {
+        if let Some(cached) = self.answers.get(&owner) {
             return *cached;
         }
-        let mut current = Some(node);
-        let mut answer = false;
+        let is_positioned =
+            |style: ServoArc<ComputedValues>| *style.get_box().get_position() != Position::Static;
+        // A pseudo-element is inside its element, even where that is the IFC's.
+        let mut answer = owner.pseudo.is_some()
+            && computed_style(dom, owner.node, owner.pseudo).is_some_and(is_positioned);
+        let mut current = (!answer).then_some(owner.node);
         while let Some(id) = current {
             if Some(id) == ifc_node {
                 break;
             }
-            if dom
-                .primary_style(id)
-                .is_some_and(|s| *s.get_box().get_position() != Position::Static)
-            {
+            if dom.primary_style(id).is_some_and(is_positioned) {
                 answer = true;
                 break;
             }
             current = dom.flat_tree_parent(id);
         }
-        self.answers.insert(node, answer);
+        self.answers.insert(owner, answer);
         answer
     }
 }
@@ -249,8 +311,8 @@ fn root_style(builder: &PaintBuilder<'_>, box_id: BoxId) -> Option<ServoArc<Comp
         .or_else(|| builder.dom().primary_style(ifc_element(tree, box_id)?))
 }
 
-/// The style a glyph run paints with: its own element's or, for a run without
-/// one (an anonymous box's text, a pseudo-element's), [`root_style`].
+/// The style a glyph run paints with: that of its element or pseudo-element or,
+/// for a run without either (an anonymous box's text), [`root_style`].
 fn run_style(
     dom: &DomTree,
     glyph_run: &parley::GlyphRun<'_, TextBrush>,
@@ -259,8 +321,8 @@ fn run_style(
     glyph_run
         .style()
         .brush
-        .node()
-        .and_then(|node| dom.primary_style(node))
+        .owner()
+        .and_then(|owner| computed_style(dom, owner.node, owner.pseudo))
         .or_else(|| root_style.cloned())
 }
 
@@ -500,7 +562,7 @@ impl InlineTextBackground {
     }
 }
 
-/// A text-clipped inline element, being collected.
+/// A text-clipped inline element or pseudo-element, being collected.
 struct ClippedInline {
     style: ServoArc<ComputedValues>,
     /// What it covers of each line it appears on, in line order.
@@ -520,10 +582,10 @@ struct InlineFragment {
 struct ClippedInlines {
     /// Outer before inner: an element is met no later than what it contains.
     found: Vec<ClippedInline>,
-    index: HashMap<NodeId, usize>,
+    index: HashMap<InlineOwner, usize>,
     /// The elements of `found` around an item, by the item's owner. An IFC can
     /// hold many runs of the same few owners.
-    around: HashMap<NodeId, Rc<[usize]>>,
+    around: HashMap<InlineOwner, Rc<[usize]>>,
 }
 
 impl ClippedInlines {
@@ -532,7 +594,7 @@ impl ClippedInlines {
     fn around(
         &mut self,
         dom: &DomTree,
-        start: NodeId,
+        start: InlineOwner,
         ifc_node: Option<NodeId>,
         phase: InlinePhase,
         positioned: &mut PositionedOwnerCache,
@@ -541,21 +603,27 @@ impl ClippedInlines {
             return Rc::clone(cached);
         }
         let mut chain = Vec::new();
-        let mut current = Some(start);
-        while let Some(node) = current.filter(|&node| Some(node) != ifc_node) {
-            if let Some(style) = dom.primary_style(node)
+        let mut visit = |owner: InlineOwner| {
+            if let Some(style) = computed_style(dom, owner.node, owner.pseudo)
                 && background::is_clipped_to_text(&style)
-                && positioned.phase_of(dom, node, ifc_node) == phase
+                && positioned.phase_of(dom, owner, ifc_node) == phase
             {
-                chain.push((node, style));
+                chain.push((owner, style));
             }
+        };
+        if start.pseudo.is_some() {
+            visit(start);
+        }
+        let mut current = Some(start.node);
+        while let Some(node) = current.filter(|&node| Some(node) != ifc_node) {
+            visit(InlineOwner { node, pseudo: None });
             current = dom.flat_tree_parent(node);
         }
         let around: Rc<[usize]> = chain
             .into_iter()
             .rev()
-            .map(|(node, style)| {
-                *self.index.entry(node).or_insert_with(|| {
+            .map(|(owner, style)| {
+                *self.index.entry(owner).or_insert_with(|| {
                     self.found.push(ClippedInline {
                         style,
                         fragments: Vec::new(),
@@ -584,8 +652,12 @@ fn inline_text_backgrounds(
 ) -> Vec<InlineTextBackground> {
     let dom = builder.dom();
     // Nearly every IFC stops here, so ask before walking its items.
-    let any = ifc.contributors.iter().any(|&node| {
-        dom.primary_style(node)
+    let elements = ifc
+        .contributors
+        .iter()
+        .map(|&node| InlineOwner { node, pseudo: None });
+    let any = elements.chain(ifc.generated.iter().copied()).any(|owner| {
+        computed_style(dom, owner.node, owner.pseudo)
             .is_some_and(|style| background::is_clipped_to_text(&style))
     });
     if !any || !builder.paints_backgrounds() {
@@ -603,11 +675,15 @@ fn inline_text_backgrounds(
         // An atomic inline paints its own background as a box, so only the
         // elements *around* it are looked for here.
         let start = match &item {
-            parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.node(),
-            parley::PositionedLayoutItem::InlineBox(ibox) => tree
-                .box_(BoxId::from(taffy::NodeId::from(ibox.id)))
-                .dom_node
-                .and_then(|node| dom.flat_tree_parent(node)),
+            parley::PositionedLayoutItem::GlyphRun(run) => run.style().brush.owner(),
+            parley::PositionedLayoutItem::InlineBox(ibox) => {
+                box_owner(tree.box_(BoxId::from(taffy::NodeId::from(ibox.id))))
+                    .and_then(|owner| match owner.pseudo {
+                        None => dom.flat_tree_parent(owner.node),
+                        Some(_) => Some(owner.node),
+                    })
+                    .map(|node| InlineOwner { node, pseudo: None })
+            }
         };
         let Some(start) = start else { continue };
         if !builder.has_text_clip_budget() {

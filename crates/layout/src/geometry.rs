@@ -197,7 +197,7 @@ pub struct UsedBoxValues {
     /// Used inset offsets (top, right, bottom, left). `None` means "there is no
     /// used value" — the resolved value is the *computed* one, which is how
     /// CSSOM treats a static box's insets and an `auto` inset on a sticky box.
-    /// (ADR-0006 §5: v1 containing block = direct parent.)
+    /// Measured from the containing block, which can be an inline element.
     pub inset: [Option<f32>; 4],
     /// The computed `position`, so callers can keep `auto` for static boxes.
     pub position: Position,
@@ -864,8 +864,17 @@ impl LayoutEngine {
         let b = self.tree().box_(box_id);
         let layout = &b.final_layout;
 
-        let (parent_padding_box, parent_padding_origin) = match b.parent {
-            Some(p) => {
+        // The padding box of the containing block, and its origin in the parent
+        // box — which is the containing block, or holds the lines of it.
+        let (parent_padding_box, parent_padding_origin) = match (b.containing_inline, b.parent) {
+            (Some(inline), _) => {
+                let area = inline.area;
+                (
+                    (area.size.width, area.size.height),
+                    (area.origin.x, area.origin.y),
+                )
+            }
+            (None, Some(p)) => {
                 let pl = &self.tree().box_(p).final_layout;
                 (
                     (
@@ -875,7 +884,7 @@ impl LayoutEngine {
                     (pl.border.left, pl.border.top),
                 )
             }
-            None => {
+            (None, None) => {
                 let viewport = self.viewport();
                 ((viewport.width, viewport.height), (0.0, 0.0))
             }
@@ -1032,6 +1041,8 @@ impl LayoutEngine {
             && pt.x < size.width - border.right
             && pt.y >= border.top
             && pt.y < size.height - border.bottom;
+        // Children that paint below this box's own text, to be asked after it.
+        let mut below_text = Vec::new();
         // A multicol root shows its flow through per-column clipped views:
         // descend into the column the point falls in, in the flow's own
         // coordinate space (ADR-0016). A point in a column gap hits the
@@ -1069,13 +1080,17 @@ impl LayoutEngine {
             // All hitting siblings contribute (elementsFromPoint reports the
             // full stack, not just the topmost branch), in paint order.
             let scroll = self.box_scroll_offset(box_id);
-            for (_, _, _, child) in ordered {
+            for (priority, _, _, child) in ordered {
                 let child_layout = self.tree().box_(child).final_layout;
                 let child_pt = Point::new(
                     pt.x + scroll.x - child_layout.location.x,
                     pt.y + scroll.y - child_layout.location.y,
                 );
-                self.hit_box(dom, child, child_pt, out);
+                if priority == 0 {
+                    below_text.push((child, child_pt));
+                } else {
+                    self.hit_box(dom, child, child_pt, out);
+                }
             }
         }
 
@@ -1128,9 +1143,17 @@ impl LayoutEngine {
                     }
                 }
             }
+        }
 
+        for (child, child_pt) in below_text {
+            self.hit_box(dom, child, child_pt, out);
+        }
+
+        if contains {
             // A `::before`/`::after` box lies inside its owner's principal box,
-            // which reports the hit itself. A list marker is the exception: an
+            // which reports the hit itself. There are two exceptions. One generated
+            // by an *inline* element, which has no principal box to report for it.
+            // And a list marker: an
             // outside marker sits *beyond* the item's border box, so the item's
             // own box never contains the point and the marker has to report it
             // (CSS-UI: the marker is part of the list item for hit-testing). The
@@ -1138,7 +1161,9 @@ impl LayoutEngine {
             // `padding-left` to swallow its own marker.
             let reports_hit = match b.pseudo {
                 None | Some(PseudoBox::Marker) => true,
-                Some(PseudoBox::Before | PseudoBox::After) => false,
+                Some(PseudoBox::Before | PseudoBox::After) => b
+                    .dom_node
+                    .is_some_and(|owner| self.tree().box_for_node(owner).is_none()),
             };
             // `pointer-events: none` makes the box transparent to hit testing:
             // the point falls through to whatever is behind it. Descendants are

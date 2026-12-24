@@ -17,7 +17,6 @@ use servo_arc::Arc as ServoArc;
 use style::computed_values::object_fit::T as ObjectFit;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
-use style::selector_parser::PseudoElement;
 use style::values::computed::Length;
 
 use crate::convert;
@@ -194,16 +193,7 @@ impl<'a> Builder<'a> {
         node: Option<NodeId>,
         pseudo: Option<PseudoBox>,
     ) -> Option<ServoArc<ComputedValues>> {
-        let node = node?;
-        match pseudo {
-            None => self.dom.primary_style(node),
-            Some(PseudoBox::Before) => self.dom.pseudo_style(node, &PseudoElement::Before),
-            Some(PseudoBox::After) => self.dom.pseudo_style(node, &PseudoElement::After),
-            // A list marker takes the item's inherited style (`::marker` is not
-            // a styleable pseudo-element here; see `layout::marker`), so the
-            // bullet paints in the item's colour and font.
-            Some(PseudoBox::Marker) => self.dom.primary_style(node),
-        }
+        oxidepage_layout::computed_style(self.dom, node?, pseudo)
     }
 
     /// Scroll offset applied to a box's children (0 for boxes without a node).
@@ -886,11 +876,12 @@ impl<'a> Builder<'a> {
     fn inline_box_children(&self, box_id: BoxId) -> std::collections::HashSet<BoxId> {
         let mut set = std::collections::HashSet::new();
         let b = self.engine.tree().box_(box_id);
-        // Atomic inline boxes are in-flow child boxes placed by the IFC; a box
-        // with no child boxes (plain text, or non-atomic inline spans) has
-        // none, so skip the whole line/item walk — the common case, avoiding a
-        // second O(items) traversal (paint_ifc walks the same lines) per block.
-        if b.children.is_empty() {
+        // A box with no child boxes (plain text, or non-atomic inline spans)
+        // has none, so skip the whole line/item walk — the common case, avoiding
+        // a second O(items) traversal (paint_ifc walks the same lines) per
+        // block. Those laid out against another box count: they are still in
+        // this one's lines, and `ordered_children` lists them too.
+        if b.children.is_empty() && b.hoisted_children.is_empty() {
             return set;
         }
         if let Some(ifc) = b.ifc.as_ref() {

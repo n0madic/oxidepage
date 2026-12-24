@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use style::values::computed::Length;
+use style::values::computed::{Length, TextTransform};
 
 use crate::tree::TextBrush;
 
@@ -170,6 +170,39 @@ pub(crate) fn line_height(style: &stylo::ComputedValues) -> parley::LineHeight {
         stylo::LineHeight::Number(num) => parley::LineHeight::FontSizeRelative(num.0),
         stylo::LineHeight::Length(value) => parley::LineHeight::Absolute(value.0.px()),
     }
+}
+
+/// Applies the case part of `text-transform`.
+pub(crate) fn transform_case(input: &str, transform: TextTransform) -> Cow<'_, str> {
+    // TODO: optimize case transforms to be non-allocating
+    match transform & TextTransform::CASE_TRANSFORMS {
+        TextTransform::UPPERCASE => input.to_uppercase().into(),
+        TextTransform::LOWERCASE => input.to_lowercase().into(),
+        TextTransform::CAPITALIZE => capitalize(input).into(),
+        _ => input.into(),
+    }
+}
+
+/// `text-transform: capitalize`: uppercases the first letter unit of each
+/// word (v1: a word starts after any non-alphanumeric character; words split
+/// across text nodes are not tracked).
+fn capitalize(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut at_word_start = true;
+    for ch in input.chars() {
+        if ch.is_alphanumeric() {
+            if at_word_start {
+                out.extend(ch.to_uppercase());
+            } else {
+                out.push(ch);
+            }
+            at_word_start = false;
+        } else {
+            at_word_start = true;
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// An element's own used `line-height` in CSS px.

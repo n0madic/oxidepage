@@ -12,6 +12,7 @@ pub mod budget;
 pub mod construct;
 pub mod engine;
 pub mod fonts;
+pub mod generated;
 pub mod geometry;
 pub mod images;
 mod inline;
@@ -38,12 +39,13 @@ pub use engine::{LayoutEngine, PaintStamp};
 pub use fonts::{
     FontSystem, ParleyFontMetricsProvider, WebFontAttrs, WebFontOutcome, disable_system_fonts,
 };
+pub use generated::computed_style;
 pub use geometry::{BoxQuads, ClientBox, OffsetBox, ScrollParent, UsedBoxValues, inline_item_rect};
 pub use images::{DecodedImage, ImageData, ImageId, ImageStore};
 pub use multicol::{ColumnRange, MulticolContext};
 pub use scroll::ScrollResult;
 pub use scroll_into_view::{Align, scroll_into_view};
 pub use tree::{
-    BoxId, BoxKind, IfcData, LayoutBox, LayoutTree, PseudoBox, ReplacedContent, ReplacedContext,
-    TextBrush,
+    BoxId, BoxKind, IfcData, InlineOwner, LayoutBox, LayoutTree, PseudoBox, ReplacedContent,
+    ReplacedContext, TextBrush,
 };
