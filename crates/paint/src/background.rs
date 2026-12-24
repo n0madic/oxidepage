@@ -244,7 +244,7 @@ pub(crate) fn layer_tile(
     use style::values::generics::length::GenericLengthPercentageOrAuto as LpAuto;
 
     let natural = intrinsic.unwrap_or(area.size);
-    let ratio = (natural.height > 0.0).then(|| natural.width / natural.height);
+    let ratio = (natural.height > 0.0).then_some(natural.width / natural.height);
 
     let tile_size = match size {
         Bg::Cover => scale_keep_ratio(natural, area.size, true),
