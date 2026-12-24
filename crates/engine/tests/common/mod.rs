@@ -19,9 +19,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use oxidepage_engine::{BrowserOptions, ResourcePolicy};
+use oxidepage_engine::{BrowserOptions, PageEvent, ResourcePolicy};
 
 /// A running loopback server. Dropping it leaves the thread parked on
 /// `accept`; tests are short-lived, and a shutdown channel would buy nothing.
@@ -190,4 +190,24 @@ pub fn test_options() -> BrowserOptions {
         close_timeout: Duration::from_secs(10),
         ..BrowserOptions::default()
     }
+}
+
+/// The first event `want` accepts, or `None` once the deadline passes.
+///
+/// Others can come before it and it can come long after them, so a test must
+/// not take the first event and then only what is already queued behind it.
+pub fn wait_for(
+    events: &crossbeam_channel::Receiver<PageEvent>,
+    timeout: Duration,
+    mut want: impl FnMut(&PageEvent) -> bool,
+) -> Option<PageEvent> {
+    let deadline = Instant::now() + timeout;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match events.recv_timeout(remaining) {
+            Ok(event) if want(&event) => return Some(event),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }

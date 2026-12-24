@@ -7,28 +7,11 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::{spawn_server, test_options};
+use common::{spawn_server, test_options, wait_for};
 use oxidepage_engine::page_api::{ConsoleLevel, NavigationEventKind, ScriptErrorKind};
 use oxidepage_engine::{Browser, NewPageOptions, PageEvent, WaitUntil};
-
-/// Collects events until `want` returns true or the deadline passes.
-fn wait_for(
-    events: &crossbeam_channel::Receiver<PageEvent>,
-    timeout: Duration,
-    mut want: impl FnMut(&PageEvent) -> bool,
-) -> Option<PageEvent> {
-    let deadline = Instant::now() + timeout;
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match events.recv_timeout(remaining) {
-            Ok(event) if want(&event) => return Some(event),
-            Ok(_) => {}
-            Err(_) => return None,
-        }
-    }
-    None
-}
 
 fn drain(events: &crossbeam_channel::Receiver<PageEvent>) -> Vec<PageEvent> {
     events.try_iter().collect()

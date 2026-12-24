@@ -10,7 +10,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::test_options;
+use common::{test_options, wait_for};
 use oxidepage_engine::{
     Browser, BrowserOptions, DialogPolicy, DialogResponse, NewPageOptions, PageEvent, PageHandle,
 };
@@ -90,13 +90,10 @@ fn ask_parks_the_page_until_the_driver_answers() {
     // polling. `DialogOpening` arriving *before* the answer is the whole
     // contract: it is emitted before the handler blocks, so the only party who
     // can answer is told in time.
-    let opening = events
-        .recv_timeout(Duration::from_secs(5))
-        .ok()
-        .into_iter()
-        .chain(events.try_iter())
-        .find(|e| matches!(e, PageEvent::DialogOpening(_)))
-        .expect("a DialogOpening event");
+    let opening = wait_for(&events, Duration::from_secs(5), |e| {
+        matches!(e, PageEvent::DialogOpening(_))
+    })
+    .expect("a DialogOpening event");
     let PageEvent::DialogOpening(request) = opening else {
         unreachable!()
     };
@@ -113,13 +110,10 @@ fn ask_parks_the_page_until_the_driver_answers() {
     );
 
     // ... and the completed record follows, carrying the answer it got.
-    let dialog = events
-        .recv_timeout(Duration::from_secs(5))
-        .ok()
-        .into_iter()
-        .chain(events.try_iter())
-        .find(|e| matches!(e, PageEvent::Dialog(_)))
-        .expect("a completed dialog event");
+    let dialog = wait_for(&events, Duration::from_secs(5), |e| {
+        matches!(e, PageEvent::Dialog(_))
+    })
+    .expect("a completed dialog event");
     let PageEvent::Dialog(event) = dialog else {
         unreachable!()
     };
