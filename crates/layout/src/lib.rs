@@ -16,6 +16,7 @@ pub mod generated;
 pub mod geometry;
 pub mod images;
 mod inline;
+pub mod inner_text;
 mod intrinsic_size;
 mod marker;
 pub mod multicol;

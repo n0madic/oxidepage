@@ -789,6 +789,9 @@ pub(crate) struct JsRefs {
     /// `(fn) => undefined` — hands the proxy's `ownKeys` trap its native
     /// one-pass key lister.
     pub set_storage_keys: JsValue,
+    /// Takes the next `PerformanceObserver` notification of the running task
+    /// (`true` starts one): `[callback, observer, list, options]` or `null`.
+    pub performance_notification: JsValue,
     /// `(callback) => void` — the engine's own microtask enqueuer, over a
     /// pristine resolved promise. Queues the mutation-observer compound
     /// microtask so it is *ordered against* promise reactions.
@@ -1757,6 +1760,8 @@ pub struct WorldState {
     pub(crate) media_queries: RefCell<Vec<Rc<MediaQueryListData>>>,
     /// Registered `ResizeObserver`s (delivery source), cleared on navigation.
     pub(crate) resize_observers: RefCell<Vec<Rc<ResizeObserverData>>>,
+    /// What this world's performance timeline asked the event loop for.
+    pub(crate) performance: PerformanceTasks,
     /// Registered `IntersectionObserver`s (delivery source), cleared on navigation.
     pub(crate) intersection_observers: RefCell<Vec<Rc<IntersectionObserverData>>>,
     /// Last observer-delivery gate stamp (skips reflow when nothing changed).
@@ -1973,6 +1978,11 @@ impl FrameShared {
             log.pop_front();
         }
         log.push_back((seq, entry));
+    }
+
+    /// The sequence number of the newest recorded entry (0 when there is none).
+    fn last_resource_timing(&self) -> u64 {
+        self.next_resource_timing.get() - 1
     }
 
     /// The recorded entries after sequence number `after`, oldest first.
@@ -2359,6 +2369,32 @@ impl WorldEnter for NoWorlds {
     }
 }
 
+/// The state behind the `PerformanceObserver` delivery task of one world
+/// (ADR-0048). The observers themselves live in `bootstrap.js`, with the
+/// timeline; this is what lets the event loop know there is a task to run
+/// without entering JavaScript to ask.
+#[derive(Default)]
+pub(crate) struct PerformanceTasks {
+    /// Changes with every document: the realm outlives a navigation, the
+    /// timeline and its observers do not.
+    pub(crate) epoch: Cell<u32>,
+    /// An observer has entries waiting.
+    pub(crate) due: Cell<bool>,
+    /// Some observer wants `resource` entries, which appear as fetches
+    /// complete rather than by a call from script.
+    pub(crate) watches_resources: Cell<bool>,
+    /// The newest resource entry the last task saw.
+    seen_resource: Cell<u64>,
+}
+
+impl PerformanceTasks {
+    fn start_document(&self) {
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+        self.due.set(false);
+        self.watches_resources.set(false);
+    }
+}
+
 impl WorldState {
     /// Builds one world over the shared state of a browsing context.
     #[must_use]
@@ -2398,6 +2434,7 @@ impl WorldState {
             font_load_resolvers: RefCell::new(Vec::new()),
             media_queries: RefCell::new(Vec::new()),
             resize_observers: RefCell::new(Vec::new()),
+            performance: PerformanceTasks::default(),
             intersection_observers: RefCell::new(Vec::new()),
             obs_gate: Cell::new(None),
             obs_dirty: Cell::new(false),
@@ -2745,6 +2782,24 @@ impl WorldState {
         self.reset_for_navigation_with(/* new_context */ true)
     }
 
+    /// Whether this world's performance timeline has a task to run.
+    #[must_use]
+    pub fn performance_task_due(&self) -> bool {
+        let tasks = &self.performance;
+        tasks.due.get()
+            || (tasks.watches_resources.get()
+                && self.frame.last_resource_timing() > tasks.seen_resource.get())
+    }
+
+    /// Marks the task as running: only what arrives from here on asks for
+    /// another one.
+    pub(crate) fn begin_performance_task(&self) {
+        self.performance.due.set(false);
+        self.performance
+            .seen_resource
+            .set(self.frame.last_resource_timing());
+    }
+
     /// [`Self::reset_for_navigation`], with the option to keep the execution
     /// context alive.
     ///
@@ -2769,6 +2824,10 @@ impl WorldState {
         self.intersection_observers.borrow_mut().clear();
         self.obs_gate.set(None);
         self.obs_dirty.set(false);
+        // `document.open()` keeps the `Window`, and with it the timeline.
+        if new_context {
+            self.performance.start_document();
+        }
         // Reset the custom-element registry and its DOM-side mirror; the realm
         // survives navigation, so stale definitions/promises would otherwise
         // leak into the new document.

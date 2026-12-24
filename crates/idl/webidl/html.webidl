@@ -166,6 +166,10 @@ interface HTMLElement : Element {
   [CEReactions] attribute boolean inert;
   [CEReactions] attribute DOMString accessKey;
 
+  // rendered text (the setters replace content with text and `<br>`s)
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerText;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString outerText;
+
   // HTMLOrSVGElement (only the members not already on HTMLElement)
   [CEReactions] attribute boolean autofocus;
   [CEReactions] attribute long tabIndex;
@@ -733,7 +737,7 @@ partial interface Document {
 };
 
 partial interface Element {
-  [CEReactions] attribute DOMString innerHTML;
-  [CEReactions] attribute DOMString outerHTML;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerHTML;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString outerHTML;
   [CEReactions] undefined insertAdjacentHTML(DOMString position, DOMString string);
 };

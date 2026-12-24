@@ -26,7 +26,7 @@ use weedle::interface::{
 };
 use weedle::literal::{ConstValue, DefaultValue, IntegerLit};
 use weedle::mixin::MixinMember;
-use weedle::types::{NonAnyType, ReturnType, SingleType, Type};
+use weedle::types::{AttributedType, NonAnyType, ReturnType, SingleType, Type};
 
 /// A codegen failure: always a hard error, never skipped silently.
 #[derive(Debug, thiserror::Error)]
@@ -282,6 +282,10 @@ enum ArgKind {
     DomString {
         nullable: bool,
     },
+    /// `[LegacyNullToEmptyString] DOMString`: `null` converts to `""`, while
+    /// `undefined` still converts to `"undefined"` — which is why this is not
+    /// a nullable string.
+    NullToEmptyString,
     Bool,
     U16,
     U32,
@@ -602,18 +606,14 @@ const UNSCOPABLE: &str = "Unscopable";
 ///   functions already honor these by hand (the `[SameObject]` caches, e.g.
 ///   [`cx::CSS_RULES_MEMBER`]), so the annotation is documentation here.
 /// - `PutForwards` — the three uses are hand-implemented setters.
-/// - `LegacyNullToEmptyString` — a *type*-level attribute; the null-to-empty
-///   coercion is hand-written in the `imp`.
 ///
 /// Anything else is a hard error: an annotation we neither honor nor recognize
 /// is a silent behavior gap, and this is where it must surface (a typo'd
 /// `[CEReaction]` used to compile and do nothing).
-const IGNORED_EXTENDED_ATTRS: &[&str] = &[
-    "SameObject",
-    "NewObject",
-    "PutForwards",
-    "LegacyNullToEmptyString",
-];
+const IGNORED_EXTENDED_ATTRS: &[&str] = &["SameObject", "NewObject", "PutForwards"];
+
+/// The type-level attribute [`setter_arg`] converts by.
+const NULL_TO_EMPTY: &str = "LegacyNullToEmptyString";
 
 /// Reads a member's extended attribute list and returns whether it is
 /// `[CEReactions]` — the annotation that scopes the member's glue in a custom
@@ -705,6 +705,35 @@ fn reject_ce_reactions(
     Ok(())
 }
 
+/// The value an attribute's setter takes, honoring the one type-level extended
+/// attribute the IDL uses: `attribute [LegacyNullToEmptyString] DOMString x`.
+fn setter_arg(
+    universe: &Universe,
+    ty: &AttributedType<'_>,
+    context: &str,
+) -> Result<Arg, CodegenError> {
+    let mut kind = universe.classify_arg(&ty.type_)?;
+    for attr in ty.attributes.iter().flat_map(|list| &list.body.list) {
+        match (attr, &kind) {
+            (ExtendedAttribute::NoArgs(a), ArgKind::DomString { nullable: false })
+                if a.0.0 == NULL_TO_EMPTY =>
+            {
+                kind = ArgKind::NullToEmptyString;
+            }
+            _ => {
+                return err(format!(
+                    "{context}: unsupported extended attribute on the attribute's type"
+                ));
+            }
+        }
+    }
+    Ok(Arg {
+        kind,
+        optional: false,
+        default: ArgDefault::None,
+    })
+}
+
 fn attribute_member(
     universe: &Universe,
     attr: &AttributeInterfaceMember<'_>,
@@ -725,11 +754,7 @@ fn attribute_member(
     let setter_arg = if readonly {
         None
     } else {
-        Some(Arg {
-            kind: universe.classify_arg(&attr.type_.type_)?,
-            optional: false,
-            default: ArgDefault::None,
-        })
+        Some(setter_arg(universe, &attr.type_, &context)?)
     };
     Ok(Member::Attribute {
         name: attr.identifier.0.to_owned(),
@@ -1056,11 +1081,7 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
                     let setter_arg = if readonly {
                         None
                     } else {
-                        Some(Arg {
-                            kind: universe.classify_arg(&attr.type_.type_)?,
-                            optional: false,
-                            default: ArgDefault::None,
-                        })
+                        Some(setter_arg(&universe, &attr.type_, &context)?)
                     };
                     Member::Attribute {
                         name: attr.identifier.0.to_owned(),
@@ -1195,6 +1216,9 @@ fn emit_args(
         let expr = match (&arg.kind, arg.optional, &arg.default) {
             (ArgKind::DomString { nullable: false }, false, _) => {
                 format!("cx.arg_dom_string(call, {i})?")
+            }
+            (ArgKind::NullToEmptyString, ..) => {
+                format!("cx.arg_null_to_empty_string(call, {i})?")
             }
             // `USVString?` and `optional USVString? = null` read the same: a
             // missing argument is `undefined`, which `arg_nullable_dom_string`

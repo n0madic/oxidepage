@@ -71,6 +71,8 @@ use netdata::{HeadersData, PendingNet, PendingResponse, ResponseData};
 use state::{AbortSignalData, HostData, JsRefs, TAG_NODE, TAG_SLAB};
 
 const BOOTSTRAP_JS: &str = include_str!("bootstrap.js");
+/// The Streams Standard (ADR-0048): a function `installLateGlobals` calls.
+const STREAMS_JS: &str = include_str!("streams.js");
 
 fn engine_error(throw: JsThrow) -> JsError {
     match throw {
@@ -284,6 +286,7 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         install_late_globals: get("installLateGlobals")?,
         new_storage_event: get("newStorageEvent")?,
         set_storage_keys: get("setStorageKeys")?,
+        performance_notification: get("performanceNotification")?,
         enqueue_microtask: get("enqueueMicrotask")?,
         mutation_notify: JsValue::Object(scope.new_function(
             "notifyMutationObservers",
@@ -468,8 +471,12 @@ fn install_late_globals(cx: &BindCx<'_>) -> Result<(), JsThrow> {
             .map(|refs| refs.install_late_globals.clone())
             .ok_or_else(|| JsThrow::Type("bootstrap not installed".into()))?
     };
+    let install_streams = cx
+        .scope
+        .eval(STREAMS_JS, "oxidepage:streams.js")
+        .map_err(JsThrow::from)?;
     cx.scope
-        .call(&helper, &JsValue::Undefined, &[])
+        .call(&helper, &JsValue::Undefined, &[install_streams])
         .map_err(JsThrow::from)?;
     Ok(())
 }
@@ -509,6 +516,21 @@ fn install_native_helpers(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     // `__oxide_resourceTimings(after)` feeds the resource timeline the
     // bootstrap's `performance` layer keeps (ADR-0044).
     define_fn(cx, &global, "__oxide_resourceTimings", 1, resource_timings)?;
+    // Which document the timeline belongs to, and the two ways it asks for a
+    // `PerformanceObserver` delivery task (ADR-0048): now, and whenever a
+    // fetch completes.
+    define_fn(cx, &global, "__oxide_documentEpoch", 0, |cx, _| {
+        Ok(JsValue::Number(f64::from(cx.state.performance.epoch.get())))
+    })?;
+    define_fn(cx, &global, "__oxide_queuePerformanceTask", 0, |cx, _| {
+        cx.state.performance.due.set(true);
+        Ok(JsValue::Undefined)
+    })?;
+    define_fn(cx, &global, "__oxide_observeResources", 1, |cx, call| {
+        let watching = matches!(call.arg(0), JsValue::Bool(true));
+        cx.state.performance.watches_resources.set(watching);
+        Ok(JsValue::Undefined)
+    })?;
     define_fn(cx, &global, "__oxide_createObjectURL", 1, create_object_url)?;
     define_fn(cx, &global, "__oxide_revokeObjectURL", 1, revoke_object_url)?;
 
@@ -2707,6 +2729,50 @@ pub fn deliver_observations(cx: &BindCx<'_>) -> bool {
         {
             cx.report_callback_error(&error);
         }
+    }
+    delivered
+}
+
+/// The performance timeline task: calls every `PerformanceObserver` of this
+/// world that has entries waiting (ADR-0048). Returns whether any was called.
+///
+/// Call it only when [`WorldState::performance_task_due`] says so; that check
+/// needs no JS scope.
+pub fn deliver_performance_entries(cx: &BindCx<'_>) -> bool {
+    cx.state.begin_performance_task();
+    let next = {
+        let js = cx.state.js.borrow();
+        let Some(refs) = js.as_ref() else {
+            return false;
+        };
+        refs.performance_notification.clone()
+    };
+    let mut delivered = false;
+    loop {
+        let first = JsValue::Bool(!delivered);
+        let notification = match cx.scope.call(&next, &JsValue::Undefined, &[first]) {
+            Ok(JsValue::Object(notification)) => notification,
+            Ok(_) => break,
+            Err(error) => {
+                cx.report_callback_error(&error);
+                break;
+            }
+        };
+        let part = |name: &str| cx.scope.get(&notification, name);
+        let (Ok(callback), Ok(observer), Ok(list), Ok(options)) =
+            (part("0"), part("1"), part("2"), part("3"))
+        else {
+            break;
+        };
+        delivered = true;
+        if let Err(error) = cx
+            .scope
+            .call(&callback, &observer, &[list, observer.clone(), options])
+        {
+            cx.report_callback_error(&error);
+        }
+        // Each callback is a script run of its own.
+        microtask_checkpoint(cx);
     }
     delivered
 }

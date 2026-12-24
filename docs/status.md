@@ -40,9 +40,9 @@ v1 limits.
   check, so a missing required argument is a `TypeError` rather than the
   string `"undefined"`. `HTMLElement` reflects `title`, `lang`, `translate`,
   `dir`, `hidden` (with `"until-found"`), `inert`, `accessKey`, `autofocus`
-  and `tabIndex` (with HTML's per-element defaults); `innerText`,
-  `draggable`, `spellcheck`, `contentEditable` and `popover` are not
-  installed. `Document` has the `scripts`, `forms`, `images`, `links`, `embeds`
+  and `tabIndex` (with HTML's per-element defaults), and has `innerText` and
+  `outerText` (ADR-0048); `draggable`, `spellcheck`, `contentEditable` and
+  `popover` are not installed. `Document` has the `scripts`, `forms`, `images`, `links`, `embeds`
   and `plugins` collections; the obsolete `anchors`, `applets` and `all` are
   not installed. Event loop v1: timers (min-heap), microtask checkpoints, observer
   delivery, the `document.readyState` /
@@ -287,7 +287,10 @@ v1 limits.
   are `PerformanceMark`/`PerformanceMeasure` instances, and Resource Timing
   (`PerformanceResourceTiming` for every completed subresource fetch, with the
   timing-allow check zeroing a cross-origin entry's phases and sizes,
-  `clearResourceTimings`/`setResourceTimingBufferSize`; ADR-0044);
+  `clearResourceTimings`/`setResourceTimingBufferSize`; ADR-0044), all three
+  observable through `PerformanceObserver` — `supportedEntryTypes` is exactly
+  `mark`, `measure`, `resource`; navigation, paint and layout-shift entries are
+  not recorded (ADR-0048);
   `ResizeObserver` (content/border/device-pixel box) and `IntersectionObserver`
   (`root`/`rootMargin`/`threshold`, `takeRecords`). Observers deliver from the
   page event loop behind an O(1) gate (DOM versions + paint stamp), with entry
@@ -301,14 +304,19 @@ v1 limits.
   `DomSanitizer`; **real** inert `Document`s since ADR-0017, not shims),
   `Element.setAttributeNS`/`removeAttributeNS`
   (namespaced SVG attributes), and — most importantly — `Response.body` as a
-  minimal `ReadableStream` (fetch backends read `body.getReader()`; without it
-  every runtime fetch returned an empty body). Plus the SPA primitives `crypto`
+  `ReadableStream` (fetch backends read `body.getReader()`; without it
+  every runtime fetch returned an empty body). It was a minimal object until
+  ADR-0048 made it the Streams Standard's class, beside `WritableStream`,
+  `pipeTo`/`pipeThrough` and the two queuing strategies. Byte streams and BYOB
+  readers, `tee()`, async iteration, `ReadableStream.from()`,
+  `TransformStream` and stream transfer are absent. Plus the SPA primitives `crypto`
   (`getRandomValues`/`randomUUID`), `TextEncoder`/`TextDecoder`,
   `requestIdleCallback`, Web Storage (`localStorage`/`sessionStorage`, in-memory),
   and the History API (`pushState`/`replaceState`/`popstate`). The per-page
   network budget is CLI-configurable (`--max-bytes`, `--max-requests`). No
   `crypto.subtle`, no `Response.clone`, no persistent storage;
-  `sendBeacon`/`PerformanceObserver` are omitted (tracking-only). `Blob`/`File`
+  `sendBeacon` is omitted (tracking-only); `PerformanceObserver` was too, until
+  ADR-0048. `Blob`/`File`
   and `Response.blob()` arrived later, with ADR-0032 Phase 4. Decisions and v1
   limits: ADR-0012.
 - **CSS transforms, containing blocks, inline SVG (v1)**: done. What a real page

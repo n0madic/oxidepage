@@ -4963,6 +4963,263 @@ dom/nodes/remove-next-sibling-during-replace-with.html	__harness__	OK
 dom/nodes/remove-unscopable.html	__harness__	OK
 dom/nodes/rootNode.html	__harness__	OK
 dom/nodes/svg-template-querySelector.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/dynamic-getter.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/getter-first-letter-marker-multicol.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	::first-letter styles applied ("<div class='first-letter-uppercase' style='width:0'>abc def")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	::first-line styles applied ("<div class='first-line-uppercase' style='width:0'>abc def")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	::first-line styles applied ("<div class='first-line-uppercase'>abc")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	text-transform handles Turkish casing ("<div><div lang='tr' style='text-transform:uppercase'>i ı")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	undefined ("<select><option>one</option><div><optgroup label=optgroup><div><option><span>two")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/getter.html	unopened <details> ignored ("<div><details><summary>abc</summary>123")	FAIL
+html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal&contenteditable=plaintext-only	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal&contenteditable=true	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre&contenteditable=plaintext-only	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre&contenteditable=true	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-line	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-line&contenteditable=plaintext-only	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-line&contenteditable=true	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=plaintext-only	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=true	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js	__harness__	OK
+html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html	__harness__	OK
+performance-timeline/buffered-does-not-sync-invoke.html	__harness__	OK
+performance-timeline/buffered-flag-after-timeout.any.js	__harness__	OK
+performance-timeline/buffered-flag-observer.any.js	__harness__	OK
+performance-timeline/buffered-flag-with-entryTypes-observer.tentative.any.js	__harness__	OK
+performance-timeline/case-sensitivity.any.js	__harness__	OK
+performance-timeline/case-sensitivity.any.js	getEntriesByName values are case sensitive	FAIL
+performance-timeline/droppedentriescount.any.js	__harness__	OK
+performance-timeline/get-invalid-entries.html	Get invalid entries from worker and window.	FAIL
+performance-timeline/get-invalid-entries.html	__harness__	OK
+performance-timeline/idlharness.any.js	__harness__	OK
+performance-timeline/idlharness.any.js	idl_test setup	FAIL
+performance-timeline/multiple-buffered-flag-observers.any.js	__harness__	OK
+performance-timeline/navigation-id-worker-created-entries.html	Navigation id of performance entries created by workers should be 0.	FAIL
+performance-timeline/navigation-id-worker-created-entries.html	__harness__	OK
+performance-timeline/not-clonable.html	Test that a postMessage of a performance entry fails	FAIL
+performance-timeline/not-clonable.html	__harness__	OK
+performance-timeline/observer-buffered-false.any.js	__harness__	OK
+performance-timeline/performanceentry-tojson.any.js	__harness__	OK
+performance-timeline/po-callback-mutate.any.js	__harness__	OK
+performance-timeline/po-disconnect-removes-observed-types.any.js	__harness__	OK
+performance-timeline/po-disconnect.any.js	__harness__	OK
+performance-timeline/po-entries-sort.any.js	__harness__	OK
+performance-timeline/po-getentries.any.js	__harness__	OK
+performance-timeline/po-mark-measure.any.js	__harness__	OK
+performance-timeline/po-observe-repeated-type.any.js	__harness__	OK
+performance-timeline/po-observe-type.any.js	__harness__	OK
+performance-timeline/po-observe.any.js	__harness__	OK
+performance-timeline/po-observe.html	PerformanceObserverInit.buffered should retrieve previously buffered entries	TIMEOUT
+performance-timeline/po-observe.html	__harness__	TIMEOUT
+performance-timeline/po-resource.html	__harness__	OK
+performance-timeline/po-takeRecords.any.js	__harness__	OK
+performance-timeline/supportedEntryTypes-cross-realm-access.html	__harness__	OK
+performance-timeline/supportedEntryTypes.any.js	__harness__	OK
+performance-timeline/timing-removed-iframe.html	Test that a removed iframe which timing is accessed does not crash the renderer.	FAIL
+performance-timeline/timing-removed-iframe.html	__harness__	OK
+performance-timeline/webtiming-resolution.any.js	Verifies the resolution of performance.now() is at least 5 microseconds.	FAIL
+performance-timeline/webtiming-resolution.any.js	__harness__	OK
+performance-timeline/worker-with-performance-observer.html	Worker: Test Performance Observer inside a worker.	FAIL
+performance-timeline/worker-with-performance-observer.html	__harness__	OK
+streams/idlharness.any.js	__harness__	OK
+streams/idlharness.any.js	idl_test setup	FAIL
+streams/piping/abort.any.js	__harness__	OK
+streams/piping/abort.any.js	pipeTo on a teed readable byte stream should only be aborted when both branches are aborted	FAIL
+streams/piping/close-propagation-backward.any.js	__harness__	OK
+streams/piping/close-propagation-forward.any.js	__harness__	OK
+streams/piping/error-propagation-backward.any.js	__harness__	OK
+streams/piping/error-propagation-forward.any.js	__harness__	OK
+streams/piping/flow-control.any.js	__harness__	OK
+streams/piping/general-addition.any.js	__harness__	OK
+streams/piping/general.any.js	__harness__	OK
+streams/piping/multiple-propagation.any.js	__harness__	OK
+streams/piping/pipe-through.any.js	__harness__	OK
+streams/piping/then-interception.any.js	__harness__	OK
+streams/piping/then-interception.any.js	tee should not be observable	FAIL
+streams/piping/throwing-options.any.js	__harness__	OK
+streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventAbort throws	FAIL
+streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventCancel throws	FAIL
+streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventClose throws	FAIL
+streams/piping/throwing-options.any.js	pipeThrough should stop after getting signal throws	FAIL
+streams/piping/transform-streams.any.js	Piping through an identity transform stream should close the destination when the source closes	FAIL
+streams/piping/transform-streams.any.js	__harness__	OK
+streams/queuing-strategies-size-function-per-global.window.js	ByteLengthQueuingStrategy size should be different for objects in different realms	FAIL
+streams/queuing-strategies-size-function-per-global.window.js	CountQueuingStrategy size should be different for objects in different realms	FAIL
+streams/queuing-strategies-size-function-per-global.window.js	__harness__	OK
+streams/queuing-strategies.any.js	__harness__	OK
+streams/readable-streams/async-iterator.any.js	Acquiring a reader after exhaustively async-iterating a stream	FAIL
+streams/readable-streams/async-iterator.any.js	Acquiring a reader after partially async-iterating a stream	FAIL
+streams/readable-streams/async-iterator.any.js	Acquiring a reader after return()ing from a stream that errors	FAIL
+streams/readable-streams/async-iterator.any.js	Acquiring a reader and reading the remaining chunks after partially async-iterating a stream with preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	Async iterator instances should have the correct list of properties	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a closed stream never executes the loop body, but works fine	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a partially consumed stream	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a pull source	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a pull source manually	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a pull source with undefined values	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a push source	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating a push source with undefined values	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating an empty but not closed/errored stream never executes the loop body and stalls the async function	FAIL
+streams/readable-streams/async-iterator.any.js	Async-iterating an errored stream throws	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when breaking inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when breaking inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when manually calling return(); preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when manually calling return(); preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when returning inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when returning inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when throwing inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.js	Cancellation behavior when throwing inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	__harness__	OK
+streams/readable-streams/async-iterator.any.js	close() while next() is pending	FAIL
+streams/readable-streams/async-iterator.any.js	next() rejects if the stream errors	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; next() that reports an error(); next() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; next() that reports an error(); return()	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; next() that reports an error(); return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; next() that reports an error; next()	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; return()	FAIL
+streams/readable-streams/async-iterator.any.js	next() that succeeds; return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	return() does not rejects if the stream has not errored yet	FAIL
+streams/readable-streams/async-iterator.any.js	return() rejects if the stream has errored	FAIL
+streams/readable-streams/async-iterator.any.js	return() should unlock the stream synchronously when preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.js	return() should unlock the stream synchronously when preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.js	return(); next()	FAIL
+streams/readable-streams/async-iterator.any.js	return(); next() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	return(); next() with delayed cancel()	FAIL
+streams/readable-streams/async-iterator.any.js	return(); next() with delayed cancel() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	return(); return()	FAIL
+streams/readable-streams/async-iterator.any.js	return(); return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.js	values() throws if there's already a lock	FAIL
+streams/readable-streams/bad-strategies.any.js	__harness__	OK
+streams/readable-streams/bad-underlying-sources.any.js	__harness__	OK
+streams/readable-streams/cancel.any.js	__harness__	OK
+streams/readable-streams/constructor.any.js	__harness__	OK
+streams/readable-streams/count-queuing-strategy-integration.any.js	__harness__	OK
+streams/readable-streams/cross-realm-crash.window.js	__harness__	OK
+streams/readable-streams/cross-realm-crash.window.js	should not crash on reading from stream cancelled in destroyed realm	FAIL
+streams/readable-streams/default-reader.any.js	__harness__	OK
+streams/readable-streams/floating-point-total-queue-size.any.js	__harness__	OK
+streams/readable-streams/from.any.js	ReadableStream.from accepts a ReadableStream	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a ReadableStream async iterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a Set	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a Set iterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a string	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a sync generator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a sync iterable of promises	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a sync iterable of values	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts a sync iterable with a function iterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an array iterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an array of promises	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an array of values	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an async generator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an async iterable	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an async iterable with a function iterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from accepts an empty iterable	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from ignores @@iterator if @@asyncIterator exists	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from ignores a null @@asyncIterator	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from re-throws errors from calling the @@asyncIterator method	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from re-throws errors from calling the @@iterator method	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from(array), push() to array while reading	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: calls next() after first read()	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancel() rejects when return() fulfills with a non-object	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancel() rejects when return() is not a method	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancel() rejects when return() rejects	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancel() rejects when return() throws synchronously	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancel() resolves when return() method is missing	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: cancelling the returned stream calls and awaits return()	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: reader.cancel() inside next()	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: reader.cancel() inside return()	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: reader.read() inside next()	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: return() is not called when iterator completes normally	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: stream errors when next() fulfills with a non-object	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: stream errors when next() rejects	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: stream errors when next() returns a non-object	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: stream errors when next() throws synchronously	FAIL
+streams/readable-streams/from.any.js	ReadableStream.from: stream stalls when next() never settles	FAIL
+streams/readable-streams/from.any.js	__harness__	OK
+streams/readable-streams/garbage-collection.any.js	__harness__	OK
+streams/readable-streams/general.any.js	__harness__	OK
+streams/readable-streams/global.html	Can enqueue chunks from multiple globals	FAIL
+streams/readable-streams/global.html	Cancel promise is created in same global as stream	FAIL
+streams/readable-streams/global.html	Closed Promise in correct global	FAIL
+streams/readable-streams/global.html	Closing errored stream throws object in appropriate global	FAIL
+streams/readable-streams/global.html	Correct errors and globals for closed streams	FAIL
+streams/readable-streams/global.html	Desired size can be grafted from one prototype to another	FAIL
+streams/readable-streams/global.html	Reader objects in correct global	FAIL
+streams/readable-streams/global.html	Stream objects created in expected globals	FAIL
+streams/readable-streams/global.html	Tee Branches in correct global	FAIL
+streams/readable-streams/global.html	__harness__	OK
+streams/readable-streams/owning-type-message-port.tentative.any.js	Second branch of owning ReadableStream tee should end up into errors with transfer only values	FAIL
+streams/readable-streams/owning-type-message-port.tentative.any.js	Transferred MessageChannel works as expected	FAIL
+streams/readable-streams/owning-type-message-port.tentative.any.js	__harness__	OK
+streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should clone JS Objects with serializables when teeing	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should clone serializable objects when teeing	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should close serialized chunks	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should error when trying to enqueue not serializable values	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should transfer JS chunks with transferred values	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.js	__harness__	OK
+streams/readable-streams/owning-type.tentative.any.js	ReadableStream can be constructed with owning type	FAIL
+streams/readable-streams/owning-type.tentative.any.js	ReadableStream of type owning should call start with a ReadableStreamDefaultController	FAIL
+streams/readable-streams/owning-type.tentative.any.js	ReadableStream of type owning should transfer enqueued chunks	FAIL
+streams/readable-streams/owning-type.tentative.any.js	ReadableStream should be able to call enqueue with an empty transfer list	FAIL
+streams/readable-streams/owning-type.tentative.any.js	ReadableStream should check transfer parameter	FAIL
+streams/readable-streams/owning-type.tentative.any.js	__harness__	OK
+streams/readable-streams/patched-global.any.js	ReadableStream async iterator should use the original values of getReader() and ReadableStreamDefaultReader methods	FAIL
+streams/readable-streams/patched-global.any.js	ReadableStream tee() should not call the global ReadableStream	FAIL
+streams/readable-streams/patched-global.any.js	ReadableStream tee() should not touch Object.prototype properties	FAIL
+streams/readable-streams/patched-global.any.js	__harness__	OK
+streams/readable-streams/patched-global.any.js	tee() should not call Promise.prototype.then()	FAIL
+streams/readable-streams/read-task-handling.window.js	__harness__	OK
+streams/readable-streams/reentrant-strategies.any.js	__harness__	OK
+streams/readable-streams/reentrant-strategies.any.js	tee() inside size() should work	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches in reverse order should aggregate the cancel reasons into an array	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches in sequence with delay	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches should aggregate the cancel reasons into an array	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling branch1 should finish when branch2 reads until end of stream	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling branch1 should finish when original stream errors	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling branch1 should not impact branch2	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: canceling branch2 should not impact branch1	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: closing the original should immediately close the branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: enqueue() and close() while both branches are pulling	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: erroring a teed stream should error both branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: erroring a teed stream should properly handle canceled branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: erroring the original should immediately error the branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: errors in the source should propagate to both branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: failing to cancel the original stream should cause cancel() to reject on branches	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: failing to cancel when canceling both branches in sequence with delay	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: rs.tee() returns an array of two ReadableStreams	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: should be able to read one branch to the end without affecting the other	FAIL
+streams/readable-streams/tee.any.js	ReadableStream teeing: values should be equal across each branch	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee should not pull more chunks than can fit in the branch queue	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee should not pull when original is already errored	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee should not use a modified ReadableStream constructor from the global object	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee should only pull enough to fill the emptiest queue	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when original stream errors while both branches are reading	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when original stream errors while branch 1 is reading	FAIL
+streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when original stream errors while branch 2 is reading	FAIL
+streams/readable-streams/tee.any.js	__harness__	OK
+streams/readable-streams/templated.any.js	ReadableStream (empty): instances have the correct methods and properties	FAIL
+streams/readable-streams/templated.any.js	__harness__	OK
+streams/writable-streams/aborting.any.js	__harness__	OK
+streams/writable-streams/bad-strategies.any.js	__harness__	OK
+streams/writable-streams/bad-underlying-sinks.any.js	__harness__	OK
+streams/writable-streams/byte-length-queuing-strategy.any.js	__harness__	OK
+streams/writable-streams/close.any.js	__harness__	OK
+streams/writable-streams/constructor.any.js	__harness__	OK
+streams/writable-streams/count-queuing-strategy.any.js	__harness__	OK
+streams/writable-streams/error.any.js	__harness__	OK
+streams/writable-streams/floating-point-total-queue-size.any.js	__harness__	OK
+streams/writable-streams/garbage-collection.any.js	__harness__	OK
+streams/writable-streams/general.any.js	__harness__	OK
+streams/writable-streams/properties.any.js	__harness__	OK
+streams/writable-streams/reentrant-strategy.any.js	__harness__	OK
+streams/writable-streams/start.any.js	__harness__	OK
+streams/writable-streams/write.any.js	__harness__	OK
 url/javascript-urls.window.js	__harness__	OK
 url/javascript-urls.window.js	javascript: URL that fails to parse due to invalid host	FAIL
 url/percent-encoding.window.js	Input A with encoding big5	FAIL
@@ -5273,3 +5530,77 @@ url/urlsearchparams-sort.any.js	Parse and sort: ﬃ&🌈	FAIL
 url/urlsearchparams-sort.any.js	URL parse and sort: ﬃ&🌈	FAIL
 url/urlsearchparams-sort.any.js	__harness__	OK
 url/urlsearchparams-stringifier.any.js	__harness__	OK
+user-timing/buffered-flag.any.js	__harness__	OK
+user-timing/case-sensitivity.any.js	__harness__	OK
+user-timing/clearMarks.html	__harness__	OK
+user-timing/clearMeasures.html	__harness__	OK
+user-timing/clear_all_marks.any.js	__harness__	OK
+user-timing/clear_all_measures.any.js	__harness__	OK
+user-timing/clear_non_existent_mark.any.js	__harness__	OK
+user-timing/clear_non_existent_measure.any.js	__harness__	OK
+user-timing/clear_one_mark.any.js	__harness__	OK
+user-timing/clear_one_measure.any.js	__harness__	OK
+user-timing/entry_type.any.js	Validate the user timing entry type PerformanceMark	FAIL
+user-timing/entry_type.any.js	Validate the user timing entry type PerformanceMeasure	FAIL
+user-timing/entry_type.any.js	__harness__	OK
+user-timing/idlharness.any.js	__harness__	OK
+user-timing/idlharness.any.js	idl_test setup	FAIL
+user-timing/invoke_with_timing_attributes.html	__harness__	OK
+user-timing/invoke_without_parameter.html	__harness__	OK
+user-timing/mark-entry-constructor.any.js	__harness__	OK
+user-timing/mark-errors.any.js	[new PerformanceMark]: Infinity should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[new PerformanceMark]: NaN should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[new PerformanceMark]: Number should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[new PerformanceMark]: String should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[performance.mark]: Infinity should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[performance.mark]: NaN should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[performance.mark]: Number should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	[performance.mark]: String should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.js	__harness__	OK
+user-timing/mark-l3.any.js	__harness__	OK
+user-timing/mark-measure-feature-detection.html	__harness__	OK
+user-timing/mark-measure-return-objects.any.js	__harness__	OK
+user-timing/mark.any.js	__harness__	OK
+user-timing/mark.html	__harness__	OK
+user-timing/mark_exceptions.html	__harness__	OK
+user-timing/measure-exceptions.html	Passing 'domComplete' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'domContentLoadedEventEnd' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'domContentLoadedEventStart' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'domInteractive' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'loadEventEnd' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'loadEventStart' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'redirectEnd' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'redirectStart' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'secureConnectionStart' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'unloadEventEnd' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 'unloadEventStart' as a mark to measure API should cause error when the mark is empty.	FAIL
+user-timing/measure-exceptions.html	Passing 51.15 as a mark to measure API should cause error.	FAIL
+user-timing/measure-exceptions.html	__harness__	OK
+user-timing/measure-l3.any.js	When the end mark is given and the start is unprovided, the end time of the measure entry should be the end mark's time, the start time should be 0.	FAIL
+user-timing/measure-l3.any.js	__harness__	OK
+user-timing/measure-with-dict.any.js	__harness__	OK
+user-timing/measure-with-dict.any.js	measure entries' detail and start/end are customizable	FAIL
+user-timing/measure-with-dict.any.js	measure should throw a TypeError when passed an invalid argument combination	FAIL
+user-timing/measure.html	__harness__	OK
+user-timing/measure_associated_with_navigation_timing.html	Measure from most recent mark to navigationStart should have longer duration.	FAIL
+user-timing/measure_associated_with_navigation_timing.html	Measure of current mark to navigationStart should be negative value.	FAIL
+user-timing/measure_associated_with_navigation_timing.html	__harness__	OK
+user-timing/measure_exception.html	Invocation of performance.measure("Exception7", "redirectStart") should throw INVALID_ACCESS_ERR Exception.	FAIL
+user-timing/measure_exception.html	Invocation of performance.measure("Exception8", {"detail": "non-empty"}) should throw TypeError Exception.	FAIL
+user-timing/measure_exception.html	Invocation of performance.measure("Exception9", {"start": 1, "duration": 2, "end": 3}) should throw TypeError Exception.	FAIL
+user-timing/measure_exception.html	__harness__	OK
+user-timing/measure_exceptions_navigation_timing.html	__harness__	OK
+user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "loadEventEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
+user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "loadEventEnd", "loadEventEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
+user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "loadEventEnd", "responseEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
+user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "navigationStart", "loadEventEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
+user-timing/measure_navigation_timing.html	__harness__	OK
+user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_mark_end")[0].startTime is correct	FAIL
+user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_nav_end")[0].startTime is correct	FAIL
+user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_no_end")[0].startTime is correct	FAIL
+user-timing/measure_syntax_err.any.js	__harness__	OK
+user-timing/measures.html	__harness__	OK
+user-timing/structured-serialize-detail.any.js	__harness__	OK
+user-timing/supported-usertiming-types.any.js	__harness__	OK
+user-timing/user-timing-tojson.html	__harness__	OK
+user-timing/user_timing_exists.any.js	__harness__	OK

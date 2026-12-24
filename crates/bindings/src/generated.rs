@@ -2821,6 +2821,18 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor_ce(
         &proto_html_element,
+        "innerText",
+        gen_html_element_get_inner_text,
+        gen_html_element_set_inner_text,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_element,
+        "outerText",
+        gen_html_element_get_outer_text,
+        gen_html_element_set_outer_text,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_element,
         "autofocus",
         gen_html_element_get_autofocus,
         gen_html_element_set_autofocus,
@@ -8651,7 +8663,7 @@ fn gen_shadow_root_get_inner_html(cx: &BindCx<'_>, call: &HostCall) -> Result<Js
 fn gen_shadow_root_set_inner_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_shadow_root(&call.this)?;
     cx.require_args(call, 1, "ShadowRoot.innerHTML setter")?;
-    let a0 = cx.arg_dom_string(call, 0)?;
+    let a0 = cx.arg_null_to_empty_string(call, 0)?;
     imp::shadow_root::set_inner_html(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
@@ -9036,7 +9048,7 @@ fn gen_element_get_inner_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValu
 fn gen_element_set_inner_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_element(&call.this)?;
     cx.require_args(call, 1, "Element.innerHTML setter")?;
-    let a0 = cx.arg_dom_string(call, 0)?;
+    let a0 = cx.arg_null_to_empty_string(call, 0)?;
     imp::element::set_inner_html(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
@@ -9049,7 +9061,7 @@ fn gen_element_get_outer_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValu
 fn gen_element_set_outer_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_element(&call.this)?;
     cx.require_args(call, 1, "Element.outerHTML setter")?;
-    let a0 = cx.arg_dom_string(call, 0)?;
+    let a0 = cx.arg_null_to_empty_string(call, 0)?;
     imp::element::set_outer_html(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
@@ -11270,6 +11282,32 @@ fn gen_html_element_set_access_key(cx: &BindCx<'_>, call: &HostCall) -> Result<J
     cx.require_args(call, 1, "HTMLElement.accessKey setter")?;
     let a0 = cx.arg_dom_string(call, 0)?;
     imp::html_element::set_access_key(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_inner_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::String(imp::html_element::inner_text(cx, this)?))
+}
+
+fn gen_html_element_set_inner_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLElement.innerText setter")?;
+    let a0 = cx.arg_null_to_empty_string(call, 0)?;
+    imp::html_element::set_inner_text(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_outer_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::String(imp::html_element::outer_text(cx, this)?))
+}
+
+fn gen_html_element_set_outer_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLElement.outerText setter")?;
+    let a0 = cx.arg_null_to_empty_string(call, 0)?;
+    imp::html_element::set_outer_text(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
 

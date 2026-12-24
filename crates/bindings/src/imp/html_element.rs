@@ -2,9 +2,10 @@
 //! the CSSOM-View `offset*` family.
 
 use oxidepage_base::NodeId;
-use oxidepage_dom::LocalName;
 use oxidepage_dom::custom_element::CustomElementState;
 use oxidepage_dom::node::html_name;
+use oxidepage_dom::node::is_text_kind;
+use oxidepage_dom::{DomExceptionKind, DomTree, LocalName};
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
@@ -271,3 +272,114 @@ pub(crate) fn dataset(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow>
 // `click`/`focus`/`blur` are the synthetic user interactions; they live in
 // `imp::interaction` next to `document.activeElement`, which they maintain.
 pub(crate) use crate::imp::interaction::{blur, click, focus};
+
+// === Rendered text ===
+
+/// `innerText`: the text as rendered, or `textContent` for an element that is
+/// not being rendered.
+pub(crate) fn inner_text(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
+    // Only a rendered document has boxes to flush, and a detached subtree must
+    // not pay for (or trigger) a reflow of the page it is not in.
+    let rendered = if cx.state.dom.borrow().node(this).is_connected() {
+        flush_layout(cx, this, |dom, _| {
+            oxidepage_layout::inner_text::inner_text(dom, this)
+        })
+    } else {
+        None
+    };
+    Ok(rendered.unwrap_or_else(|| cx.state.dom.borrow().text_content(this)))
+}
+
+/// `outerText` reads exactly as `innerText`; only the setters differ.
+pub(crate) fn outer_text(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
+    inner_text(cx, this)
+}
+
+pub(crate) fn set_inner_text(cx: &BindCx<'_>, this: NodeId, value: String) -> Result<(), JsThrow> {
+    let (removed, fragment) = {
+        let mut dom = cx.state.dom.borrow_mut();
+        let fragment = rendered_text_fragment(&mut dom, this, &value);
+        (dom.replace_all(this, Some(fragment)), fragment)
+    };
+    cx.free_detached(&removed);
+    cx.free_detached(&[fragment]);
+    Ok(())
+}
+
+pub(crate) fn set_outer_text(cx: &BindCx<'_>, this: NodeId, value: String) -> Result<(), JsThrow> {
+    let Some(parent) = cx.state.dom.borrow().node(this).parent() else {
+        return Err(cx.dom_throw(
+            DomExceptionKind::NoModificationAllowedError,
+            "outerText on an element without a parent",
+        ));
+    };
+    let mut detached = vec![this];
+    {
+        let mut dom = cx.state.dom.borrow_mut();
+        let previous = dom.node(this).prev_sibling();
+        let next = dom.node(this).next_sibling();
+        let fragment = rendered_text_fragment(&mut dom, this, &value);
+        if dom.node(fragment).first_child().is_none() {
+            // An empty string still leaves a Text node behind, for the merges
+            // below to fold into a neighbour.
+            let owner = dom.node_document(this);
+            let empty = dom.create_text_in(owner, "".into());
+            dom.append_child(fragment, empty)
+                .map_err(|e| cx.dom_exception(e))?;
+        }
+        dom.replace_child(parent, fragment, this)
+            .map_err(|e| cx.dom_exception(e))?;
+        detached.push(fragment);
+        if let Some(last) = next.and_then(|next| dom.node(next).prev_sibling()) {
+            detached.extend(merge_with_next_text(&mut dom, last));
+        }
+        if let Some(previous) = previous {
+            detached.extend(merge_with_next_text(&mut dom, previous));
+        }
+    }
+    cx.free_detached(&detached);
+    Ok(())
+}
+
+/// HTML's "rendered text fragment": `text` with every line break (`\n`, `\r`
+/// or `\r\n`) as a `<br>` and the runs between them as Text nodes.
+fn rendered_text_fragment(dom: &mut DomTree, context: NodeId, text: &str) -> NodeId {
+    let owner = dom.node_document(context);
+    let fragment = dom.create_document_fragment_in(owner);
+    let append = |dom: &mut DomTree, node: NodeId| {
+        dom.append_child(fragment, node)
+            .expect("a fragment accepts Text and Element children");
+    };
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+        let (line, tail) = rest.split_at(end);
+        if !line.is_empty() {
+            let node = dom.create_text_in(owner, line.into());
+            append(dom, node);
+        }
+        rest = match tail.strip_prefix("\r\n") {
+            Some(after) => after,
+            None => tail.get(1..).unwrap_or_default(),
+        };
+        if !tail.is_empty() {
+            let br = dom.create_element_in(owner, html_name(LocalName::from("br")), Vec::new());
+            append(dom, br);
+        }
+    }
+    fragment
+}
+
+/// HTML's "merge with the next text node": folds the Text after `node` into
+/// `node`. Returns the node that left the tree, if any.
+fn merge_with_next_text(dom: &mut DomTree, node: NodeId) -> Option<NodeId> {
+    let next = dom.node(node).next_sibling()?;
+    if !is_text_kind(dom.node(node).data().kind()) || !is_text_kind(dom.node(next).data().kind()) {
+        return None;
+    }
+    let mut merged = dom.node(node).character_data()?.to_string();
+    merged.push_str(dom.node(next).character_data()?);
+    dom.set_character_data(node, merged.into());
+    dom.remove(next);
+    Some(next)
+}

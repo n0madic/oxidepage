@@ -2329,17 +2329,25 @@ impl DomTree {
     /// produce one. Returns the removed children so the caller can free them.
     pub fn replace_all(&mut self, parent: NodeId, node: Option<NodeId>) -> Vec<NodeId> {
         let removed: Vec<NodeId> = self.children(parent).collect();
+        // Named before the insertion empties a fragment: the record lists what
+        // `parent` gained, which for a fragment is its children.
+        let added_nodes: Vec<NodeId> = match node {
+            Some(fragment) if self.node(fragment).data().kind() == NodeKind::DocumentFragment => {
+                self.children(fragment).collect()
+            }
+            other => other.into_iter().collect(),
+        };
         for &child in &removed {
             self.remove_internal(child, true);
         }
         if let Some(node) = node {
             self.insert_internal(node, parent, None, true);
         }
-        if !removed.is_empty() || node.is_some() {
+        if !removed.is_empty() || !added_nodes.is_empty() {
             self.queue_child_list_record(
                 parent,
                 RecordContents {
-                    added_nodes: node.into_iter().collect(),
+                    added_nodes,
                     removed_nodes: removed.clone(),
                     previous_sibling: None,
                     next_sibling: None,

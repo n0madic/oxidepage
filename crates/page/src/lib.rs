@@ -5062,6 +5062,9 @@ impl Page {
             // delivery lands before `settle()` returns and RO-mutation chains
             // converge across loop iterations (ADR-0011).
             progressed |= self.deliver_observations();
+            // `PerformanceObserver` callbacks: a task, so the `mark()` or the
+            // fetch that produced an entry has fully returned.
+            progressed |= self.deliver_performance_entries();
             // A driver's decisions about paused requests, immediately before
             // the net events they produce (ADR-0032 D3). After the suspended
             // early-out above, because resolving a pause runs page work.
@@ -7400,6 +7403,24 @@ impl Page {
         for world in self.worlds.all() {
             delivered |= self
                 .with_cx_in(world.id, oxidepage_bindings::deliver_observations)
+                .unwrap_or(false);
+        }
+        delivered
+    }
+
+    /// Runs the performance timeline task of every world that has one due
+    /// (ADR-0048) — nested contexts included, each over its own timeline.
+    fn deliver_performance_entries(&self) -> bool {
+        let mut delivered = false;
+        for world in self.worlds.all() {
+            if !world
+                .state()
+                .is_some_and(|state| state.performance_task_due())
+            {
+                continue;
+            }
+            delivered |= self
+                .with_cx_in(world.id, oxidepage_bindings::deliver_performance_entries)
                 .unwrap_or(false);
         }
         delivered

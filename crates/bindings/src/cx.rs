@@ -2010,6 +2010,14 @@ impl BindCx<'_> {
             .map_err(JsThrow::from)
     }
 
+    /// `[LegacyNullToEmptyString] DOMString`: only `null` becomes `""`.
+    pub fn arg_null_to_empty_string(&self, call: &HostCall, i: usize) -> Result<String, JsThrow> {
+        match call.arg(i) {
+            JsValue::Null => Ok(String::new()),
+            value => self.scope.coerce_string(&value).map_err(JsThrow::from),
+        }
+    }
+
     pub fn arg_nullable_dom_string(
         &self,
         call: &HostCall,

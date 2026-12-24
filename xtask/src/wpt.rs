@@ -46,6 +46,16 @@ const VENDOR_DIRS: &[&str] = &[
     "css/cssom-view/support",
     "css/css-flexbox",
     "css/css-flexbox/support",
+    "html/dom/elements/the-innertext-and-outertext-properties",
+    "performance-timeline",
+    "performance-timeline/resources",
+    "user-timing",
+    "user-timing/resources",
+    "streams",
+    "streams/resources",
+    "streams/piping",
+    "streams/readable-streams",
+    "streams/writable-streams",
 ];
 
 /// Directories whose vendored `.html` files are filtered to testharness tests
@@ -65,6 +75,13 @@ const RUN_DIRS: &[&str] = &[
     "css/cssom",
     "css/cssom-view",
     "css/css-flexbox",
+    "html/dom/elements/the-innertext-and-outertext-properties",
+    "performance-timeline",
+    "user-timing",
+    "streams",
+    "streams/piping",
+    "streams/readable-streams",
+    "streams/writable-streams",
 ];
 
 /// `url/` test files skipped: IDL-harness conformance and the huge IDNA
@@ -361,6 +378,16 @@ pub fn run(workspace: &Path, update: bool, filter: Option<&str>) -> ExitCode {
     if let Some(filter) = filter {
         test_files.retain(|p| p.to_string_lossy().contains(filter));
     }
+    // A file is run once per variant it declares, each its own row set.
+    let test_files: Vec<(PathBuf, String)> = test_files
+        .into_iter()
+        .flat_map(|path| {
+            let variants = variants_of(&path);
+            variants
+                .into_iter()
+                .map(move |variant| (path.clone(), variant))
+        })
+        .collect();
     if test_files.is_empty() {
         eprintln!("wpt: no tests matched");
         return ExitCode::from(2);
@@ -384,26 +411,27 @@ pub fn run(workspace: &Path, update: bool, filter: Option<&str>) -> ExitCode {
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(path) = test_files.get(index) else {
+                    let Some((path, variant)) = test_files.get(index) else {
                         break;
                     };
                     let rel = path
                         .strip_prefix(&vendor)
                         .expect("test under vendor root")
                         .to_string_lossy()
-                        .replace('\\', "/");
+                        .replace('\\', "/")
+                        + variant;
                     // Retry once on a transient whole-file outcome (subprocess
                     // hang, crash, or no harness output): a genuinely-broken
                     // test fails both attempts, while a test that merely lost a
                     // scheduling race under machine load passes the retry. Keeps
                     // flaky-but-passing tests in the suite without polluting
                     // expectations.
-                    let mut outcome = run_single_subprocess(&exe, path);
+                    let mut outcome = run_single_subprocess(&exe, path, variant);
                     let transient = outcome.iter().any(|(subtest, status)| {
                         subtest == "__harness__" && is_transient_status(status)
                     });
                     if transient {
-                        outcome = run_single_subprocess(&exe, path);
+                        outcome = run_single_subprocess(&exe, path, variant);
                     }
                     let mut results = results_mutex.lock().expect("results mutex");
                     insert_outcome(&mut results, &rel, outcome);
@@ -587,10 +615,11 @@ fn insert_outcome(
 /// pipe buffer of output (large `testharness` result sets, ~100 KB) would
 /// otherwise deadlock — the child blocks writing to a full pipe while the
 /// parent waits for it to exit before reading.
-fn run_single_subprocess(exe: &Path, test: &Path) -> Vec<(String, String)> {
+fn run_single_subprocess(exe: &Path, test: &Path, variant: &str) -> Vec<(String, String)> {
     let child = Command::new(exe)
         .arg("wpt-single")
         .arg(test)
+        .arg(variant)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn();
@@ -662,8 +691,33 @@ fn parse_single_output(output: &str) -> Vec<(String, String)> {
 
 // === wpt-single (child) ===
 
-/// Runs one testharness.js file in-process, printing TSV results.
-pub fn run_single(workspace: &Path, test: &Path) -> ExitCode {
+/// The query strings an `.html` test asks to be loaded with
+/// (`<meta name=variant content="?…">`), or the empty one alone.
+///
+/// A file that declares variants means nothing without them: it reads its
+/// parameters from `location.search`. The `// META: variant=` of the `.any.js`
+/// files is a different thing here — each splits one long list of subtests to
+/// fit a harness timeout, and the bare URL runs them all.
+fn variants_of(test: &Path) -> Vec<String> {
+    let mut variants = Vec::new();
+    if test.extension().is_some_and(|e| e == "html")
+        && let Ok(source) = std::fs::read_to_string(test)
+    {
+        variants.extend(source.split('<').filter_map(|tag| {
+            (is_tag(tag, "meta") && extract_attr(tag, "name").as_deref() == Some("variant"))
+                .then(|| extract_attr(tag, "content"))
+                .flatten()
+        }));
+    }
+    if variants.is_empty() {
+        variants.push(String::new());
+    }
+    variants
+}
+
+/// Runs one testharness.js file in-process, printing TSV results. `variant` is
+/// the query string to load it with, `?` included, or empty.
+pub fn run_single(workspace: &Path, test: &Path, variant: &str) -> ExitCode {
     let vendor = vendor_root(workspace);
     // The path may be absolute (the parallel runner builds it that way) or
     // relative to the workspace (`xtask wpt-single tests/wpt/vendor/…`, as the
@@ -685,7 +739,7 @@ pub fn run_single(workspace: &Path, test: &Path) -> ExitCode {
     };
     let rel = rel.to_string_lossy().replace('\\', "/");
 
-    run_over_test_server(&vendor, &rel)
+    run_over_test_server(&vendor, &rel, variant)
 }
 
 /// Runs a test over a loopback [`TestServer`]: the engine navigates to the
@@ -698,7 +752,7 @@ pub fn run_single(workspace: &Path, test: &Path) -> ExitCode {
 /// any layout sized from the image collapsed. Serving the tree instead of
 /// rewriting it means images, fonts and `fetch()` all just work, and the engine
 /// is exercised through the same code path a real page takes.
-fn run_over_test_server(vendor: &Path, rel: &str) -> ExitCode {
+fn run_over_test_server(vendor: &Path, rel: &str, variant: &str) -> ExitCode {
     let html_rel = if let Some(stem) = rel.strip_suffix(".any.js") {
         format!("{stem}.any.html")
     } else if let Some(stem) = rel.strip_suffix(".window.js") {
@@ -708,7 +762,7 @@ fn run_over_test_server(vendor: &Path, rel: &str) -> ExitCode {
     };
 
     let server = crate::testserver::TestServer::start(vendor.to_path_buf(), REPORT_HOOK.to_owned());
-    let url = format!("http://127.0.0.1:{}/{html_rel}", server.port());
+    let url = format!("http://127.0.0.1:{}/{html_rel}{variant}", server.port());
 
     let page = match oxidepage_page::Page::new(oxidepage_page::PageOptions {
         // Loopback test server: keep HTTP(S)-only + budgets, allow 127.0.0.1.
@@ -897,6 +951,27 @@ mod tests {
         results.insert(("a".into(), "s2".into()), "FAIL".to_string());
         results.insert(("a".into(), "__harness__".into()), "OK".to_string());
         assert!(transient_results(&results).is_empty());
+    }
+
+    #[test]
+    fn a_file_runs_once_per_declared_variant() {
+        let dir =
+            std::env::temp_dir().join(format!("oxidepage-wpt-variants-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let with = dir.join("with.html");
+        std::fs::write(
+            &with,
+            "<meta name=\"variant\" content=\"?a=1\"><META name=variant content='?a=2'>\
+             <meta name=timeout content=long>",
+        )
+        .unwrap();
+        let without = dir.join("without.html");
+        std::fs::write(&without, "<meta charset=utf-8>").unwrap();
+        assert_eq!(variants_of(&with), ["?a=1", "?a=2"]);
+        assert_eq!(variants_of(&without), [""]);
+        std::fs::remove_file(&with).unwrap();
+        std::fs::remove_file(&without).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

@@ -98,6 +98,6 @@ blocking `@import` fetches appear in it too.
   - an `@import` reads `"link"`, not `"css"`;
   - a font reads `"css"`;
   - an `<iframe>` document is not reported to its parent at all.
-- `PerformanceObserver`, `resourcetimingbufferfull`, `serverTiming` contents
-  and the navigation and paint entry types remain unimplemented. Feature
-  detection for `PerformanceObserver` still answers no.
+- `resourcetimingbufferfull`, `serverTiming` contents and the navigation and
+  paint entry types remain unimplemented. (`PerformanceObserver`, once on this
+  list, arrived with ADR-0048.)

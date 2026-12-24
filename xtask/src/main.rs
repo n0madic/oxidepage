@@ -37,7 +37,10 @@ fn main() -> ExitCode {
             wpt::run(&workspace_root(), update, filter)
         }
         Some("wpt-single") => match args.get(1) {
-            Some(test) => wpt::run_single(&workspace_root(), Path::new(test)),
+            Some(test) => {
+                let variant = args.get(2).map_or("", String::as_str);
+                wpt::run_single(&workspace_root(), Path::new(test), variant)
+            }
             None => {
                 eprintln!("xtask wpt-single: missing test file");
                 ExitCode::from(2)

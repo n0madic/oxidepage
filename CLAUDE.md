@@ -64,7 +64,7 @@ cargo bench -p oxidepage-page --bench geometry_rmw
 cargo xtask codegen [--check]        # regenerate crates/bindings/src/generated.rs from WebIDL
 cargo run --release -p xtask -- wpt  # WPT subsets; ALWAYS --release (debug takes ~11 min)
 cargo xtask wpt --filter <substr>    # substring of the full test path
-cargo xtask wpt-single tests/wpt/vendor/dom/nodes/Node-appendChild.html
+cargo xtask wpt-single tests/wpt/vendor/dom/nodes/Node-appendChild.html ['?variant']
 cargo xtask wpt --update             # rebaseline expectations.tsv
 cargo xtask golden [--update] [--filter <stem>]   # display-list JSON goldens
 cargo xtask reftest [--filter <stem>]             # Ahem pixel reftests
@@ -168,7 +168,7 @@ The cached display list is keyed on a `PaintStamp` (dom/style/element-scroll/ima
 
 ### Event loop (`crates/page/src/lib.rs`)
 
-`run_until_stalled_until(deadline)` drains task sources in a fixed order: finalized wrappers → queued navigation → **embedder commands** → style updates → script updates → custom-element reactions → image updates → visible/background image loads → inline-SVG raster → font-face loads → completed frame documents (`load` inside a frame, then on its `<iframe>`) → sibling `storage` events → scroll events → observer delivery (ResizeObserver/IntersectionObserver — deliberately *outside* "update the rendering", per ADR-0011) → net events → one due timer → a rendering opportunity on a 16 ms cadence.
+`run_until_stalled_until(deadline)` drains task sources in a fixed order: finalized wrappers → queued navigation → **embedder commands** → style updates → script updates → custom-element reactions → image updates → visible/background image loads → inline-SVG raster → font-face loads → completed frame documents (`load` inside a frame, then on its `<iframe>`) → sibling `storage` events → scroll events → observer delivery (ResizeObserver/IntersectionObserver — deliberately *outside* "update the rendering", per ADR-0011) → performance-timeline tasks (`PerformanceObserver`, per world, gated on `WorldState::performance_task_due` so no page pays a JS entry for it; ADR-0048) → net events → one due timer → a rendering opportunity on a 16 ms cadence.
 
 `Page::settle(budget)` is the **settle budget**: run to stall, return iff no timer, no pending rAF, and no in-flight net. Otherwise it does exactly **one blocking wait** — `wait_for_work(min(next_timer, next_render, budget_end))`, a `crossbeam::Select` over the net receiver and the embedder's command port. That single call unifies the async net thread, the timer heap and a driver's commands with the synchronous page thread (ADR-0004, ADR-0027 D4): no busy-wait, no polling. It is the *only* park — `await_subresources` and `await_pending_stylesheets` call the same helper, so the count of blocking waits per iteration stays one. **A disconnected `Receiver` is permanently ready in a `Select`**, so `wait_for_work` returns `false` on command-port disconnect and the caller must stop looping; re-registering it converts the one park into a 100%-CPU spin visible only as a CPU graph.
 
@@ -192,7 +192,7 @@ The cached display list is keyed on a `PaintStamp` (dom/style/element-scroll/ima
 4. `cargo xtask codegen` (CI gates freshness with `--check`).
 5. Implement the now-missing `imp::<module>::<fn>`; the compiler dictates the exact signature.
 
-JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install.
+JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install; the Streams Standard is its sibling `streams.js` (ADR-0048). Both are parsed for every realm, so their size is a per-iframe cost.
 
 ## Conventions
 

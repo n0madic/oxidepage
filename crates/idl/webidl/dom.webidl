@@ -332,10 +332,9 @@ interface Document : Node {
 interface XMLDocument : Document {};
 
 // `qualifiedName` is `DOMString?` rather than carrying
-// [LegacyNullToEmptyString]: the generator has no type-level extended-attribute
-// path, and adding one to silently coerce null→"" would be a fake. `None` and
-// `Some("")` both mean "no document element", which is exactly what the spec
-// (and WPT) require of a null qualifiedName.
+// [LegacyNullToEmptyString], which the generator honors on attributes only.
+// `None` and `Some("")` both mean "no document element", which is exactly what
+// the spec (and WPT) require of a null qualifiedName.
 interface DOMImplementation {
   [NewObject] DocumentType createDocumentType(DOMString name, DOMString publicId, DOMString systemId);
   [NewObject] XMLDocument createDocument(DOMString? namespace, DOMString? qualifiedName, optional DocumentType? doctype = null);
@@ -381,7 +380,7 @@ interface DocumentFragment : Node {
 interface ShadowRoot : DocumentFragment {
   readonly attribute Element host;
   readonly attribute DOMString mode;
-  [CEReactions] attribute DOMString innerHTML;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerHTML;
   attribute any adoptedStyleSheets;
 };
 

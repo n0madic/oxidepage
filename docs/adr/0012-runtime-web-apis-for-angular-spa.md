@@ -131,13 +131,15 @@ The SSRF and request-count defaults are untouched.
   `TreeWalker` is unaffected (it reads `currentNode` lazily).
 - ~~Inert documents are shims (D4): body-first parsing; not separate
   `Document`s.~~ Lifted by ADR-0017.
-- `Response.body` is a one-shot stream (whole body per `read()`, no
-  backpressure); `Response.clone()`/`Response.blob()` are absent.
+- ~~`Response.body` is a one-shot stream (whole body per `read()`, no
+  backpressure)~~ — a real `ReadableStream` since ADR-0048, still one chunk;
+  `Response.clone()`/`Response.blob()` are absent.
 - Web Storage is in-memory (no persistence/`StorageEvent`/quota); History
   `go`/`back`/`forward` never reload or navigate.
 - `Blob`/`File`/`FileReader`, `navigator.sendBeacon`, and `PerformanceObserver`
   are intentionally omitted — their only observed consumers are analytics /
-  tracking scripts.
+  tracking scripts. (Reversed for `Blob`/`File` by ADR-0032 and for
+  `PerformanceObserver` by ADR-0048.)
 
 ## Consequences
 

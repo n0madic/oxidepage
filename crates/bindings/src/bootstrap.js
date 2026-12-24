@@ -38,6 +38,7 @@
     // serialized so it can be materialized separately in each world (ADR-0033
     // D3/D5); a page that replaces `JSON.stringify` must not be able to see —
     // or corrupt — that round trip.
+    const Uint8ArrayCtor = Uint8Array;
     const jsonStringify = JSON.stringify;
     const jsonParse = JSON.parse;
 
@@ -774,7 +775,12 @@
     // Globals that depend on generated interface classes / other globals, so
     // they cannot be installed while the bootstrap script first runs. Rust
     // calls this once, after `register_interfaces` and `install_window`.
-    const installLateGlobals = () => {
+    // Rust's way into the `PerformanceObserver` delivery task; filled in by
+    // `installLateGlobals`, where the timeline lives.
+    let nextPerformanceNotification = () => null;
+    const performanceNotification = (first) => nextPerformanceNotification(first);
+
+    const installLateGlobals = (installStreams) => {
         // `AbortSignal.abort()` / `AbortSignal.timeout()` are static factories
         // (the codegen emits no static operations). Both build a controller and
         // return its signal; the default abort reason (AbortError) is supplied
@@ -805,11 +811,14 @@
         // The `performance` timeline: user timing (`mark`/`measure`) kept here
         // in JS over `performance.now()`, and resource timing pulled from the
         // context's native log (`__oxide_resourceTimings`, ADR-0044). The
-        // navigation and paint entry types are not tracked (they read back
-        // as empty), and there is no `PerformanceObserver`.
+        // navigation and paint entry types are not tracked: they read back
+        // as empty, and `PerformanceObserver.supportedEntryTypes` omits them.
         const performance = globalThis.performance;
         const Performance = globalThis.Performance;
         const nativeResourceTimings = globalThis.__oxide_resourceTimings;
+        const nativeDocumentEpoch = globalThis.__oxide_documentEpoch;
+        const nativeQueuePerformanceTask = globalThis.__oxide_queuePerformanceTask;
+        const nativeObserveResources = globalThis.__oxide_observeResources;
         if (performance && typeof Performance === "function") {
             const proto = Performance.prototype;
             // Every entry's state, keyed by the entry object: the getters read
@@ -981,18 +990,39 @@
             let resources = [];
             let resourceLimit = 250;
             let resourceCursor = 0;
-            // The realm survives navigation, so the timeline must be reset per
-            // document. `navigationStart` is re-stamped on each navigation, so a
-            // change signals a new document — clear the buffers before any read.
+            // Registered observers' records, in registration order; how many
+            // entries of each type the timeline had no room for.
+            let observers = [];
+            let dropped = { mark: 0, measure: 0, resource: 0 };
+            // The realm survives navigation, so the timeline and its observers
+            // must be reset per document — before anything reads or adds to
+            // them. The epoch changes with every document.
+            let lastEpoch = nativeDocumentEpoch();
             let lastNav = performance.timing.navigationStart;
             const maybeReset = () => {
-                const nav = performance.timing.navigationStart;
-                if (nav !== lastNav) {
+                const epoch = nativeDocumentEpoch();
+                if (epoch !== lastEpoch) {
                     userEntries = [];
                     marksByName = new MapCtor();
                     resources = [];
-                    lastNav = nav;
+                    observers = [];
+                    dropped = { mark: 0, measure: 0, resource: 0 };
+                    lastEpoch = epoch;
+                    lastNav = performance.timing.navigationStart;
                 }
+            };
+            // Hands a new entry to every observer of its type. Delivery is a
+            // task of its own, never part of the call that made the entry.
+            const publish = (entry) => {
+                const type = slotOf(entry, "PerformanceEntry").entryType;
+                let wanted = false;
+                for (let i = 0; i < observers.length; i++) {
+                    if (observers[i].types.includes(type)) {
+                        observers[i].buffer.push(entry);
+                        wanted = true;
+                    }
+                }
+                if (wanted) nativeQueuePerformanceTask();
             };
             // Pulls what the context recorded since the last read. An entry
             // started before this document's navigation belongs to the one it
@@ -1007,18 +1037,20 @@
                     const r = fresh[i];
                     resourceCursor = r.seq;
                     if (r.startTime < navRel) continue;
-                    if (resources.length >= resourceLimit) continue;
-                    resources.push(resourceEntry(r));
+                    const entry = resourceEntry(r);
+                    publish(entry);
+                    if (resources.length >= resourceLimit) dropped.resource++;
+                    else resources.push(entry);
                 }
             };
+            // Chronological, stable for equal start times.
+            const chronological = (entries) => entries
+                .map((e, i) => [e, i])
+                .sort((a, b) => (a[0].startTime - b[0].startTime) || (a[1] - b[1]))
+                .map((p) => p[0]);
             const timeline = () => {
                 pullResources();
-                const all = userEntries.concat(resources);
-                // Chronological, stable for equal start times.
-                return all
-                    .map((e, i) => [e, i])
-                    .sort((a, b) => (a[0].startTime - b[0].startTime) || (a[1] - b[1]))
-                    .map((p) => p[0]);
+                return chronological(userEntries.concat(resources));
             };
 
             // Resolves a string mark reference to a timestamp: a recorded mark,
@@ -1052,6 +1084,7 @@
                 }
                 maybeReset();
                 const entry = new PerformanceMark(name, options);
+                publish(entry);
                 userEntries.push(entry);
                 mapSet.call(marksByName, entry.name, entry);
                 return entry;
@@ -1084,6 +1117,7 @@
                     name: String(name), entryType: "measure", startTime,
                     duration: endTime - startTime, detail,
                 });
+                publish(entry);
                 userEntries.push(entry);
                 return entry;
             });
@@ -1122,10 +1156,183 @@
                     throw new TypeError("Failed to execute 'setResourceTimingBufferSize' on "
                         + "'Performance': 1 argument required, but only 0 present.");
                 }
+                // What has already completed is judged by the old limit.
+                pullResources();
                 // WebIDL `unsigned long`: ToUint32, so -1 wraps to 2^32 - 1
                 // and a non-finite value is 0.
                 resourceLimit = Number(maxSize) >>> 0;
             });
+
+            // === PerformanceObserver (ADR-0048) ===
+            // Exactly the types this timeline records, so a page can tell that
+            // paint, navigation or layout-shift entries will never come.
+            const OBSERVABLE = objectFreeze(["mark", "measure", "resource"]);
+            const interfaceOf = (ctor) => {
+                for (const name of reflectOwnKeys(ctor.prototype)) {
+                    if (name === "constructor") continue;
+                    const desc = getOwnPropDesc(ctor.prototype, name);
+                    desc.enumerable = true;
+                    defineProp(ctor.prototype, name, desc);
+                }
+                defineProp(ctor.prototype, Symbol.toStringTag, {
+                    value: ctor.name, writable: false, enumerable: false, configurable: true,
+                });
+                reflectDefineProperty(globalThis, ctor.name, {
+                    value: ctor, writable: true, enumerable: false, configurable: true,
+                });
+            };
+
+            let listEntries = null;
+            const newEntryList = (entries) => {
+                listEntries = entries;
+                try { return new PerformanceObserverEntryList(); } finally { listEntries = null; }
+            };
+            class PerformanceObserverEntryList {
+                #entries;
+                constructor() {
+                    if (listEntries === null) throw new TypeError("Illegal constructor");
+                    this.#entries = chronological(listEntries);
+                }
+                getEntries() { return this.#entries.slice(); }
+                getEntriesByType(type) {
+                    if (arguments.length < 1) {
+                        throw new TypeError("Failed to execute 'getEntriesByType' on "
+                            + "'PerformanceObserverEntryList': 1 argument required.");
+                    }
+                    const t = String(type);
+                    return this.#entries.filter((e) => e.entryType === t);
+                }
+                getEntriesByName(name, type = undefined) {
+                    if (arguments.length < 1) {
+                        throw new TypeError("Failed to execute 'getEntriesByName' on "
+                            + "'PerformanceObserverEntryList': 1 argument required.");
+                    }
+                    const n = String(name);
+                    const t = type === undefined ? undefined : String(type);
+                    return this.#entries.filter((e) =>
+                        e.name === n && (t === undefined || e.entryType === t));
+                }
+            }
+            interfaceOf(PerformanceObserverEntryList);
+
+            // `observe({ entryTypes })` and `observe({ type })` are two modes an
+            // observer may not mix. `types` is the union of what it asked for.
+            const watchResources = () => {
+                nativeObserveResources(observers.some((o) => o.types.includes("resource")));
+            };
+            class PerformanceObserver {
+                #record;
+                constructor(callback) {
+                    if (typeof callback !== "function") {
+                        throw new TypeError("Failed to construct 'PerformanceObserver': "
+                            + "The callback provided is not a function.");
+                    }
+                    this.#record = {
+                        observer: this, callback, mode: null, types: [], buffer: [],
+                        reportsDropped: false,
+                    };
+                }
+                observe(options = {}) {
+                    const record = this.#record;
+                    if (options === null) options = {};
+                    if (typeof options !== "object" && typeof options !== "function") {
+                        throw new TypeError("Failed to execute 'observe' on 'PerformanceObserver': "
+                            + "The options are not an object.");
+                    }
+                    const buffered = options.buffered;
+                    let entryTypes = options.entryTypes;
+                    if (entryTypes !== undefined) {
+                        if (entryTypes === null || (typeof entryTypes !== "object"
+                            && typeof entryTypes !== "function")
+                            || typeof entryTypes[Symbol.iterator] !== "function") {
+                            throw new TypeError("Failed to execute 'observe' on "
+                                + "'PerformanceObserver': 'entryTypes' is not a sequence.");
+                        }
+                        entryTypes = arrayFrom(entryTypes, (t) => String(t));
+                    }
+                    const type = options.type === undefined ? undefined : String(options.type);
+                    if (entryTypes === undefined && type === undefined) {
+                        throw new TypeError("Failed to execute 'observe' on 'PerformanceObserver': "
+                            + "An observe() call must include either entryTypes or type.");
+                    }
+                    // `buffered` beside `entryTypes` is ignored, not refused:
+                    // the standard throws, but no browser does and pages
+                    // written against them pass it.
+                    if (entryTypes !== undefined && type !== undefined) {
+                        throw new TypeError("Failed to execute 'observe' on 'PerformanceObserver': "
+                            + "An observe() call must not include both entryTypes and type.");
+                    }
+                    const mode = type === undefined ? "multiple" : "single";
+                    if (record.mode !== null && record.mode !== mode) {
+                        throw new DOMException("This PerformanceObserver has performed observe({"
+                            + (record.mode === "single" ? "type" : "entryTypes")
+                            + "}), and cannot switch modes.", "InvalidModificationError");
+                    }
+                    record.mode = mode;
+                    // Entries finished before this call are not news to it.
+                    pullResources();
+                    record.reportsDropped = true;
+                    const wanted = (mode === "single" ? [type] : entryTypes)
+                        .filter((t) => OBSERVABLE.includes(t));
+                    // Nothing this engine records: the call changes nothing.
+                    if (wanted.length === 0) return;
+                    if (mode === "multiple") record.types = wanted;
+                    else if (!record.types.includes(type)) record.types = record.types.concat(wanted);
+                    if (!observers.includes(record)) observers.push(record);
+                    watchResources();
+                    if (mode === "single" && buffered) {
+                        const past = timeline().filter((e) => e.entryType === type);
+                        record.buffer = record.buffer.concat(past);
+                        nativeQueuePerformanceTask();
+                    }
+                }
+                disconnect() {
+                    const record = this.#record;
+                    maybeReset();
+                    observers = observers.filter((o) => o !== record);
+                    record.types = [];
+                    record.buffer = [];
+                    watchResources();
+                }
+                takeRecords() {
+                    const record = this.#record;
+                    pullResources();
+                    const taken = record.buffer;
+                    record.buffer = [];
+                    return taken;
+                }
+            }
+            interfaceOf(PerformanceObserver);
+            defineProp(PerformanceObserver, "supportedEntryTypes", {
+                get: { supportedEntryTypes() { return OBSERVABLE; } }.supportedEntryTypes,
+                enumerable: true, configurable: true,
+            });
+
+            // One notification at a time, because a callback may disconnect an
+            // observer whose turn has not come. `[callback, observer, list,
+            // options]`, or `null` once every observer registered at the start
+            // of the task has had its turn.
+            let queue = [];
+            nextPerformanceNotification = (first) => {
+                if (first) {
+                    pullResources();
+                    queue = observers.slice();
+                }
+                while (queue.length > 0) {
+                    const record = queue.shift();
+                    if (record.buffer.length === 0) continue;
+                    const list = newEntryList(record.buffer);
+                    record.buffer = [];
+                    const options = {};
+                    if (record.reportsDropped) {
+                        record.reportsDropped = false;
+                        options.droppedEntriesCount =
+                            record.types.reduce((sum, t) => sum + dropped[t], 0);
+                    }
+                    return [record.callback, record.observer, list, options];
+                }
+                return null;
+            };
         }
 
         // Native helpers installed by `install_native_helpers`, captured here and
@@ -1695,102 +1902,37 @@
             });
         }
 
-        // === Response.body (minimal ReadableStream) ===
-        // Angular's `FetchBackend` reads a response through
-        // `response.body.getReader()`; without `body` the reader path yields an
-        // empty body, so every runtime `fetch` (Material icon sets, client-side
-        // data) comes back blank (SSR hydration survives only because its data
-        // rides `TransferState`, not the fetch body). This is a one-shot byte
-        // stream backed by `arrayBuffer()` — the whole body arrives in a single
-        // `read()`, which is all the fetch backends need. A minimal
-        // `ReadableStream` global is exposed for feature detection.
-        if (globalThis.ReadableStream === undefined) {
-            const makeReader = (pull) => {
-                let done = false;
-                let started = null;
-                return {
-                    read() {
-                        if (done) return globalThis.Promise.resolve({ value: undefined, done: true });
-                        if (started === null) started = globalThis.Promise.resolve(pull());
-                        return started.then((chunk) => {
-                            done = true;
-                            return chunk && chunk.length
-                                ? { value: chunk, done: false }
-                                : { value: undefined, done: true };
-                        });
-                    },
-                    releaseLock() {},
-                    cancel() { done = true; return globalThis.Promise.resolve(); },
-                    get closed() { return globalThis.Promise.resolve(); },
-                };
-            };
-            // A byte stream over a lazily-produced Uint8Array (`pull` returns it
-            // or a promise of it).
-            const makeByteStream = (pull) => {
-                let locked = false;
-                const stream = objectCreate(ReadableStreamProto);
-                def(stream, "getReader", function getReader() {
-                    locked = true;
-                    return makeReader(pull);
-                });
-                def(stream, "cancel", function cancel() { return globalThis.Promise.resolve(); });
-                reflectDefineProperty(stream, "locked", {
-                    get() { return locked; }, enumerable: true, configurable: true,
-                });
-                return stream;
-            };
-            // A bare `ReadableStream` constructor: enough for `typeof` /
-            // `instanceof` feature detection and simple `{ start(controller) }`
-            // sources that enqueue then close (no backpressure, one reader).
-            function ReadableStream(source) {
-                const chunks = [];
-                let closed = false;
-                const controller = {
-                    enqueue(chunk) { chunks.push(chunk); },
-                    close() { closed = true; },
-                    error() { closed = true; },
-                };
-                if (source && typeof source.start === "function") {
-                    try { source.start(controller); } catch (_e) { /* ignore */ }
-                }
-                let index = 0;
-                let locked = false;
-                reflectDefineProperty(this, "locked", {
-                    get() { return locked; }, enumerable: true, configurable: true,
-                });
-                def(this, "getReader", function getReader() {
-                    locked = true;
-                    return {
-                        read() {
-                            if (index < chunks.length) {
-                                return globalThis.Promise.resolve({ value: chunks[index++], done: false });
-                            }
-                            return globalThis.Promise.resolve({ value: undefined, done: true });
-                        },
-                        releaseLock() { locked = false; },
-                        cancel() { index = chunks.length; return globalThis.Promise.resolve(); },
-                        get closed() { return globalThis.Promise.resolve(); },
-                    };
-                });
-                def(this, "cancel", function cancel() { index = chunks.length; return globalThis.Promise.resolve(); });
-            }
-            const ReadableStreamProto = ReadableStream.prototype;
-            reflectDefineProperty(ReadableStreamProto, Symbol.toStringTag,
-                { value: "ReadableStream", writable: false, enumerable: false, configurable: true });
-            defGlobal("ReadableStream", ReadableStream);
-
-            if (globalThis.Response !== undefined
-                && reflectGetOwnPropertyDescriptor(globalThis.Response.prototype, "body") === undefined) {
-                reflectDefineProperty(globalThis.Response.prototype, "body", {
-                    get() {
-                        const response = this;
-                        return makeByteStream(() =>
-                            response.arrayBuffer().then((ab) => new Uint8Array(ab)));
-                    },
-                    enumerable: true, configurable: true,
-                });
-            }
-        }
+        // === Streams, and `Response.body` over them (ADR-0048) ===
+        const { oneChunkStream } = installStreams({
+            AbortController, AbortSignal,
+            addEventListener: globalThis.EventTarget.prototype.addEventListener,
+            removeEventListener: globalThis.EventTarget.prototype.removeEventListener,
+        });
+        // The body is buffered natively, so the stream yields it as one chunk
+        // on the first read; taking (or cancelling) it marks the body used.
+        const ResponseProto = globalThis.Response.prototype;
+        const responseArrayBuffer = ResponseProto.arrayBuffer;
+        const responseBodyUsed = getOwnPropDesc(ResponseProto, "bodyUsed").get;
+        const bodies = new WeakMapCtor(); // `[SameObject]`
+        const bodyOf = (response) => {
+            const known = weakMapGet.call(bodies, response);
+            if (known !== undefined) return known;
+            const take = () => promiseThen.call(responseArrayBuffer.call(response),
+                (buffer) => (buffer.byteLength === 0 ? undefined : new Uint8ArrayCtor(buffer)));
+            const stream = oneChunkStream(take, () => {
+                promiseThen.call(responseArrayBuffer.call(response), undefined, () => {});
+            });
+            weakMapSet.call(bodies, response, stream);
+            return stream;
+        };
+        reflectDefineProperty(ResponseProto, "body", {
+            get: { body() {
+                // The brand check: throws for anything but a `Response`.
+                responseBodyUsed.call(this);
+                return bodyOf(this);
+            } }.body,
+            enumerable: true, configurable: true,
+        });
 
         // The `__oxide_*` helpers have been captured into locals; hide them.
         reflectDeleteProperty(globalThis, "__oxide_randomBytes");
@@ -1798,6 +1940,9 @@
         reflectDeleteProperty(globalThis, "__oxide_createObjectURL");
         reflectDeleteProperty(globalThis, "__oxide_revokeObjectURL");
         reflectDeleteProperty(globalThis, "__oxide_resourceTimings");
+        reflectDeleteProperty(globalThis, "__oxide_documentEpoch");
+        reflectDeleteProperty(globalThis, "__oxide_queuePerformanceTask");
+        reflectDeleteProperty(globalThis, "__oxide_observeResources");
     };
 
     // URLSearchParams pair iteration, built on a native `snapshot(params)`
@@ -1916,7 +2061,7 @@
         freeze, initStyleProps, styleProxy, datasetProxy, deleteProperty,
         blobParts, blobPartBytes,
         ceConstruct, installLateGlobals, enqueueMicrotask, newStorageEvent,
-        setStorageKeys,
+        setStorageKeys, performanceNotification,
         objectPrototype: Object.prototype,
     };
 })()
