@@ -1641,15 +1641,37 @@ impl CssFetcher for PageCssFetcher {
     }
 }
 
-/// The ES module loader: resolves specifiers and loads module text over the
-/// net stack (blocking the page thread; tokio workers deliver the bytes).
+/// Fetches one module for `frame`, blocking the page thread (tokio workers
+/// deliver the bytes). Returns its source and the URL it finally came from.
+///
+/// The frame's document is the initiator and referrer, so a cross-origin module
+/// is detected as one (CORS-checked, no wrong SameSite cookies) rather than
+/// treated as a self-referential same-origin load — or as the embedder's.
+fn fetch_module(
+    net: &NetService,
+    frame: &oxidepage_bindings::FrameShared,
+    url: &str,
+) -> Result<(String, String), String> {
+    // Tagged with the context (ADR-0044): an untagged fetch would count as the
+    // top-level document's.
+    let request = NetRequest::module(url, frame.document_url()).in_frame(frame.frame());
+    let out = net
+        .fetch_blocking(request)
+        .map_err(|e| format!("module `{url}`: {e}"))?;
+    if out.head.status >= 400 {
+        return Err(format!("module `{url}`: HTTP {}", out.head.status));
+    }
+    let ct = header_content_type(&out.head.headers);
+    let source = decode_charset(&out.body, ct.as_deref());
+    Ok((source, out.head.final_url))
+}
+
+/// The ES module loader of one realm: resolves specifiers and loads the text of
+/// what a module imports.
 struct ModuleLoader {
     net: Rc<NetService>,
-    /// The current document, read for the initiator/referrer of a module load.
-    dom: Rc<RefCell<DomTree>>,
-    /// The context this realm belongs to, which every load is tagged with
-    /// (ADR-0044): an untagged fetch would count as the top-level document's.
-    frame: oxidepage_base::FrameId,
+    /// The context this realm belongs to.
+    frame: Rc<oxidepage_bindings::FrameShared>,
 }
 
 impl ModuleSource for ModuleLoader {
@@ -1662,19 +1684,7 @@ impl ModuleSource for ModuleLoader {
     }
 
     fn load(&self, url: &str) -> Result<String, String> {
-        // The document is the initiator/referrer, so cross-origin module
-        // imports are correctly detected (CORS-checked, no wrong SameSite
-        // cookies) rather than treated as self-referential same-origin loads.
-        let doc_url = self.dom.borrow().document_url().to_owned();
-        let out = self
-            .net
-            .fetch_blocking(NetRequest::module(url, doc_url).in_frame(self.frame))
-            .map_err(|e| e.to_string())?;
-        if out.head.status >= 400 {
-            return Err(format!("module `{url}`: HTTP {}", out.head.status));
-        }
-        let ct = header_content_type(&out.head.headers);
-        Ok(decode_charset(&out.body, ct.as_deref()))
+        fetch_module(&self.net, &self.frame, url).map(|(source, _)| source)
     }
 }
 
@@ -1746,8 +1756,6 @@ pub struct Page {
     /// `disabled` toggle re-applies from cache instead of re-fetching (and
     /// re-firing `load`) — see [`LinkSheet`].
     link_sheets: RefCell<HashMap<NodeId, LinkSheet>>,
-    /// Count of stylesheets still loading (scripts block until this is zero).
-    pending_stylesheets: Cell<usize>,
     /// In-flight image loads, keyed by request id (Phase 6, WP-K).
     pending_images: RefCell<HashMap<RequestId, PendingImage>>,
     /// Absolute URLs already loaded or in flight, to deduplicate image loads.
@@ -2145,8 +2153,7 @@ impl Page {
         for world in world_table.all() {
             world.realm().set_module_loader(Rc::new(ModuleLoader {
                 net: Rc::clone(&net),
-                dom: Rc::clone(&state.dom),
-                frame: oxidepage_base::MAIN_FRAME,
+                frame: Rc::clone(&shared),
             }));
         }
 
@@ -2178,7 +2185,6 @@ impl Page {
             next_dynamic_to_run: Cell::new(0),
             pending_sheets: RefCell::new(HashMap::new()),
             link_sheets: RefCell::new(HashMap::new()),
-            pending_stylesheets: Cell::new(0),
             pending_images: RefCell::new(HashMap::new()),
             requested_images: RefCell::new(HashSet::new()),
             lazy_images: Cell::new(lazy_images),
@@ -3646,7 +3652,6 @@ impl Page {
         self.next_dynamic_order.set(0);
         self.next_dynamic_to_run.set(0);
         self.in_flight.set(0);
-        self.pending_stylesheets.set(0);
         self.link_sheets.borrow_mut().clear();
         self.requested_images.borrow_mut().clear();
         // The deferred nodes and image waiters belong to the outgoing document;
@@ -3865,7 +3870,7 @@ impl Page {
         {
             return;
         }
-        let (src, script_type, is_async, defer, source) = {
+        let (src, script_type, is_async, defer, no_module, source) = {
             let dom = self.state.dom.borrow();
             let Some(el) = dom.node(node).as_element() else {
                 return;
@@ -3886,34 +3891,18 @@ impl Page {
                 attr("type").map(|t| t.trim().to_ascii_lowercase()),
                 has("async"),
                 has("defer"),
+                has("nomodule"),
                 dom.text_content(node),
             )
         };
 
-        let is_module = script_type.as_deref() == Some("module");
-        let is_classic = is_classic_script_type(script_type.as_deref());
-        if !is_module && !is_classic {
-            return; // non-JS script: ignored
+        if script_type.as_deref() == Some("module") {
+            let module = self.prepare_module(node, src, source);
+            self.deferred.borrow_mut().extend(module);
+            return;
         }
-
-        if is_module {
-            match src {
-                Some(src) => match self.resolve_url_for(node, &src) {
-                    Some(url) => self
-                        .deferred
-                        .borrow_mut()
-                        .push(Deferred::ModuleExternal { url }),
-                    None => self
-                        .hooks
-                        .report_resource_error(format!("cannot resolve module src `{src}`")),
-                },
-                None => {
-                    let url = self.state.dom.borrow().document_url().to_owned();
-                    self.deferred
-                        .borrow_mut()
-                        .push(Deferred::ModuleInline { source, url });
-                }
-            }
+        // Data blocks, and the fallback for a browser without modules.
+        if !is_classic_script_type(script_type.as_deref()) || no_module {
             return;
         }
 
@@ -3938,9 +3927,37 @@ impl Page {
                 .borrow_mut()
                 .push(Deferred::ClassicExternal { node, url });
         } else {
-            // Parser-blocking: fetch synchronously and execute now.
-            self.fetch_and_eval_classic(&url, Some(node));
+            // Parser-blocking: fetch synchronously and execute now, once the
+            // render-blocking sheets ordered before it have loaded.
+            self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
+            self.fetch_and_eval_classic(&url, node);
         }
+    }
+
+    /// The deferred entry of a parser-inserted `<script type="module">`, or
+    /// `None` — reported — when its `src` names nothing.
+    fn prepare_module(
+        &self,
+        node: NodeId,
+        src: Option<String>,
+        source: String,
+    ) -> Option<Deferred> {
+        let Some(src) = src else {
+            // What its imports resolve against and `import.meta.url` answers:
+            // the document's *base* URL.
+            let dom = self.state.dom.borrow();
+            let document = dom
+                .containing_document(node)
+                .unwrap_or_else(|| dom.document());
+            let url = dom.base_url_of(document);
+            return Some(Deferred::ModuleInline { source, url });
+        };
+        let url = self.resolve_url_for(node, &src);
+        if url.is_none() {
+            self.hooks
+                .report_resource_error(format!("cannot resolve module src `{src}`"));
+        }
+        url.map(|url| Deferred::ModuleExternal { url })
     }
 
     /// Starts an `async` external script fetch, tracked until its body
@@ -3978,66 +3995,47 @@ impl Page {
         );
     }
 
-    /// Runs deferred classic + module scripts in document order.
+    /// Runs the top-level document's deferred classic + module scripts.
     fn run_deferred_scripts(&self) {
         // Deferred scripts run after parsing but must still see all stylesheets.
         self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
         let deferred = std::mem::take(&mut *self.deferred.borrow_mut());
-        for item in deferred {
-            match item {
-                Deferred::ClassicExternal { node, url } => {
-                    self.fetch_and_eval_classic(&url, Some(node));
-                }
-                Deferred::ModuleInline { source, url } => self.eval_module(&source, &url),
-                Deferred::ModuleExternal { url } => {
-                    let doc_url = self.state.dom.borrow().document_url().to_owned();
-                    match self.net.fetch_blocking(NetRequest::module(&url, doc_url)) {
-                        Ok(out) if out.head.status < 400 => {
-                            let ct = header_content_type(&out.head.headers);
-                            let source = decode_charset(&out.body, ct.as_deref());
-                            self.eval_module(&source, &out.head.final_url);
-                        }
-                        Ok(out) => self.hooks.report_resource_error(format!(
-                            "module `{url}`: HTTP {}",
-                            out.head.status
-                        )),
-                        Err(e) => self
-                            .hooks
-                            .report_resource_error(format!("module `{url}`: {e}")),
-                    }
-                }
-            }
+        for script in deferred {
+            // One of them may have added a sheet the next must see.
+            self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
+            self.run_deferred_script(&self.shared, script);
         }
     }
 
-    /// Fetches a classic script synchronously (blocking the parse) and evaluates it.
-    fn fetch_and_eval_classic(&self, url: &str, node: Option<NodeId>) {
-        // Render-blocking sheets ordered before this script must load first.
-        self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-        let doc_url = node.map_or_else(
-            || self.state.dom.borrow().document_url().to_owned(),
-            |node| self.document_url_for(node),
-        );
-        let request = NetRequest::subresource(url, doc_url).of_type(ResourceType::Script);
+    /// Runs one deferred script in its document's own context.
+    fn run_deferred_script(&self, frame: &Rc<oxidepage_bindings::FrameShared>, script: Deferred) {
+        match script {
+            Deferred::ClassicExternal { node, url } => self.fetch_and_eval_classic(&url, node),
+            Deferred::ModuleInline { source, url } => self.eval_module(frame, &source, &url),
+            Deferred::ModuleExternal { url } => match fetch_module(&self.net, frame, &url) {
+                Ok((source, final_url)) => self.eval_module(frame, &source, &final_url),
+                Err(message) => self.hooks.report_resource_error(message),
+            },
+        }
+    }
+
+    /// Fetches the classic script of `node` synchronously (blocking the parse)
+    /// and evaluates it. The caller has waited for the sheets it must see.
+    fn fetch_and_eval_classic(&self, url: &str, node: NodeId) {
+        let doc_url = self.document_url_for(node);
         // The frame the `<script>` is in, so the fetch is reported as that
         // frame's (ADR-0044) rather than the top-level document's.
-        let request = match node {
-            Some(node) => self.tag_frame(request, node),
-            None => request,
-        };
+        let request = self.tag_frame(
+            NetRequest::subresource(url, doc_url).of_type(ResourceType::Script),
+            node,
+        );
         match self.net.fetch_blocking(request) {
             Ok(out) if out.head.wire_status() < 400 => {
                 let ct = header_content_type(out.head.wire_headers());
                 let source = decode_charset(&out.body, ct.as_deref());
-                match node {
-                    Some(node) => {
-                        let _ = self.eval_classic_for(node, &source, url);
-                    }
-                    None => {
-                        let _ = self.eval_classic(&source, url, None);
-                    }
-                }
+                let _ = self.eval_classic_for(node, &source, url);
             }
+            // An error page is not a script.
             Ok(out) => self
                 .hooks
                 .report_resource_error(format!("script `{url}`: HTTP {}", out.head.wire_status())),
@@ -4052,8 +4050,8 @@ impl Page {
     /// `allow-scripts`.
     ///
     /// Every path that runs author script from an element goes through here.
-    /// The parser's own path (`execute_frame_script`) already resolved the
-    /// frame; these are the ones that arrive with only a node: a dynamically
+    /// The parser's own inline scripts (`execute_frame_script`) already resolved
+    /// the frame; these are the ones that arrive with only a node: a dynamically
     /// inserted `<script>`, a deferred one, and an external one completing.
     /// They evaluated in the page's main world with the page's document URL —
     /// so a loader inside an iframe saw the embedder's globals, and appending a
@@ -4111,23 +4109,26 @@ impl Page {
         .unwrap_or(false)
     }
 
-    fn eval_module(&self, source: &str, url: &str) {
-        self.with_cx(|cx| match cx.scope.eval_module(source, url) {
-            Ok(promise) => {
-                oxidepage_bindings::microtask_checkpoint(cx);
-                if cx.scope.promise_state(&promise) == Some(PromiseState::Rejected) {
-                    // Report the rejection reason, not just the fact of it: a
-                    // module that throws is otherwise indistinguishable from
-                    // one that failed to load.
-                    match cx.scope.promise_rejection(&promise) {
-                        Some(error) => self.report_script_error(&error),
-                        None => self
-                            .hooks
-                            .report_resource_error(format!("module `{url}` evaluation rejected")),
+    /// Evaluates a module in the default world of `frame`.
+    fn eval_module(&self, frame: &oxidepage_bindings::FrameShared, source: &str, url: &str) {
+        self.with_cx_in(frame.default_world(), |cx| {
+            match cx.scope.eval_module(source, url) {
+                Ok(promise) => {
+                    oxidepage_bindings::microtask_checkpoint(cx);
+                    if cx.scope.promise_state(&promise) == Some(PromiseState::Rejected) {
+                        // Report the rejection reason, not just the fact of it: a
+                        // module that throws is otherwise indistinguishable from
+                        // one that failed to load.
+                        match cx.scope.promise_rejection(&promise) {
+                            Some(error) => self.report_script_error(&error),
+                            None => self.hooks.report_resource_error(format!(
+                                "module `{url}` evaluation rejected"
+                            )),
+                        }
                     }
                 }
+                Err(error) => self.report_script_error(&error),
             }
-            Err(error) => self.report_script_error(&error),
         });
     }
 
@@ -4997,6 +4998,9 @@ impl Page {
             // earlier read, now that this tick's font-face scan ran (a no-op
             // unless something is actually waiting).
             self.settle_font_ready();
+            // Nested documents that only now have the stylesheets their
+            // deferred scripts must see.
+            progressed |= self.drain_frame_deferred_scripts();
             // Nested documents whose last subresource came in. After every
             // source above that *starts* a load, or a frame would complete in
             // the turn before its images were even asked for.
@@ -5457,8 +5461,10 @@ impl Page {
         };
         frame.shared().set_document(document);
         // The outgoing document's `load`, if still owed, is never coming, and
-        // the new one starts its lifecycle over.
+        // nor are the scripts it deferred; the new one starts its lifecycle
+        // over.
         frame.set_load_pending(false);
+        let _ = frame.take_deferred();
         for image in self.pending_images.borrow_mut().values_mut() {
             if image.frame == Some(frame.id()) {
                 // Still wanted by the store, but no longer by this document.
@@ -5520,12 +5526,17 @@ impl Page {
             ParseOptions::default(),
         );
         parser.push_input(html.into());
+        // Local until the parse ends: a script of this document can load
+        // another frame, or this one again.
+        let mut deferred = Vec::new();
         loop {
             let signal = parser.run();
             self.drain_style_updates();
             match signal {
                 ParseSignal::InputExhausted => break,
-                ParseSignal::Script(node) => self.execute_frame_script(frame, node, url),
+                ParseSignal::Script(node) => {
+                    deferred.extend(self.execute_frame_script(frame, node, url));
+                }
             }
         }
         let _parse_errors = parser.finish_shared();
@@ -5544,17 +5555,45 @@ impl Page {
         // A driver that cached the old one would evaluate into a context that
         // no longer exists (ADR-0035 D9).
         self.record_frame_retiring(FrameEventKind::Navigated, frame, retired);
-        self.end_frame_parse(frame);
+        self.end_frame_parse(frame, deferred);
     }
 
-    /// HTML's "the end" for a nested document, up to the point where it waits
-    /// for its subresources: [`Self::complete_frame_loads`] does the rest.
-    ///
-    /// No deferred scripts to run in between — inside a frame they ran where
-    /// the parser found them (see [`Self::execute_frame_script`]).
-    fn end_frame_parse(&self, frame: &Rc<frame::Frame>) {
+    /// HTML's "the end" for a nested document: its deferred scripts, then
+    /// `DOMContentLoaded`, up to the point where it waits for its subresources
+    /// ([`Self::complete_frame_loads`] does the rest).
+    fn end_frame_parse(&self, frame: &Rc<frame::Frame>, deferred: Vec<Deferred>) {
         frame.shared().mark_timing(TimingMilestone::DomInteractive);
         self.fire_ready_state_change(frame);
+        frame.set_load_pending(true);
+        frame.set_deferred(deferred);
+        self.run_frame_deferred_scripts(frame);
+    }
+
+    /// Runs what `frame` deferred and announces `DOMContentLoaded`, unless a
+    /// stylesheet of the document is still loading: such a script measures what
+    /// it finds. Returns whether it ran.
+    ///
+    /// The top-level document waits for its sheets; a nested one is loaded from
+    /// the event loop and cannot (ADR-0035 D5), so it is asked again on each
+    /// turn. With nothing deferred there is nothing to hold up.
+    fn run_frame_deferred_scripts(&self, frame: &Rc<frame::Frame>) -> bool {
+        if frame.has_deferred() && self.has_pending_sheet(frame.id()) {
+            return false;
+        }
+        let Some(deferred) = frame.take_deferred() else {
+            return false;
+        };
+        for script in deferred {
+            // The one before, here or in another frame, may have removed the
+            // `<iframe>`; the context itself goes only when the loop gets to it.
+            if !self.has_container(frame) {
+                return true;
+            }
+            self.run_deferred_script(frame.shared(), script);
+        }
+        if !self.has_container(frame) {
+            return true;
+        }
         frame
             .shared()
             .mark_timing(TimingMilestone::DomContentLoadedStart);
@@ -5562,7 +5601,34 @@ impl Page {
         frame
             .shared()
             .mark_timing(TimingMilestone::DomContentLoadedEnd);
-        frame.set_load_pending(true);
+        true
+    }
+
+    /// Whether the `<iframe>` holding `frame` is still in its document.
+    fn has_container(&self, frame: &frame::Frame) -> bool {
+        frame.owner().is_none_or(|owner| {
+            let dom = self.state.dom.borrow();
+            dom.get(owner)
+                .is_some_and(oxidepage_dom::node::Node::is_connected)
+        })
+    }
+
+    /// Whether a stylesheet of `frame`'s document is still loading.
+    fn has_pending_sheet(&self, frame: FrameId) -> bool {
+        self.pending_sheets
+            .borrow()
+            .values()
+            .any(|sheet| self.frame_of(sheet.node).is_some_and(|f| f.id() == frame))
+    }
+
+    /// Task source: the nested documents whose deferred scripts were waiting for
+    /// a stylesheet that has arrived.
+    fn drain_frame_deferred_scripts(&self) -> bool {
+        let mut progressed = false;
+        for frame in self.frames.pre_order() {
+            progressed |= self.run_frame_deferred_scripts(&frame);
+        }
+        progressed
     }
 
     /// Task source: finishes every nested document that has nothing left to
@@ -5604,12 +5670,9 @@ impl Page {
             frame.shared().mark_timing(TimingMilestone::LoadEnd);
             // Its own `load` handler may have removed the element, and a context
             // without a container has nothing to report to.
-            let owner = frame.owner().filter(|&owner| {
-                let dom = self.state.dom.borrow();
-                dom.get(owner)
-                    .is_some_and(oxidepage_dom::node::Node::is_connected)
-            });
-            if let Some(owner) = owner {
+            if let Some(owner) = frame.owner()
+                && self.has_container(frame)
+            {
                 self.fire_frame_event(owner, "load");
             }
         }
@@ -5619,15 +5682,12 @@ impl Page {
     /// Whether something still delays `frame`'s `load`: a request made by its
     /// document, or a nested context that has not finished either.
     fn frame_load_delayed(&self, frame: &frame::Frame) -> bool {
-        if self.frames.has_loading_child(frame.id()) {
+        if self.frames.has_loading_child(frame.id()) || frame.has_deferred() {
             return true;
         }
         let ours = |node: NodeId| self.frame_of(node).is_some_and(|f| f.id() == frame.id());
         let waiters = self.image_waiters.borrow();
-        self.pending_sheets
-            .borrow()
-            .values()
-            .any(|sheet| ours(sheet.node))
+        self.has_pending_sheet(frame.id())
             || self
                 .pending_async
                 .borrow()
@@ -5674,14 +5734,19 @@ impl Page {
     }
 
     /// Runs one parser-encountered `<script>` of a frame's document, in **that
-    /// frame's** world.
+    /// frame's** world, or returns what is to run after the parse: a module, or
+    /// a `defer` script.
     ///
-    /// Deliberately simpler than the top-level document's pipeline: scripts run
-    /// in document order at the position the parser found them, so `async` and
-    /// `defer` inside a frame execute where they appear rather than being
-    /// reordered. That is a timing difference, not a missing feature, and it is
-    /// recorded as a limit.
-    fn execute_frame_script(&self, frame: &Rc<frame::Frame>, node: NodeId, doc_url: &str) {
+    /// Deliberately simpler than the top-level document's pipeline: an `async`
+    /// script runs at the position the parser found it, which is one of the
+    /// timings HTML allows it, and a script does not wait for the stylesheets
+    /// before it. The latter is recorded as a limit.
+    fn execute_frame_script(
+        &self,
+        frame: &Rc<frame::Frame>,
+        node: NodeId,
+        doc_url: &str,
+    ) -> Option<Deferred> {
         // A sandboxed frame without `allow-scripts` runs none. Reported the
         // first time rather than silently, so a page whose frame does nothing
         // can find out why (ADR-0035 D11).
@@ -5689,83 +5754,43 @@ impl Page {
             self.hooks.report_resource_error(
                 "a sandboxed iframe without `allow-scripts` runs no script".to_owned(),
             );
-            return;
+            return None;
         }
-        let world = frame.shared().default_world();
-        let (src, script_type, source) = {
+        let (src, script_type, defer, no_module, source) = {
             let mut dom = self.state.dom.borrow_mut();
             if !dom.mark_script_already_started(node) {
-                return;
+                return None;
             }
-            let Some(el) = dom.get(node).and_then(|n| n.as_element()) else {
-                return;
-            };
-            let attr = |name: &str| {
-                el.attrs()
-                    .iter()
-                    .find(|a| a.name.ns.is_empty() && &*a.name.local == name)
-                    .map(|a| a.value.to_string())
-            };
-            let (src, ty) = (
-                attr("src"),
-                attr("type").map(|t| t.trim().to_ascii_lowercase()),
-            );
-            (src, ty, dom.text_content(node))
+            let script = dom.get(node)?;
+            (
+                attr_value(script, "src"),
+                attr_value(script, "type").map(|t| t.trim().to_ascii_lowercase()),
+                attr_value(script, "defer").is_some() && attr_value(script, "async").is_none(),
+                attr_value(script, "nomodule").is_some(),
+                dom.text_content(node),
+            )
         };
-        if !is_classic_script_type(script_type.as_deref()) {
-            // Modules in a frame are not run: the loader is per realm and would
-            // need this frame's, and a half-wired module graph is worse than an
-            // absent one. Reported, never silent.
-            if script_type.as_deref() == Some("module") {
-                self.hooks.report_resource_error(
-                    "module scripts inside an iframe are not executed".to_owned(),
-                );
-            }
-            return;
+        if script_type.as_deref() == Some("module") {
+            return self.prepare_module(node, src, source);
         }
-        match src {
-            None => {
-                self.eval_classic_in(frame.shared(), world, &source, doc_url, Some(node));
-            }
-            Some(src) => {
-                let Ok(url) = url::Url::parse(doc_url).and_then(|base| base.join(src.trim()))
-                else {
-                    return;
-                };
-                let url = url.to_string();
-                match self.net.fetch_blocking(
-                    NetRequest::subresource(&url, doc_url)
-                        .of_type(ResourceType::Script)
-                        // Reported as *this* frame's request, like every other
-                        // subresource a nested context asks for; without it the
-                        // protocol names the target and a driver attributes the
-                        // frame's own script to the page.
-                        .in_frame(frame.id()),
-                ) {
-                    // An error page is not a script.
-                    Ok(outcome) if outcome.head.wire_status() >= 400 => {
-                        self.hooks.report_resource_error(format!(
-                            "iframe script `{url}`: HTTP {}",
-                            outcome.head.wire_status()
-                        ));
-                    }
-                    Ok(outcome) => {
-                        // The `Content-Type` charset, as every other script
-                        // path decodes it. `from_utf8_lossy` turns each
-                        // non-ASCII byte of a `windows-1251` script into
-                        // U+FFFD, corrupting its literals and sometimes its
-                        // syntax.
-                        let ct = header_content_type(outcome.head.wire_headers());
-                        let text = decode_charset(&outcome.body, ct.as_deref());
-                        self.eval_classic_in(frame.shared(), world, &text, &url, Some(node));
-                    }
-                    Err(error) => {
-                        self.hooks
-                            .report_resource_error(format!("iframe script `{url}`: {error}"));
-                    }
-                }
-            }
+        if !is_classic_script_type(script_type.as_deref()) || no_module {
+            return None;
         }
+        let Some(src) = src else {
+            let world = frame.shared().default_world();
+            self.eval_classic_in(frame.shared(), world, &source, doc_url, Some(node));
+            return None;
+        };
+        let Some(url) = self.resolve_url_for(node, src.trim()) else {
+            self.hooks
+                .report_resource_error(format!("cannot resolve script src `{src}`"));
+            return None;
+        };
+        if defer {
+            return Some(Deferred::ClassicExternal { node, url });
+        }
+        self.fetch_and_eval_classic(&url, node);
+        None
     }
 
     /// Fires `load` or `error` on an `<iframe>` element, in the **embedding**
@@ -5792,7 +5817,16 @@ impl Page {
     /// body is deserialized in the *receiver's* realm, which is what keeps each
     /// `JsValue` inside its own runtime (ADR-0035 D4).
     fn deliver_messages(&self) -> bool {
-        let messages = self.shared.global.take_messages();
+        // What a frame has to say to the page waits for the page to parse, for
+        // the reason `complete_frame_loads` gives: `<iframe …></iframe><script>
+        // onmessage = …</script>` works because a browser gets to the script
+        // first, and here the loop turns before it with the frame loaded.
+        let parsing = self.state.parsing();
+        let main = oxidepage_base::MAIN_FRAME;
+        let messages = self
+            .shared
+            .global
+            .take_messages(|m| !parsing || m.target != main || m.source == main);
         let mut delivered = false;
         for message in messages {
             let Some(state) = self.shared.global.frame_state(message.target) else {
@@ -6047,8 +6081,7 @@ impl Page {
         install_rejection_tracker(&realm, &self.hooks);
         realm.set_module_loader(Rc::new(ModuleLoader {
             net: Rc::clone(&self.net),
-            dom: Rc::clone(&self.state.dom),
-            frame: frame.id(),
+            frame: Rc::clone(frame.shared()),
         }));
         // A fresh id, not `MAIN_WORLD`: world ids are unique page-wide because
         // the table is flat, and id 0 is the *top-level* frame's default world
@@ -7476,8 +7509,6 @@ impl Page {
             node,
         ));
         self.in_flight.set(self.in_flight.get() + 1);
-        self.pending_stylesheets
-            .set(self.pending_stylesheets.get() + 1);
         self.link_sheets.borrow_mut().insert(
             node,
             LinkSheet {
@@ -7654,15 +7685,20 @@ impl Page {
 
     fn decr_stylesheet(&self, id: RequestId) {
         self.decr_in_flight();
-        self.pending_stylesheets
-            .set(self.pending_stylesheets.get().saturating_sub(1));
         self.net.finish(id);
     }
 
-    /// Blocks (bounded by `budget`) until no stylesheet is loading, so a
-    /// following script sees a consistent style set (render-blocking sheets).
+    /// Blocks (bounded by `budget`) until no stylesheet of the top-level
+    /// document is loading, so a following script sees a consistent style set
+    /// (render-blocking sheets).
+    ///
+    /// Of *that* document (ADR-0035 D5): waiting for a frame's as well let the
+    /// frame run its scripts, and post what they had to say, before the
+    /// `<script>` after the `<iframe>` had put up a listener.
     fn await_pending_stylesheets(&self, budget: Duration) {
-        self.wait_until(budget, |page| page.pending_stylesheets.get() == 0);
+        self.wait_until(budget, |page| {
+            !page.has_pending_sheet(oxidepage_base::MAIN_FRAME)
+        });
     }
 
     fn fire_timer(&self, timer: Timer) {
@@ -7826,8 +7862,7 @@ impl Page {
         install_rejection_tracker(&realm, &self.hooks);
         realm.set_module_loader(Rc::new(ModuleLoader {
             net: Rc::clone(&self.net),
-            dom: Rc::clone(&self.state.dom),
-            frame,
+            frame: Rc::clone(&shared),
         }));
         let id = self.worlds.next_id();
         let state = oxidepage_bindings::install_world(&realm, &shared, id, name)

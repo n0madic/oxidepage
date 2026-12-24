@@ -71,7 +71,8 @@ fn png_bytes() -> Vec<u8> {
     buf.into_inner()
 }
 
-/// Serves `routes`; a path containing `slow` is answered 300 ms late.
+/// Serves `routes`; a path containing `slow` is answered 300 ms late, and
+/// `/referrer.mjs` exports the `Referer` it was asked with, to any origin.
 fn serve(routes: Vec<(&'static str, &'static str, Vec<u8>)>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -93,6 +94,21 @@ fn serve(routes: Vec<(&'static str, &'static str, Vec<u8>)>) -> u16 {
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
                 if path.contains("slow") {
                     std::thread::sleep(Duration::from_millis(300));
+                }
+                if path == "/referrer.mjs" {
+                    let referrer = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("referer: "))
+                        .unwrap_or("none");
+                    let body = format!("export default '{referrer}'");
+                    let _ = write!(
+                        sock,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\n\
+                         Access-Control-Allow-Origin: *\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    return;
                 }
                 let (status, ty, body) = routes
                     .iter()
@@ -490,4 +506,290 @@ fn a_script_after_the_frame_can_still_handle_its_load() {
     )
     .unwrap();
     assert_eq!(page.eval_to_string("fired").unwrap(), "1");
+}
+
+/// A page embedding `/a.html`, whose content is `frame` after the definition of
+/// `say`, with `modules` beside it.
+fn page_with_frame(frame: &str, modules: Vec<(&'static str, &str)>) -> Page {
+    let mut routes = vec![
+        ("/index.html", "text/html", embedder()),
+        (
+            "/a.html",
+            "text/html",
+            format!("<!DOCTYPE html><script>{SAY}</script>{frame}").into_bytes(),
+        ),
+    ];
+    for (path, source) in modules {
+        let ty = if path.ends_with(".css") {
+            "text/css"
+        } else {
+            "text/javascript"
+        };
+        routes.push((path, ty, source.as_bytes().to_vec()));
+    }
+    http_page(serve(routes))
+}
+
+/// Modules and `defer` scripts of a frame see the whole document, and run in the
+/// order they are in it.
+#[test]
+fn a_frame_runs_its_deferred_scripts_and_modules_after_the_parse() {
+    let page = page_with_frame(
+        "<script type=module>
+             import x from './dep.mjs';
+             say('m1-' + x + '-' + document.readyState + '-' + !!document.getElementById('late'));
+         </script>
+         <script defer src=defer.js></script>
+         <script type=module src=/sub/m2.mjs></script>
+         <script>
+             say('inline');
+             document.addEventListener('DOMContentLoaded', () => say('dcl'));
+             addEventListener('load', () => say('load'));
+         </script>
+         <b id=late></b>",
+        vec![
+            ("/dep.mjs", "export default 'dep'"),
+            (
+                "/defer.js",
+                "say('defer-' + !!document.getElementById('late') + '-'
+                     + (document.currentScript !== null))",
+            ),
+            (
+                "/sub/m2.mjs",
+                "import y from './dep2.mjs';
+                 say('m2-' + y + '-' + new URL(import.meta.url).pathname + '-'
+                     + document.currentScript)",
+            ),
+            ("/sub/dep2.mjs", "export default 'dep2'"),
+        ],
+    );
+    assert_eq!(
+        log(&page),
+        "inline m1-dep-interactive-true defer-true-true m2-dep2-/sub/m2.mjs-null dcl load \
+         f:element top:load"
+    );
+    assert!(page.drain_errors().is_empty());
+}
+
+/// The frame's own globals, not the embedder's: a module evaluated in the page's
+/// realm would see the page's `document`.
+#[test]
+fn a_frame_module_runs_in_the_realm_of_the_frame() {
+    let page = page_with_frame(
+        "<title>inner</title><script>var own = 'own'</script>
+         <script type=module>say(document.title + '-' + own + '-' + (window !== top))</script>",
+        vec![],
+    );
+    assert_eq!(log(&page), "inner-own-true f:element top:load");
+}
+
+#[test]
+fn an_inline_module_resolves_against_the_base_url() {
+    let frame = "<base href=/sub/><script type=module>
+                     import x from './dep.mjs';
+                     say(x + '-' + new URL(import.meta.url).pathname);
+                 </script>";
+    let page = page_with_frame(frame, vec![("/sub/dep.mjs", "export default 'dep'")]);
+    assert_eq!(log(&page), "dep-/sub/ f:element top:load");
+}
+
+/// A module that measures what it finds must find it styled, though the frame's
+/// parse did not wait for the sheet — and `DOMContentLoaded` waits for the module.
+#[test]
+fn a_frame_module_waits_for_the_stylesheets_of_the_frame() {
+    let page = page_with_frame(
+        "<link rel=stylesheet href=/slow.css><p id=box></p>
+         <script type=module>say('width-' + getComputedStyle(box).width)</script>
+         <script>document.addEventListener('DOMContentLoaded', () => say('dcl'))</script>",
+        vec![("/slow.css", "#box { width: 50px }")],
+    );
+    assert_eq!(log(&page), "width-50px dcl f:element top:load");
+}
+
+/// What a document deferred goes with it.
+#[test]
+fn navigating_a_frame_drops_the_scripts_it_still_owed() {
+    let frame = format!(
+        "<!DOCTYPE html><script>{SAY}</script><link rel=stylesheet href=/slow.css>
+         <script type=module>say('old')</script>
+         <script>top.postMessage('parsed')</script>"
+    );
+    let port = serve(vec![
+        (
+            "/index.html",
+            "text/html",
+            b"<!DOCTYPE html><iframe id=f src=/a.html></iframe>
+              <script>onmessage = () => { f.src = '/b.html' }</script>"
+                .to_vec(),
+        ),
+        ("/a.html", "text/html", frame.into_bytes()),
+        (
+            "/b.html",
+            "text/html",
+            format!("<!DOCTYPE html><script>{SAY}</script><script type=module>say('new')</script>")
+                .into_bytes(),
+        ),
+        ("/slow.css", "text/css", b"p { width: 50px }".to_vec()),
+    ]);
+    let page = http_page(port);
+    page.settle(Duration::from_secs(1));
+    assert_eq!(log(&page), "new");
+}
+
+/// The page's scripts wait for the page's sheets, not a frame's: a listener put
+/// up right after the `<iframe>` hears what the frame's module has to say.
+#[test]
+fn a_stylesheet_of_a_frame_does_not_hold_the_scripts_of_the_page() {
+    let port = serve(vec![
+        (
+            "/index.html",
+            "text/html",
+            format!(
+                "<!DOCTYPE html><iframe src=/a.html></iframe><script>{SAY}
+                     onmessage = (e) => say(e.data);
+                 </script>"
+            )
+            .into_bytes(),
+        ),
+        (
+            "/a.html",
+            "text/html",
+            b"<!DOCTYPE html><link rel=stylesheet href=/slow.css>
+              <script type=module>top.postMessage('ready')</script>"
+                .to_vec(),
+        ),
+        ("/slow.css", "text/css", b"p { width: 50px }".to_vec()),
+    ]);
+    assert_eq!(log(&http_page(port)), "ready");
+}
+
+/// The same with nothing to wait for: a frame that is ready at once, and says so
+/// from a plain script and from a module, is not ahead of its embedder.
+#[test]
+fn a_frame_message_waits_for_the_page_to_parse() {
+    let page = load_html_page(
+        &format!(
+            "<!DOCTYPE html><iframe srcdoc=\"<script>top.postMessage('script')</script>
+                 <script type=module>top.postMessage('module')</script>\"></iframe>
+             <script>{SAY}</script><script>onmessage = (e) => say(e.data)</script>"
+        ),
+        PageOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(log(&page), "script module");
+}
+
+#[test]
+fn a_frame_removed_by_one_of_its_modules_runs_no_more_of_them() {
+    let page = page_with_frame(
+        "<script type=module>say('first'); top.document.getElementById('f').remove()</script>
+         <script type=module>say('second')</script>
+         <script>document.addEventListener('DOMContentLoaded', () => say('dcl'))</script>",
+        vec![],
+    );
+    assert_eq!(log(&page), "first top:load");
+}
+
+/// The frame's document asks for its modules, not the page's: same-origin with
+/// the frame needs no CORS, and it is the frame that the referrer names.
+#[test]
+fn a_cross_origin_frame_loads_modules_as_itself() {
+    let third = serve(vec![]);
+    let frame = format!(
+        "<!DOCTYPE html><script type=module>
+             import own from './own.mjs';
+             import a from './referrer.mjs';
+             import b from 'http://127.0.0.1:{third}/referrer.mjs';
+             const again = (await import('./dynamic.mjs')).default;
+             top.postMessage([own, a, b, again].join(' '), '*');
+         </script>"
+    );
+    let inner = serve(vec![
+        ("/a.html", "text/html", frame.into_bytes()),
+        (
+            "/own.mjs",
+            "text/javascript",
+            b"export default 'own'".to_vec(),
+        ),
+        (
+            "/dynamic.mjs",
+            "text/javascript",
+            b"export default 'dynamic'".to_vec(),
+        ),
+    ]);
+    let outer = serve(vec![(
+        "/index.html",
+        "text/html",
+        format!(
+            "<!DOCTYPE html>{}<iframe src=http://127.0.0.1:{inner}/a.html></iframe>",
+            collector()
+        )
+        .into_bytes(),
+    )]);
+    let page = http_page(outer);
+    page.settle(Duration::from_secs(1));
+    let log = log(&page);
+    let expected = format!("own http://127.0.0.1:{inner}/a.html http://127.0.0.1:{inner}/ dynamic");
+    assert!(log.contains(&expected), "{log}; {:?}", page.drain_errors());
+}
+
+#[test]
+fn a_throwing_frame_module_is_reported_once_and_stops_nothing() {
+    let page = page_with_frame(
+        "<script type=module>throw new Error('boom')</script>
+         <script type=module src=missing.mjs></script>
+         <script type=module>say('next')</script>",
+        vec![],
+    );
+    assert_eq!(log(&page), "next f:element top:load");
+    let errors: Vec<String> = page
+        .drain_errors()
+        .into_iter()
+        .map(|error| error.message)
+        .collect();
+    let [boom, missing] = errors.as_slice() else {
+        panic!("one error each: {errors:?}");
+    };
+    assert!(boom.contains("boom"), "{boom}");
+    assert!(
+        missing.contains("missing.mjs") && missing.contains("404"),
+        "{missing}"
+    );
+}
+
+#[test]
+fn a_sandboxed_frame_without_scripts_runs_no_module() {
+    let page = load_html_page(
+        "<!DOCTYPE html><iframe sandbox='allow-same-origin' srcdoc=\"<script type=module>
+             top.document.documentElement.setAttribute('data-ran', '1')</script>\"></iframe>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    let ran = "document.documentElement.hasAttribute('data-ran')";
+    assert_eq!(page.eval_to_string(ran).unwrap(), "false");
+}
+
+/// `nomodule` is the other half of a pair: running both does the page's work
+/// twice, the second time with the build meant for a browser without modules.
+#[test]
+fn a_nomodule_script_is_skipped_in_a_page_and_in_a_frame() {
+    let pair = "<script nomodule>say('legacy')</script>
+                <script nomodule src=/legacy.js></script>
+                <script type=module>say('modern')</script>";
+    let legacy = b"say('legacy')".to_vec();
+    let port = serve(vec![
+        (
+            "/index.html",
+            "text/html",
+            format!("<!DOCTYPE html><script>{SAY}</script>{pair}<iframe src=/a.html></iframe>")
+                .into_bytes(),
+        ),
+        (
+            "/a.html",
+            "text/html",
+            format!("<!DOCTYPE html><script>{SAY}</script>{pair}").into_bytes(),
+        ),
+        ("/legacy.js", "text/javascript", legacy),
+    ]);
+    assert_eq!(log(&http_page(port)), "modern modern");
 }

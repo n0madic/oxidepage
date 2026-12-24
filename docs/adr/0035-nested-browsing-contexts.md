@@ -296,6 +296,23 @@ over the tree, because `waitUntil: load` is meant to include the iframes.
   failed first (`Page::release_frame_worlds`). Without it, removing an `<iframe>`
   with a live timer aborted the process in `JS_FreeRuntime`.
 
+**Amended (2026-12-24): deferred scripts, and whose stylesheets a script waits
+for.**
+
+- *Modules and `defer` scripts run after the frame's parse.* They are collected
+  while it parses and handed to the `Frame` (`Frame::deferred`), then run before
+  `DOMContentLoaded` through the same code as the page's, in the frame's world
+  and with its document as the initiator. They must see the frame's stylesheets,
+  and a frame load cannot wait for the network, so while one is pending the list
+  stays on the frame and a task source (`drain_frame_deferred_scripts`) asks
+  again each turn; the frame's `load` waits for it. Navigating the frame drops
+  the list.
+- *`await_pending_stylesheets` counts the page's own sheets only*, as decided
+  above. It had kept one page-wide counter.
+- *A message from a frame to the page waits for the page's parse*, as `load` on
+  the `<iframe>` does. A frame loads within one turn of the loop here, so it
+  could post before the `<script>` after the `<iframe>` had put up a listener.
+
 ### D6 — Reflow is a pre-order walk, and a child never feeds back
 
 `Page::flush_layout` becomes a loop over the frame tree in pre-order. A parent

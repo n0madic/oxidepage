@@ -1293,10 +1293,14 @@ impl PageGlobal {
         self.messages.borrow_mut().push_back(message);
     }
 
-    /// Takes every queued `postMessage`. The page drains this as a task source.
+    /// Takes the queued `postMessage`s that are `due`, in order. The page drains
+    /// this as a task source.
     #[must_use]
-    pub fn take_messages(&self) -> Vec<PendingMessage> {
-        self.messages.borrow_mut().drain(..).collect()
+    pub fn take_messages(&self, due: impl Fn(&PendingMessage) -> bool) -> Vec<PendingMessage> {
+        let mut queue = self.messages.borrow_mut();
+        let (taken, held) = queue.drain(..).partition(due);
+        *queue = held;
+        Vec::from(taken)
     }
 
     /// The contexts nested directly in `frame`, in unspecified order.

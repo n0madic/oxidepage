@@ -939,10 +939,11 @@ an `<iframe>` presses what the frame is showing, typing reaches the frame that
 holds the focus, and `document.activeElement` answers per document (the
 embedder reports the `<iframe>`). A download started inside a frame is
 reported and refused. `allow` (Permissions Policy) and `loading="lazy"` are not
-implemented on `<iframe>`. Inside a frame, `async`/`defer` scripts run where
-they appear rather than being reordered, and a module script is **refused with
-a diagnostic** rather than run: the loader is per realm, and a half-wired
-module graph is worse than an absent one. A `display: none` `<iframe>` still
+implemented on `<iframe>`. Inside a frame, modules and `defer` scripts run after
+the parse, in document order and before `DOMContentLoaded`, once the frame's own
+stylesheets are in; an `async` script runs where it appears, and no other script
+waits for the stylesheets before it. A module script that script inserts is
+ignored, in a frame as in the page. A `display: none` `<iframe>` still
 gets a browsing context that loads and lays out, so `getComputedStyle` inside
 one answers with a box where a browser reports none — the context is right
 (HTML creates it either way), the *rendering* of it is what should be

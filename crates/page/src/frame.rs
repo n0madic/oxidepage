@@ -30,6 +30,8 @@ use oxidepage_base::{FrameId, NodeId};
 use oxidepage_bindings::FrameShared;
 use oxidepage_dom::DomTree;
 
+use crate::Deferred;
+
 /// Deepest nesting of browsing contexts.
 ///
 /// HTML sets no limit; every browser imposes one. Ours bounds a *page* rather
@@ -59,6 +61,9 @@ pub(crate) struct Frame {
     shared: Rc<FrameShared>,
     /// The document has parsed and its `load` is still owed.
     load_pending: Cell<bool>,
+    /// The scripts to run before `DOMContentLoaded`, which is still owed too
+    /// while this is `Some`.
+    deferred: RefCell<Option<Vec<Deferred>>>,
 }
 
 impl Frame {
@@ -69,6 +74,23 @@ impl Frame {
 
     pub(crate) fn set_load_pending(&self, pending: bool) {
         self.load_pending.set(pending);
+    }
+
+    /// Hands over the deferred scripts of the document that has just parsed.
+    pub(crate) fn set_deferred(&self, scripts: Vec<Deferred>) {
+        self.deferred.replace(Some(scripts));
+    }
+
+    /// Whether there are deferred scripts still to run.
+    pub(crate) fn has_deferred(&self) -> bool {
+        self.deferred
+            .borrow()
+            .as_ref()
+            .is_some_and(|scripts| !scripts.is_empty())
+    }
+
+    pub(crate) fn take_deferred(&self) -> Option<Vec<Deferred>> {
+        self.deferred.take()
     }
 
     pub(crate) fn id(&self) -> FrameId {
@@ -120,6 +142,7 @@ impl FrameTree {
             owner: None,
             shared,
             load_pending: Cell::new(false),
+            deferred: RefCell::new(None),
         };
         Self {
             slots: RefCell::new(vec![Slot {
@@ -271,6 +294,7 @@ impl FrameTree {
             owner: Some(owner),
             shared: build(id),
             load_pending: Cell::new(false),
+            deferred: RefCell::new(None),
         });
         slots[index].frame = Some(Rc::clone(&frame));
         frame
