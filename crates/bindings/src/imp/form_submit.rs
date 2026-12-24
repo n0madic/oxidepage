@@ -258,7 +258,7 @@ fn encode(
             download: None,
             // The document the form is in; a `target="side"` submission is
             // queued on another context and must not borrow its referrer.
-            initiator: Some(cx.state.frame.document_url()),
+            initiator: Some(cx.state.frame.initiator()),
         };
     }
 
@@ -298,7 +298,7 @@ fn encode(
         }),
         reload: false,
         download: None,
-        initiator: Some(cx.state.frame.document_url()),
+        initiator: Some(cx.state.frame.initiator()),
     }
 }
 

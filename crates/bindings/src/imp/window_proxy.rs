@@ -258,14 +258,6 @@ pub(crate) fn post_to_frame(
     // A mismatch **drops the message silently** — telling the sender would leak
     // the target's origin to a page not entitled to it.
     let own = target == cx.state.frame.frame();
-    let (sender_url, target_url) = {
-        let dom = cx.state.dom.borrow();
-        (
-            dom.document_url_of(cx.state.frame.document()).to_owned(),
-            dom.document_url_of(state.document()).to_owned(),
-        )
-    };
-    let sender_origin = crate::imp::htmli_frame_element::origin_of(&sender_url);
     if target_origin == "/" {
         // "The sender's own origin" — asked of the engine's own same-origin
         // test rather than of the printed origin, so two documents that share
@@ -287,7 +279,7 @@ pub(crate) fn post_to_frame(
                 ));
             }
         };
-        let actual = crate::imp::htmli_frame_element::origin_of(&target_url);
+        let actual = state.origin();
         // An opaque origin (`origin_of` spells it `"null"`) matches nothing but
         // `*` (and `/` from itself, above) — a serialized `"null"` names no
         // origin, which is what makes a sandboxed frame unaddressable by name.
@@ -302,7 +294,7 @@ pub(crate) fn post_to_frame(
         .queue_message(crate::state::PendingMessage {
             target,
             source: cx.state.frame.frame(),
-            origin: sender_origin,
+            origin: cx.state.frame.origin(),
             data: serialized,
         });
     Ok(())

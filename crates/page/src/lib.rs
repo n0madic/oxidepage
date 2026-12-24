@@ -56,7 +56,7 @@ use oxidepage_js::{
     RealmOptions,
 };
 use oxidepage_layout::LayoutEngine;
-use oxidepage_net::{FetchOutcome, NetEvent, NetRequest, NetService, decode_charset};
+use oxidepage_net::{FetchOutcome, Initiator, NetEvent, NetRequest, NetService, decode_charset};
 use oxidepage_style::{BlockingImportLoader, CssFetcher, StyleEngine};
 pub use remote::{
     AwaitToken, CallArgument, EvaluateOptions, EvaluateOutcome, MAX_PROPERTIES, RemoteError,
@@ -241,11 +241,11 @@ struct LoadKind {
     /// `<a download>`'s value — `Some` makes the response a download whatever
     /// it says it is. See [`Page::take_download`].
     download: Option<String>,
-    /// The initiating document's URL, carried from
-    /// [`PendingNavigation::Load::initiator`]. `None` falls back to the
-    /// navigating context's own current URL, which is right for everything
-    /// except a *named* target.
-    initiator: Option<String>,
+    /// The initiating document, carried from
+    /// [`PendingNavigation::Load::initiator`]. `None` falls back to the one the
+    /// navigating context is showing, which is right for everything except a
+    /// *named* target.
+    initiator: Option<Initiator>,
 }
 
 impl LoadKind {
@@ -1614,7 +1614,8 @@ struct PendingFont {
 /// A [`CssFetcher`] for blocking `@import` resolution, backed by the net stack.
 struct PageCssFetcher {
     net: Rc<NetService>,
-    doc_url: String,
+    /// The document the sheet is for.
+    initiator: Initiator,
     /// The context whose sheet is importing, so the fetch is that frame's —
     /// in its Resource Timing timeline and nobody else's (ADR-0044).
     frame: oxidepage_base::FrameId,
@@ -1625,7 +1626,7 @@ impl CssFetcher for PageCssFetcher {
         let out = self
             .net
             .fetch_blocking(
-                NetRequest::subresource(url.as_str(), self.doc_url.clone())
+                NetRequest::subresource(url.as_str(), &self.initiator)
                     .of_type(ResourceType::Stylesheet)
                     .in_frame(self.frame),
             )
@@ -1654,7 +1655,7 @@ fn fetch_module(
 ) -> Result<(String, String), String> {
     // Tagged with the context (ADR-0044): an untagged fetch would count as the
     // top-level document's.
-    let request = NetRequest::module(url, frame.document_url()).in_frame(frame.frame());
+    let request = NetRequest::module(url, &frame.initiator()).in_frame(frame.frame());
     let out = net
         .fetch_blocking(request)
         .map_err(|e| format!("module `{url}`: {e}"))?;
@@ -2856,13 +2857,10 @@ impl Page {
 
     /// The key this document's storage areas are looked up by.
     ///
-    /// Delegates to `bindings`, which is where the rule lives: the wrapper
-    /// installation resolves the same key, and a second copy of the rule here
-    /// is exactly how a page ends up writing to one area and listening on
-    /// another.
+    /// The top-level document's: a frame's handles are bound to its own key
+    /// when its realm is built, and only the page's is subscribed to.
     fn storage_origin(&self) -> String {
-        let url = self.state.dom.borrow().document_url().to_owned();
-        oxidepage_bindings::storage_origin_of(&url, self.state.storage_subscriber().id())
+        self.shared.storage_key()
     }
 
     /// Re-points this document's storage handles and subscriptions at the areas
@@ -2918,11 +2916,16 @@ impl Page {
                 continue;
             }
             dispatched = true;
-            // Every world: `localStorage` is a distinct `Storage` object per
-            // world over the *same* area, so a sibling's write is news to all
-            // of them. The subscriber id stays page-level, so this page is
-            // still never echoed its own write.
+            // Every world over this area: `localStorage` is a distinct
+            // `Storage` object per world, so a sibling's write is news to all
+            // of them — but a frame of another origin has another area, and its
+            // keys and values are not for it to hear (ADR-0047). The subscriber
+            // id stays page-level, so this page is still never echoed its own
+            // write.
             self.for_each_world(|cx| {
+                if cx.state.frame.storage_key() != origin {
+                    return;
+                }
                 if let Err(error) = oxidepage_bindings::dispatch_storage_event(cx, notification) {
                     report_throw(&self.hooks, error);
                 }
@@ -3284,23 +3287,22 @@ impl Page {
             initiator,
         } = load;
         self.record_navigation(NavigationEventKind::Started, url, None);
-        // The referrer is the URL of the document that *asked* for the
-        // navigation. Usually that is the one being left, but a named target
-        // (`window.open(url, '_top')` from a frame) is queued on a context the
-        // initiator is not in, so the recorded initiator wins where there is
-        // one. An embedder-driven navigation has no initiating document, so it
-        // sends none.
-        let referrer = (!embedder).then(|| {
-            initiator.unwrap_or_else(|| self.state.dom.borrow().document_url().to_owned())
-        });
+        // The document that *asked* for the navigation. Usually that is the one
+        // being left, but a named target (`window.open(url, '_top')` from a
+        // frame) is queued on a context the initiator is not in, so the
+        // recorded initiator wins where there is one. It wins in an embedder's
+        // chain too: only the link the embedder asked for has no initiating
+        // document, and a form the page submits while it loads is a request
+        // from that page, not from nobody (ADR-0047).
+        let initiator = initiator.or_else(|| (!embedder).then(|| self.shared.initiator()));
         let request = match body {
             Some(body) => NetRequest::form_navigation(
                 url.to_owned(),
                 body.bytes,
                 body.content_type,
-                referrer.clone(),
+                initiator.as_ref(),
             ),
-            None => NetRequest::navigation_with(url.to_owned(), referrer.clone(), reload),
+            None => NetRequest::navigation_with(url.to_owned(), initiator.as_ref(), reload),
         };
         // Drop the outgoing document's retained bodies *before* the new
         // document is fetched, not in `reset_for_navigation`: that runs after
@@ -3347,7 +3349,11 @@ impl Page {
             return Ok(());
         }
 
-        self.state.set_referrer(referrer.unwrap_or_default());
+        self.state.set_referrer(
+            initiator
+                .and_then(|initiator| initiator.referrer_for(&final_url))
+                .unwrap_or_default(),
+        );
         self.state
             .dom
             .borrow_mut()
@@ -3975,9 +3981,8 @@ impl Page {
         dispatch_events: bool,
         ordered: Option<u64>,
     ) {
-        let doc_url = self.document_url_for(node);
         let id = self.net.start_resource(self.tag_frame(
-            NetRequest::subresource(&url, doc_url).of_type(ResourceType::Script),
+            NetRequest::subresource(&url, &self.initiator_for(node)).of_type(ResourceType::Script),
             node,
         ));
         self.in_flight.set(self.in_flight.get() + 1);
@@ -4022,11 +4027,10 @@ impl Page {
     /// Fetches the classic script of `node` synchronously (blocking the parse)
     /// and evaluates it. The caller has waited for the sheets it must see.
     fn fetch_and_eval_classic(&self, url: &str, node: NodeId) {
-        let doc_url = self.document_url_for(node);
         // The frame the `<script>` is in, so the fetch is reported as that
         // frame's (ADR-0044) rather than the top-level document's.
         let request = self.tag_frame(
-            NetRequest::subresource(url, doc_url).of_type(ResourceType::Script),
+            NetRequest::subresource(url, &self.initiator_for(node)).of_type(ResourceType::Script),
             node,
         );
         match self.net.fetch_blocking(request) {
@@ -4200,7 +4204,16 @@ impl Page {
         }
     }
 
-    /// The URL of the document `node` is in — a subresource request's referrer.
+    /// The document `node` is in, as the initiator of a subresource request.
+    fn initiator_for(&self, node: NodeId) -> Initiator {
+        match self.frame_of(node) {
+            Some(frame) => frame.shared().initiator(),
+            // In no browsing context, so nothing gives it another origin.
+            None => Initiator::new(self.document_url_for(node)),
+        }
+    }
+
+    /// The URL of the document `node` is in.
     fn document_url_for(&self, node: NodeId) -> String {
         let doc = self.document_of(node);
         self.state.dom.borrow().document_url_of(doc).to_owned()
@@ -5250,7 +5263,7 @@ impl Page {
             return true;
         }
 
-        self.load_frame_url(&frame, owner, &url, &parent_url, None);
+        self.load_frame_url(&frame, owner, &url, &self.initiator_for(owner), None);
         true
     }
 
@@ -5299,7 +5312,7 @@ impl Page {
         frame: &Rc<frame::Frame>,
         owner: NodeId,
         url: &str,
-        referrer: &str,
+        initiator: &Initiator,
         body: Option<oxidepage_bindings::NavigationBody>,
     ) {
         // `about:blank` has no bytes to fetch, but it is still a navigation —
@@ -5319,9 +5332,9 @@ impl Page {
                 url.to_owned(),
                 body.bytes,
                 body.content_type,
-                Some(referrer.to_owned()),
+                Some(initiator),
             ),
-            None => NetRequest::frame_navigation(url, referrer),
+            None => NetRequest::frame_navigation(url, initiator),
         }
         .in_frame(frame.id());
         match self.net.fetch_blocking(request) {
@@ -5405,8 +5418,8 @@ impl Page {
                     // another context, and borrowing the target's URL made the
                     // `Referer` self-referential after the first such
                     // navigation (ADR-0035 D10).
-                    let referrer = initiator.unwrap_or_else(|| current.clone());
-                    self.load_frame_url(&frame, owner, &url, &referrer, body);
+                    let initiator = initiator.unwrap_or_else(|| frame.shared().initiator());
+                    self.load_frame_url(&frame, owner, &url, &initiator, body);
                 }
                 oxidepage_bindings::PendingNavigation::ReplaceDocument { html, .. } => {
                     self.load_frame_document(&frame, owner, &html, &current);
@@ -5713,11 +5726,19 @@ impl Page {
                 .any(|font| font.frame == frame.id())
     }
 
-    /// The `sandbox` restrictions an `<iframe>` element asks for.
+    /// The `sandbox` restrictions the context of an `<iframe>` element runs
+    /// under: the ones the element asks for, on top of those of the context it
+    /// is in (ADR-0047). Without the second half a sandboxed document leaves
+    /// its sandbox by embedding a frame that has none.
     ///
     /// The attribute's *presence* is what restricts; each token gives one
-    /// restriction back. An absent attribute is unrestricted.
+    /// restriction back. An absent attribute adds none.
     fn sandbox_of(&self, owner: NodeId) -> oxidepage_bindings::Sandbox {
+        let embedder = self
+            .frame_of(owner)
+            .map_or_else(oxidepage_bindings::Sandbox::unrestricted, |frame| {
+                frame.shared().sandbox()
+            });
         let dom = self.state.dom.borrow();
         let value = dom
             .get(owner)
@@ -5728,9 +5749,11 @@ impl Page {
                     .find(|a| a.name.ns.is_empty() && &*a.name.local == "sandbox")
                     .map(|a| a.value.to_string())
             });
-        value.map_or_else(oxidepage_bindings::Sandbox::unrestricted, |value| {
-            oxidepage_bindings::Sandbox::parse(&value)
-        })
+        value
+            .map_or_else(oxidepage_bindings::Sandbox::unrestricted, |value| {
+                oxidepage_bindings::Sandbox::parse(&value)
+            })
+            .within(embedder)
     }
 
     /// Runs one parser-encountered `<script>` of a frame's document, in **that
@@ -5999,6 +6022,14 @@ impl Page {
         // So a member reaching a node of this frame from *another* realm finds
         // the right engines (ADR-0035 D1).
         self.shared.global.register_frame(document, frame.shared());
+        // Its sandboxing flags apply from the moment the context exists — not
+        // from its first *load*. The initial `about:blank` document is
+        // scriptable and reachable (`contentDocument`), so an unrestricted
+        // window between attach and the `srcdoc`/`src` commit is long enough
+        // for an embedder to append a `<script>` into a frame it declared
+        // `sandbox` without `allow-scripts` (ADR-0035 D11). Before the realm,
+        // which reads the document's origin as it is built.
+        frame.shared().set_sandbox(self.sandbox_of(owner));
         if let Err(error) = self.install_frame_main_world(&frame) {
             // Roll the half-built context back rather than leave a frame whose
             // document is rendered but which can never run a script.
@@ -6013,13 +6044,6 @@ impl Page {
         // HTML seeds a fresh context's name from the attribute; `window.name`
         // may then change it from inside.
         frame.shared().set_name(&self.frame_name_attr(owner));
-        // And its sandboxing flags, which apply from the moment the context
-        // exists — not from its first *load*. The initial `about:blank`
-        // document is scriptable and reachable (`contentDocument`), so an
-        // unrestricted window between attach and the `srcdoc`/`src` commit is
-        // long enough for an embedder to append a `<script>` into a frame it
-        // declared `sandbox` without `allow-scripts` (ADR-0035 D11).
-        frame.shared().set_sandbox(self.sandbox_of(owner));
         // A fresh `about:blank` is an *HTML* document: `<html><head><body>`,
         // built by running the parser over no input at all. Without this the
         // document node has no children, so `contentDocument.body` is null and
@@ -6343,7 +6367,7 @@ impl Page {
         }
         self.register_image_waiter(node, url);
         let frame = self.frame_of(node).map(|frame| frame.id());
-        self.start_image_load_url(url, &self.document_url_for(node), frame);
+        self.start_image_load_url(url, &self.initiator_for(node), frame);
     }
 
     /// Fires an `<img>`'s `load` or `error`, recording it as delivered *first*:
@@ -6547,7 +6571,7 @@ impl Page {
     fn start_image_load_url(
         &self,
         url: &str,
-        referrer: &str,
+        initiator: &Initiator,
         frame: Option<oxidepage_base::FrameId>,
     ) {
         // Deduplicate: a URL already loaded or in flight is not re-fetched.
@@ -6575,8 +6599,7 @@ impl Page {
             return;
         }
 
-        let mut request =
-            NetRequest::subresource(url, referrer.to_owned()).of_type(ResourceType::Image);
+        let mut request = NetRequest::subresource(url, initiator).of_type(ResourceType::Image);
         if let Some(frame) = frame {
             request = request.in_frame(frame);
         }
@@ -6652,7 +6675,7 @@ impl Page {
         };
         for (node, url) in urls {
             let frame = self.frame_of(node).map(|frame| frame.id());
-            self.start_image_load_url(&url, &self.document_url_for(node), frame);
+            self.start_image_load_url(&url, &self.initiator_for(node), frame);
         }
     }
 
@@ -6938,14 +6961,8 @@ impl Page {
                 continue;
             }
 
-            let doc_url = self
-                .state
-                .dom
-                .borrow()
-                .document_url_of(frame.document())
-                .to_owned();
             let id = self.net.start_resource(
-                NetRequest::subresource(url, doc_url)
+                NetRequest::subresource(url, &frame.shared().initiator())
                     .of_type(ResourceType::Font)
                     .in_frame(frame.id()),
             );
@@ -7428,10 +7445,9 @@ impl Page {
         let media = attr_value(el, "media");
         let css = dom.text_content(node);
         let url_data = dom.url_extra_data_of_node(node).clone();
-        let doc_url = dom.document_url_of(frame.document()).to_owned();
         let fetcher = PageCssFetcher {
             net: Rc::clone(&self.net),
-            doc_url,
+            initiator: frame.shared().initiator(),
             frame: frame.id(),
         };
         let style = &frame.shared().style;
@@ -7453,20 +7469,14 @@ impl Page {
     /// Starts fetching an external stylesheet for a connected `<link>`; scripts
     /// block until it (and every other pending sheet) completes.
     fn start_link_stylesheet(&self, frame: &Rc<frame::Frame>, node: NodeId) {
-        let (href, media, doc_url) = {
+        let (href, media) = {
             let dom = self.state.dom.borrow();
             // Snapshot id from the `StyleUpdate` queue — see
             // `upsert_inline_stylesheet`.
             let Some(el) = dom.get(node).filter(|n| n.is_connected()) else {
                 return;
             };
-            (
-                attr_value(el, "href"),
-                attr_value(el, "media"),
-                // The frame's document, so a relative `@import` inside the
-                // sheet resolves where the sheet was asked for.
-                dom.document_url_of(frame.document()).to_owned(),
-            )
+            (attr_value(el, "href"), attr_value(el, "media"))
         };
         let Some(href) = href else {
             // A `<link>` that lost its `href` obtains nothing; forget any prior
@@ -7504,10 +7514,13 @@ impl Page {
             return;
         }
 
-        let id = self.net.start_resource(self.tag_frame(
-            NetRequest::subresource(&url, doc_url).of_type(ResourceType::Stylesheet),
-            node,
-        ));
+        let id = self.net.start_resource(
+            self.tag_frame(
+                NetRequest::subresource(&url, &frame.shared().initiator())
+                    .of_type(ResourceType::Stylesheet),
+                node,
+            ),
+        );
         self.in_flight.set(self.in_flight.get() + 1);
         self.link_sheets.borrow_mut().insert(
             node,
@@ -7551,10 +7564,9 @@ impl Page {
         let url_data = url::Url::parse(url)
             .map(style::stylesheets::UrlExtraData::from)
             .unwrap_or_else(|_| dom.url_extra_data_of_node(node).clone());
-        let doc_url = dom.document_url_of(frame.document()).to_owned();
         let fetcher = PageCssFetcher {
             net: Rc::clone(&self.net),
-            doc_url,
+            initiator: frame.shared().initiator(),
             frame: frame.id(),
         };
         let style = &frame.shared().style;
@@ -7652,10 +7664,9 @@ impl Page {
         let url_data = url::Url::parse(&pending.url)
             .map(style::stylesheets::UrlExtraData::from)
             .unwrap_or_else(|_| dom.url_extra_data_of_node(pending.node).clone());
-        let doc_url = dom.document_url_of(frame.document()).to_owned();
         let fetcher = PageCssFetcher {
             net: Rc::clone(&self.net),
-            doc_url,
+            initiator: frame.shared().initiator(),
             frame: frame.id(),
         };
         let style = &frame.shared().style;

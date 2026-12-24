@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use oxidepage_net::{
-    AuthResponse, FulfilledResponse, InterceptCommand, NetEvent, NetRequest, NetService,
+    AuthResponse, FulfilledResponse, Initiator, InterceptCommand, NetEvent, NetRequest, NetService,
     NetworkEvent, RequestOverrides, RequestPattern, ResourcePolicy, ResourceType,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -271,7 +271,7 @@ fn a_resource_type_pattern_selects_one_kind_of_request() {
     let id = harness.service.start_resource(
         NetRequest::subresource(
             format!("http://127.0.0.1:{port}/i.png"),
-            format!("http://127.0.0.1:{port}/"),
+            &Initiator::new(format!("http://127.0.0.1:{port}/")),
         )
         .of_type(ResourceType::Image),
     );
@@ -293,7 +293,7 @@ fn a_continued_request_goes_out_under_the_same_id() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     assert_eq!(harness.paused_id(), Some(id), "the request paused");
 
@@ -324,7 +324,7 @@ fn an_override_rewrites_the_url_and_the_method() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness
         .service
@@ -357,7 +357,7 @@ fn a_fulfilled_request_reports_exactly_one_terminal_event() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.service.intercept().send(InterceptCommand::Fulfill {
         id,
@@ -396,7 +396,7 @@ fn a_fulfilled_empty_body_still_closes_its_record() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.service.intercept().send(InterceptCommand::Fulfill {
         id,
@@ -420,7 +420,7 @@ fn a_failed_request_reports_one_failure() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.service.intercept().send(InterceptCommand::Fail {
         id,
@@ -449,7 +449,7 @@ fn a_second_decision_for_one_request_is_refused_before_it_is_sent() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     let control = harness.service.intercept();
     assert!(control.resolve(InterceptCommand::release(id)));
@@ -471,7 +471,7 @@ fn aborting_a_paused_request_releases_it_and_reports_once() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     assert_eq!(harness.paused_id(), Some(id));
 
@@ -503,11 +503,11 @@ fn disable_reports_every_paused_id_so_the_caller_can_release_them() {
 
     let first = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     let second = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/b"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
 
     let released = harness.service.intercept().disable(1, "s");
@@ -669,7 +669,7 @@ fn a_cross_origin_subresource_challenge_is_answered_too() {
     let request = || {
         NetRequest::subresource(
             format!("http://127.0.0.1:{port}/auth"),
-            "http://embedder.test/",
+            &Initiator::new("http://embedder.test/"),
         )
     };
     let authorized = "authorized Basic YWxpY2U6c2VjcmV0";
@@ -762,7 +762,7 @@ fn an_unanswered_async_pause_gives_up_and_reports_once() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     assert_eq!(harness.paused_id(), Some(id));
 
@@ -792,7 +792,7 @@ fn releasing_everything_also_stops_intercepting() {
 
     let first = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     assert_eq!(harness.paused_id(), Some(first));
 
@@ -802,7 +802,7 @@ fn releasing_everything_also_stops_intercepting() {
 
     let second = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/b"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.pump(|h| h.terminal_count() == 2);
     assert_eq!(
@@ -940,7 +940,7 @@ fn an_offline_async_request_still_reports_a_terminal_event() {
     // silent drop would leave the page waiting on a load that never resolves.
     let _id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.pump(|h| h.terminal_count() == 1);
 }
@@ -1007,7 +1007,7 @@ fn a_driver_header_override_reaches_a_subresource() {
     let id = harness.service.start_resource(
         NetRequest::subresource(
             format!("http://127.0.0.1:{port}/echo-headers"),
-            format!("http://127.0.0.1:{port}/"),
+            &Initiator::new(format!("http://127.0.0.1:{port}/")),
         )
         .of_type(ResourceType::Image),
     );
@@ -1061,7 +1061,7 @@ fn a_driver_cannot_set_transport_headers() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/echo-headers"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness
         .service
@@ -1107,7 +1107,7 @@ fn a_paused_request_can_be_fulfilled_while_offline() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/never-reached"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.pump(|h| h.paused_id() == Some(id));
 
@@ -1138,7 +1138,7 @@ fn a_continued_request_still_fails_while_offline() {
 
     let id = harness.service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/a"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     harness.pump(|h| h.paused_id() == Some(id));
     harness

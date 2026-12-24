@@ -307,7 +307,7 @@ fn install_storage(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         js.as_ref().expect("bootstrap installed").global.clone()
     };
     install_storage_keys_helper(cx)?;
-    let origin = storage_origin(cx);
+    let origin = cx.state.frame.storage_key();
     for kind in [StorageAreaKind::Local, StorageAreaKind::Session] {
         let handle = Rc::new(storage::StorageHandle::new(
             cx.state.hooks.storage(kind, &origin),
@@ -369,38 +369,6 @@ fn storage_keys_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
     ))
 }
 
-/// The key a document's storage areas are looked up by.
-///
-/// The **one** place this rule lives: the wrapper installation and the page's
-/// sibling subscription both go through it, and two documents share an area iff
-/// they agree here. A second copy of the rule is how a page ends up writing to
-/// one area while listening on another.
-///
-/// An opaque-origin document (`about:blank`, `data:`) shares with **nobody**,
-/// so its key carries `opaque_token` — a process-unique number — rather than
-/// its URL. Keying opaque documents by URL would give every `about:blank` page
-/// of a context one shared `localStorage`, which is the exact opposite of what
-/// an opaque origin means.
-///
-/// The token is per page, not per document, so two successive `about:blank`
-/// documents in one page share an area where the spec would mint a fresh
-/// opaque origin for each. That is a deliberate simplification: the boundary
-/// that matters is between pages.
-#[must_use]
-pub fn storage_origin_of(document_url: &str, opaque_token: u64) -> String {
-    match url::Url::parse(document_url) {
-        Ok(url) if url.origin().is_tuple() => url.origin().ascii_serialization(),
-        _ => format!("opaque:{opaque_token}"),
-    }
-}
-
-fn storage_origin(cx: &BindCx<'_>) -> String {
-    storage_origin_of(
-        cx.state.dom.borrow().document_url(),
-        cx.state.storage_subscriber().id(),
-    )
-}
-
 /// Re-points `localStorage` / `sessionStorage` at the areas of the document's
 /// *current* origin (ADR-0027 D13).
 ///
@@ -415,10 +383,7 @@ fn storage_origin(cx: &BindCx<'_>) -> String {
 /// *new* URL's realm against the *outgoing* document, which is both wasted work
 /// and the wrong pairing.
 pub fn refresh_storage(state: &WorldState) {
-    let origin = storage_origin_of(
-        state.dom.borrow().document_url(),
-        state.storage_subscriber().id(),
-    );
+    let origin = state.frame.storage_key();
     // Re-point the handles that already exist rather than minting new
     // wrappers. A script that captured `localStorage` before the navigation
     // holds one of these, and leaving it aimed at the old area would let a
@@ -1100,7 +1065,7 @@ fn resource_timings(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow
         JsValue::Number(n) if n.is_finite() && n >= 0.0 => n as u64,
         _ => 0,
     };
-    let origin = crate::imp::htmli_frame_element::origin_of(&cx.state.frame.document_url());
+    let origin = cx.state.frame.origin();
     let time_origin = cx.state.frame.time_origin_epoch_ms;
     let mut out = Vec::new();
     for (seq, entry) in cx.state.frame.resource_timings_after(after) {
@@ -1169,7 +1134,7 @@ fn create_object_url(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
         .this_blob(&call.arg(0))
         .map_err(|_| JsThrow::Type("URL.createObjectURL: argument is not a Blob".to_owned()))?;
     let bytes = blob.bytes[blob.start..blob.end].to_vec();
-    let origin = crate::imp::htmli_frame_element::origin_of(&cx.state.frame.document_url());
+    let origin = cx.state.frame.origin();
     let mut raw = [0u8; 16];
     getrandom::fill(&mut raw)
         .map_err(|e| JsThrow::Type(format!("random source unavailable: {e}")))?;
@@ -1209,7 +1174,7 @@ fn revoke_object_url(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
     if parsed.scheme() != "blob" {
         return Ok(JsValue::Undefined);
     }
-    let own = crate::imp::htmli_frame_element::origin_of(&cx.state.frame.document_url());
+    let own = cx.state.frame.origin();
     if crate::imp::htmli_frame_element::origin_of(parsed.as_str()) != own {
         return Ok(JsValue::Undefined);
     }
@@ -1497,16 +1462,32 @@ fn install_pair_iteration(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 // Cookies are keyed on **this realm's** document URL, not the page's: a frame's
 // jar is its own document's, and `dom.document_url()` gave a cross-origin frame
 // the embedder's cookies (ADR-0035 D1).
+fn cookie_url(cx: &BindCx<'_>) -> Result<String, JsThrow> {
+    let document = cx.state.frame.initiator();
+    // A sandboxed document is not the site its address names (ADR-0047). One
+    // whose URL has no cookies at all is HTML's "cookie-averse", which reads as
+    // empty rather than throwing.
+    let has_cookies =
+        url::Url::parse(&document.url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    if has_cookies && !document.origin.is_tuple() {
+        return Err(cx.dom_throw(
+            oxidepage_base::DomExceptionKind::SecurityError,
+            "document.cookie: the document is sandboxed and lacks the 'allow-same-origin' flag",
+        ));
+    }
+    Ok(document.url)
+}
+
 fn cookie_get(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     cx.this_document(&call.this)?;
-    let url = cx.state.frame.document_url();
+    let url = cookie_url(cx)?;
     Ok(JsValue::String(cx.state.hooks.get_cookie(&url)))
 }
 
 fn cookie_set(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     cx.this_document(&call.this)?;
     let value = cx.arg_dom_string(call, 0)?;
-    let url = cx.state.frame.document_url();
+    let url = cookie_url(cx)?;
     cx.state.hooks.set_cookie(&url, &value);
     Ok(JsValue::Undefined)
 }
@@ -1574,9 +1555,7 @@ fn fetch_impl(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
             .map(|u| u.to_string())
             .map_err(|_| JsThrow::Type(format!("fetch: invalid URL `{url}`")))?,
     };
-    let initiator = url::Url::parse(&doc_url)
-        .ok()
-        .map(|u| u.origin().ascii_serialization());
+    let initiator = cx.state.frame.initiator();
 
     let request = NetRequest {
         // Script-initiated: no driver override.
@@ -1587,8 +1566,8 @@ fn fetch_impl(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
         body,
         credentials,
         mode,
-        referrer: Some(doc_url),
-        initiator_origin: initiator,
+        referrer: initiator.referrer(),
+        initiator_origin: Some(initiator.origin),
         bypass_cache: false,
         resource_type: ResourceType::Fetch,
         // The realm doing the asking is the frame doing the asking, which is

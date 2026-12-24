@@ -44,11 +44,11 @@ pub use cookies::{CookieJar, CookieSource, CookieView};
 pub use data::DataBody;
 pub use error::{NetError, NetResult};
 pub use fetch::{
-    ContentDisposition, Credentials, FetchEngine, FetchOutcome, InternalHead, NetRequest,
-    RequestDefaults, RequestMode, ResourceType, ResponseHead, ResponseType, SharedFetchParts,
-    basic_auth_header, charset_from_content_type, decode_charset, decode_with_charset,
-    is_forbidden_request_header, parse_auth_challenge, parse_content_disposition,
-    sanitize_filename, timing_allow_origin_of,
+    ContentDisposition, Credentials, FetchEngine, FetchOutcome, Initiator, InternalHead,
+    NetRequest, RequestDefaults, RequestMode, ResourceType, ResponseHead, ResponseType,
+    SharedFetchParts, basic_auth_header, charset_from_content_type, decode_charset,
+    decode_with_charset, is_forbidden_request_header, parse_auth_challenge,
+    parse_content_disposition, sanitize_filename, timing_allow_origin_of,
 };
 pub use intercept::{
     AuthChallenge, AuthResponse, AuthSource, DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse,

@@ -246,6 +246,11 @@ wrong here. **`srcdoc` and `about:blank` frames inherit the embedder's origin**
 rather than deriving one from their URL; without that rule the commonest
 same-origin idiom there is would read as cross-origin.
 
+**Amended (2026-12-24, ADR-0047).** That comparison decides whether one context
+may reach into another. Everything a document does *by its own origin* — its
+requests, cookies, storage, the origin its messages carry — goes through
+`FrameShared::initiator`, which knows the sandbox as well as the URL.
+
 `postMessage` reuses the `serialize_state` / `deserialize_state` pair
 `history.rs` already uses for `SessionHistory` (ADR-0033 D3): serialize in the
 sender's realm, deserialize in the receiver's. That is a JSON subset of
@@ -448,6 +453,12 @@ silently, so a page whose frame does nothing can find out why. Without
 `null` and every cross-frame member refuses. (This ADR first said
 `SecurityError`; browsers answer `null`, and matching them costs nothing.)
 Those two are enforceable and are enforced.
+
+**Amended (2026-12-24, ADR-0047).** The opaque origin governed only access
+between contexts: a sandboxed document still fetched, read cookies and posted
+messages as its embedder. It now acts with that origin everywhere. The
+restrictions are also inherited, so a frame nested in a sandbox has at least the
+sandbox's own.
 
 `sandbox` reflects as a **string**, not a `DOMTokenList`: a `sandbox.add(
 "allow-forms")` that appeared to grant something would be exactly the fake the

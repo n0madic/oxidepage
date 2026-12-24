@@ -106,7 +106,7 @@ pub(crate) fn open(
                 download: None,
                 // The *opener's* document, which for a named target is not the
                 // context being navigated.
-                initiator: Some(opener_url.clone()),
+                initiator: Some(cx.state.frame.initiator()),
             });
         }
         // The calling window *is* its own `WindowProxy`, which is what a

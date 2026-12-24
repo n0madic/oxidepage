@@ -92,7 +92,7 @@ impl StorageSubscriber {
     }
 
     /// A process-unique number for this subscriber, used to key the storage of
-    /// documents that have no shareable origin (see `storage_origin_of`).
+    /// documents that have no shareable origin (see `FrameShared::storage_key`).
     #[must_use]
     pub fn id(self) -> u64 {
         self.0

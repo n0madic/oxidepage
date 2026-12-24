@@ -104,6 +104,10 @@ fn loopback_policy() -> ResourcePolicy {
     }
 }
 
+fn origin_of(url: &str) -> url::Origin {
+    url::Url::parse(url).unwrap().origin()
+}
+
 /// A same-origin GET against the loopback server on `port`.
 fn get(port: u16, path: &str) -> NetRequest {
     let origin = format!("http://127.0.0.1:{port}");
@@ -115,7 +119,7 @@ fn get(port: u16, path: &str) -> NetRequest {
         credentials: Credentials::Include,
         mode: RequestMode::NoCors,
         referrer: None,
-        initiator_origin: Some(origin),
+        initiator_origin: Some(origin_of(&origin)),
         bypass_cache: false,
         ..NetRequest::default()
     }
@@ -178,7 +182,7 @@ async fn no_cors_request_drops_authorization_header() {
         credentials: Credentials::SameOrigin,
         mode: RequestMode::NoCors,
         referrer: None,
-        initiator_origin: Some(origin),
+        initiator_origin: Some(origin_of(&origin)),
         bypass_cache: false,
         ..NetRequest::default()
     };
@@ -247,7 +251,7 @@ async fn cross_origin_redirect_strips_authorization() {
         credentials: Credentials::Omit,
         mode: RequestMode::Cors,
         referrer: None,
-        initiator_origin: Some(origin_a.clone()),
+        initiator_origin: Some(origin_of(&origin_a)),
         bypass_cache: false,
         ..NetRequest::default()
     };
@@ -410,7 +414,7 @@ async fn origin_header_is_sent_on_cross_origin_and_unsafe_requests() {
     let mut post = get(port, "/post");
     post.method = "POST".to_owned();
     post.body = Some(b"x".to_vec());
-    post.initiator_origin = Some("https://initiator.example".to_owned());
+    post.initiator_origin = Some(origin_of("https://initiator.example"));
     post.mode = RequestMode::NoCors;
     eng.fetch(post).await.unwrap();
 
@@ -418,7 +422,7 @@ async fn origin_header_is_sent_on_cross_origin_and_unsafe_requests() {
     let mut cors = get(port, "/cors");
     cors.mode = RequestMode::Cors;
     cors.credentials = Credentials::Omit;
-    cors.initiator_origin = Some("https://initiator.example".to_owned());
+    cors.initiator_origin = Some(origin_of("https://initiator.example"));
     eng.fetch(cors).await.unwrap();
 
     let seen = seen.lock().unwrap();
@@ -547,7 +551,7 @@ async fn cross_origin_no_cors_response_is_blanked() {
         credentials: Credentials::Omit,
         mode: RequestMode::NoCors,
         // A different origin than the loopback server → opaque outcome.
-        initiator_origin: Some("http://example.com".to_owned()),
+        initiator_origin: Some(origin_of("http://example.com")),
         referrer: None,
         bypass_cache: false,
         ..NetRequest::default()
@@ -658,7 +662,7 @@ async fn cors_taint_applies_after_cross_origin_redirect() {
         credentials: Credentials::Omit,
         mode: RequestMode::Cors,
         referrer: None,
-        initiator_origin: Some(origin_a.clone()),
+        initiator_origin: Some(origin_of(&origin_a)),
         bypass_cache: false,
         ..NetRequest::default()
     };
@@ -753,7 +757,7 @@ async fn data_url_is_fetched_without_a_scheme_allowlist_entry() {
         credentials: Credentials::Omit,
         mode: RequestMode::NoCors,
         referrer: None,
-        initiator_origin: Some("https://example.com".to_owned()),
+        initiator_origin: Some(origin_of("https://example.com")),
         bypass_cache: false,
         ..NetRequest::default()
     };

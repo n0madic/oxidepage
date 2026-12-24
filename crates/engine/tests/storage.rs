@@ -196,6 +196,55 @@ fn a_sibling_write_delivers_a_storage_event() {
     browser.close();
 }
 
+/// A page's area is news to the documents that share it, which a frame of
+/// another origin does not (ADR-0047).
+#[test]
+fn a_sibling_write_is_not_told_to_a_frame_of_another_origin() {
+    let server = spawn_server();
+    let browser = Browser::new(test_options()).unwrap();
+    let context = browser.default_context();
+
+    let listener = page_at(&context, &server.url("/listener"));
+    let writer = page_at(&context, &server.url("/writer"));
+
+    listener
+        .eval_to_string(
+            r#"(() => {
+                window.seen = [];
+                window.addEventListener('message', (e) => seen.push(e.data));
+                const report = (name) => `<script>
+                    addEventListener('storage', (e) => parent.postMessage('${name} ' + e.key, '*'));
+                    parent.postMessage('${name} ready', '*');
+                    <\/script>`;
+                const own = document.createElement('iframe');
+                own.srcdoc = report('own');
+                const other = document.createElement('iframe');
+                other.src = 'data:text/html,' + encodeURIComponent(report('other'));
+                document.body.append(own, other);
+              })()"#,
+        )
+        .unwrap()
+        .unwrap();
+    wait_until(
+        &listener,
+        "window.seen.sort().join()",
+        "other ready,own ready",
+    );
+
+    writer
+        .eval_to_string("localStorage.setItem('secret', 'v')")
+        .unwrap()
+        .unwrap();
+    wait_until(&listener, "String(window.seen.length)", "3");
+    // The two are told in one drain, so by now the other would have posted.
+    assert_eq!(
+        eval(&listener, "window.seen.sort().join()"),
+        "other ready,own ready,own secret"
+    );
+
+    browser.close();
+}
+
 #[test]
 fn a_sibling_write_wakes_an_idle_page() {
     // The listener is left genuinely idle — no timer, no rAF, no network — so

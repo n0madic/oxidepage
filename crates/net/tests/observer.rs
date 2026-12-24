@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use oxidepage_net::{NetRequest, NetService, NetworkEvent, ResourcePolicy};
+use oxidepage_net::{Initiator, NetRequest, NetService, NetworkEvent, ResourcePolicy};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -107,7 +107,7 @@ fn aborting_before_the_response_still_reports_a_terminal_event() {
     // leaks one per `goto`, forever.
     let id = service.start_resource(NetRequest::subresource(
         format!("http://127.0.0.1:{port}/b"),
-        format!("http://127.0.0.1:{port}/"),
+        &Initiator::new(format!("http://127.0.0.1:{port}/")),
     ));
     service.abort(id);
 

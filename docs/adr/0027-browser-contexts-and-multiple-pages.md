@@ -418,6 +418,8 @@ Rust instead of to a `Map`.
   **opaque** origin (`about:blank`, `data:`) is keyed by a per-page token
   instead of by its URL, because an opaque origin shares with nobody — keying
   it by URL would hand every blank page of a context one `localStorage`.
+  (**Amended 2026-12-24, ADR-0047:** the document is the one in the frame that
+  asks, not the page's, and an opaque one in a frame has a key of its own.)
 - **The quota is counted in UTF-16 code units**, the unit browsers charge, so a
   page storing CJK or emoji gets the 5 MiB it was promised rather than a third
   of it.

@@ -271,8 +271,8 @@ pub enum PendingNavigation {
         /// anything is *written*: that is still the operator's
         /// `DownloadBehavior`, which denies by default.
         download: Option<String>,
-        /// The document URL of the realm that *asked* for this navigation —
-        /// the `Referer` the request must carry.
+        /// The document of the realm that *asked* for this navigation: the
+        /// `Referer` and the origin the request must carry.
         ///
         /// Recorded at queue time because it cannot be recovered at drain
         /// time: a *named* target (`window.open(url, 'side')`, `<a
@@ -280,11 +280,14 @@ pub enum PendingNavigation {
         /// initiator is not in (ADR-0035 D10), so the page would otherwise
         /// derive the referrer from the **target's** own previous URL —
         /// self-referential after the first such navigation, and the wrong
-        /// origin for anything doing referrer-based access control.
+        /// origin for anything doing referrer-based access control. The origin
+        /// is recorded with it, and for the same reason: a sandboxed frame's
+        /// form aimed at `_top` must not arrive as the embedder's own
+        /// (ADR-0047).
         ///
         /// `None` for an embedder-driven navigation, which has no initiating
         /// document and therefore sends no referrer.
-        initiator: Option<String>,
+        initiator: Option<oxidepage_net::Initiator>,
     },
     /// `history.go(delta)`. The entry list lives here in the bindings, but a
     /// traversal may need a document load, so the page performs the move.
@@ -1088,6 +1091,16 @@ impl Sandbox {
         Self {
             scripts: true,
             same_origin: true,
+        }
+    }
+
+    /// These restrictions together with `outer`'s: a nested context is never
+    /// freer than the one it is in, whatever its own `<iframe>` says.
+    #[must_use]
+    pub fn within(self, outer: Self) -> Self {
+        Self {
+            scripts: self.scripts && outer.scripts,
+            same_origin: self.same_origin && outer.same_origin,
         }
     }
 
@@ -2107,6 +2120,73 @@ impl FrameShared {
             .borrow()
             .document_url_of(self.document.get())
             .to_owned()
+    }
+
+    /// This context's document as the one a request is made for.
+    ///
+    /// **The one place a document's origin is derived** (ADR-0047). The URL
+    /// alone does not give it: a `sandbox` without `allow-same-origin` makes it
+    /// opaque at whatever address the document has, `srcdoc` ones at their
+    /// embedder's. Anything that decides by origin — a request, a cookie, a
+    /// storage area, the origin a message is stamped with — asks here.
+    #[must_use]
+    pub fn initiator(&self) -> oxidepage_net::Initiator {
+        let url = self.document_url();
+        if self.sandbox().same_origin {
+            oxidepage_net::Initiator::new(url)
+        } else {
+            oxidepage_net::Initiator::opaque(url)
+        }
+    }
+
+    /// The origin this context's document acts with, serialized: `"null"` for
+    /// an opaque one.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        self.initiator().origin.ascii_serialization()
+    }
+
+    /// The key this document's storage areas are looked up by.
+    ///
+    /// **One function, one answer.** The wrapper installation and the page's
+    /// sibling subscription both go through it, and two documents share an area
+    /// iff they agree here. A second copy of the rule is how a page ends up
+    /// writing to one area while listening on another; asking for the *page's*
+    /// document instead of this one is how a frame of another site read the
+    /// embedder's `localStorage` (ADR-0047).
+    ///
+    /// An opaque-origin document (`about:blank`, `data:`, a sandboxed one)
+    /// shares with **nobody**, so its key names the document — by a
+    /// process-unique number and its node — rather than its URL. Keying opaque
+    /// documents by URL would give every `about:blank` page of a context one
+    /// shared `localStorage`, which is the exact opposite of what an opaque
+    /// origin means. The exception is a frame that is same-origin with its
+    /// embedder although neither has an origin to name: one that inherited the
+    /// embedder's, or a `file:` one in a `file:` page.
+    ///
+    /// The top-level document always has the same node, so two successive
+    /// `about:blank` documents in one page share an area where the spec would
+    /// mint a fresh opaque origin for each. That is a deliberate
+    /// simplification: the boundary that matters is between pages.
+    #[must_use]
+    pub fn storage_key(&self) -> String {
+        let own = self.initiator();
+        if own.origin.is_tuple() {
+            return own.origin.ascii_serialization();
+        }
+        if self.sandbox().same_origin
+            && let Some(embedder) = self.parent_frame.and_then(|id| self.global.frame_state(id))
+            && crate::imp::htmli_frame_element::same_origin(&embedder.document_url(), &own.url)
+        {
+            return embedder.storage_key();
+        }
+        let document = self.document.get();
+        format!(
+            "opaque:{}:{}.{}",
+            self.storage_subscriber.id(),
+            document.index(),
+            document.generation()
+        )
     }
 
     /// This browsing context's name — HTML's `window.name`, seeded from the

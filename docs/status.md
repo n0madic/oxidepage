@@ -61,7 +61,9 @@ v1 limits.
   redirect pipeline with per-hop SSRF re-validation; an RFC 6265bis cookie jar
   (full PSL, `Secure`/`HttpOnly`/`SameSite`/prefixes/caps); an RFC 9111
   in-memory cache; `strict-origin-when-cross-origin` referrer; gzip/br/zstd/
-  deflate decompression; simple-request CORS; jailed opt-in `file://` — jailed
+  deflate decompression; simple-request CORS, which a document with an opaque
+  origin (`data:`, `file:`, no address, sandboxed) is held to like any other
+  (ADR-0047); jailed opt-in `file://` — jailed
   on the *inode* it opened, not only on the path it canonicalized, and charged
   against the same request and byte budgets as an HTTP response (ADR-0038 D1,
   D4; a hard link into the jail is a recorded remaining hole). A
@@ -651,8 +653,9 @@ v1 limits.
   blocker gives and is feature-detectable, and a targeted link still navigates
   in place with a warning. Web Storage moved out of `bootstrap.js`: `Storage` is
   a real IDL interface, `localStorage` is per (context, origin) and
-  `sessionStorage` per page, a write fires a real `StorageEvent` in the sibling
-  pages of the context, keys iterate in `BTreeMap` order so `key(i)` is stable
+  `sessionStorage` per page and origin — a frame's areas are those of its own
+  origin, not of the page (ADR-0047) — a write fires a real `StorageEvent` in
+  the sibling pages of the context, keys iterate in `BTreeMap` order so `key(i)` is stable
   across calls, and a 5 MiB per-area quota throws `QuotaExceededError`; the JS
   `Proxy` stays, because it *is* the named-property surface (`s.foo`,
   `delete s.foo`, `Object.keys(s)`) the code generator cannot express. Reading a
@@ -929,7 +932,10 @@ A frame's document runs its own lifecycle in its own realm: `readyState`,
 stylesheets, scripts, images, fonts and nested frames are in, and only then
 `load` on the `<iframe>`. The page's own `load` waits for all of it. The page
 has one image store, whichever frame an `<img>` is in.
-`sandbox` enforces **`allow-scripts` and `allow-same-origin` only** — the rest
+A document acts with its own origin whatever it does — requests, cookies,
+storage, messages, blob URLs — and it is derived in one place (ADR-0047).
+`sandbox` enforces **`allow-scripts` and `allow-same-origin` only**, on the frame
+and on every frame nested in it — the rest
 of HTML's tokens are not implemented and the attribute reflects as a string
 rather than a `DOMTokenList`, so nothing can appear to grant one of them. A
 frame's session history is replace-only, so `history.go()` inside one is a

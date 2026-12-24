@@ -23,7 +23,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use oxidepage_base::NetErrorKind;
 use tokio::io::AsyncReadExt;
-use url::Url;
+use url::{Origin, Url};
 
 use crate::cache::{CachePartition, HttpCache};
 use crate::client::HttpClient;
@@ -182,6 +182,55 @@ impl ResourceType {
     }
 }
 
+/// The document a request is made for: its address, which `Referer` is computed
+/// from, and its origin, which every same-origin decision rests on.
+///
+/// Two facts, because the second does not follow from the first: a document in
+/// a sandboxed `<iframe>` has an ordinary address and an **opaque** origin
+/// (ADR-0047). Whoever builds a request has to say which one it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Initiator {
+    pub url: String,
+    pub origin: Origin,
+}
+
+impl Initiator {
+    /// A document whose origin is the one its URL names. A URL that names none
+    /// (`data:`, `about:`, `file:`, one that does not parse) gives an opaque
+    /// one, which is not the same as having no initiator.
+    #[must_use]
+    pub fn new(url: impl Into<String>) -> Self {
+        let url = url.into();
+        let origin = Url::parse(&url).map_or_else(|_| Origin::new_opaque(), |u| u.origin());
+        Self { url, origin }
+    }
+
+    /// A document that acts with an opaque origin whatever its URL names.
+    #[must_use]
+    pub fn opaque(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            origin: Origin::new_opaque(),
+        }
+    }
+
+    /// The URL to compute `Referer` from. A document with an opaque origin
+    /// sends none (Referrer Policy, "determine request's referrer").
+    #[must_use]
+    pub fn referrer(&self) -> Option<String> {
+        self.origin.is_tuple().then(|| self.url.clone())
+    }
+
+    /// What a request for `target` says in `Referer`, which is also what the
+    /// document it fetches reads as `document.referrer`: the address within the
+    /// origin, the origin alone outside it.
+    #[must_use]
+    pub fn referrer_for(&self, target: &str) -> Option<String> {
+        let source = Url::parse(&self.referrer()?).ok()?;
+        compute_referrer(&source, &Url::parse(target).ok()?)
+    }
+}
+
 /// An engine-neutral network request (built by the bindings without any
 /// dependency on hyper/http types).
 ///
@@ -198,9 +247,14 @@ pub struct NetRequest {
     pub mode: RequestMode,
     /// The referrer *source* URL (typically the document URL), or `None`.
     pub referrer: Option<String>,
-    /// The initiator's origin (ASCII origin serialization), or `None` for a
-    /// top-level navigation.
-    pub initiator_origin: Option<String>,
+    /// The initiator's origin, or `None` for a request no document made, which
+    /// is what a top-level navigation is.
+    ///
+    /// `None` and an *opaque* origin are opposites: nobody to protect the
+    /// response from, against somebody who is same-origin with nothing. They
+    /// used to share one spelling here, and a `data:` document read any
+    /// response without CORS (ADR-0047).
+    pub initiator_origin: Option<Origin>,
     /// Skip the HTTP cache for this request.
     pub bypass_cache: bool,
     /// What this request is for (ADR-0032 D6). Set by the call site; the
@@ -293,11 +347,11 @@ impl NetRequest {
     #[must_use]
     pub fn navigation_with(
         url: impl Into<String>,
-        referrer: Option<String>,
+        initiator: Option<&Initiator>,
         bypass_cache: bool,
     ) -> Self {
         Self {
-            referrer,
+            referrer: initiator.and_then(Initiator::referrer),
             bypass_cache,
             ..Self::navigation(url)
         }
@@ -315,32 +369,24 @@ impl NetRequest {
         url: impl Into<String>,
         body: Vec<u8>,
         content_type: String,
-        referrer: Option<String>,
+        initiator: Option<&Initiator>,
     ) -> Self {
-        // A POST needs an `Origin` header, and `request_origin` derives it from
-        // the initiator — so unlike a GET navigation this one names the
-        // submitting document's origin, exactly as a browser does.
-        let initiator_origin = referrer
-            .as_deref()
-            .and_then(|r| Url::parse(r).ok())
-            .map(|u| u.origin().ascii_serialization());
         Self {
             method: "POST".to_owned(),
             headers: vec![("content-type".to_owned(), content_type)],
             body: Some(body),
-            referrer,
-            initiator_origin,
+            referrer: initiator.and_then(Initiator::referrer),
+            // A POST needs an `Origin` header, and `request_origin` derives it
+            // from the initiator — so unlike a GET navigation this one names
+            // the submitting document's origin, exactly as a browser does.
+            initiator_origin: initiator.map(|i| i.origin.clone()),
             ..Self::navigation(url)
         }
     }
 
     /// A subresource load initiated by a document (GET, credentialed).
     #[must_use]
-    pub fn subresource(url: impl Into<String>, document_url: impl Into<String>) -> Self {
-        let document_url = document_url.into();
-        let initiator = Url::parse(&document_url)
-            .ok()
-            .map(|u| u.origin().ascii_serialization());
+    pub fn subresource(url: impl Into<String>, initiator: &Initiator) -> Self {
         Self {
             method: "GET".to_owned(),
             url: url.into(),
@@ -349,8 +395,8 @@ impl NetRequest {
             body: None,
             credentials: Credentials::Include,
             mode: RequestMode::NoCors,
-            referrer: Some(document_url),
-            initiator_origin: initiator,
+            referrer: initiator.referrer(),
+            initiator_origin: Some(initiator.origin.clone()),
             bypass_cache: false,
             // One constructor, four kinds of consumer: scripts, images, fonts
             // and stylesheets all build a subresource request. The caller
@@ -368,22 +414,18 @@ impl NetRequest {
     /// declared. Unlike a top-level one it always has an initiator, which is
     /// what keeps `SameSite` cookies out of a cross-site frame.
     #[must_use]
-    pub fn frame_navigation(url: impl Into<String>, document_url: impl Into<String>) -> Self {
+    pub fn frame_navigation(url: impl Into<String>, initiator: &Initiator) -> Self {
         Self {
             mode: RequestMode::Navigate,
             resource_type: ResourceType::Document,
-            ..Self::subresource(url, document_url)
+            ..Self::subresource(url, initiator)
         }
     }
 
     /// An ES module load initiated by a document (GET, CORS mode,
     /// same-origin credentials — the module fetch rules).
     #[must_use]
-    pub fn module(url: impl Into<String>, document_url: impl Into<String>) -> Self {
-        let document_url = document_url.into();
-        let initiator = Url::parse(&document_url)
-            .ok()
-            .map(|u| u.origin().ascii_serialization());
+    pub fn module(url: impl Into<String>, initiator: &Initiator) -> Self {
         Self {
             method: "GET".to_owned(),
             url: url.into(),
@@ -392,8 +434,8 @@ impl NetRequest {
             body: None,
             credentials: Credentials::SameOrigin,
             mode: RequestMode::Cors,
-            referrer: Some(document_url),
-            initiator_origin: initiator,
+            referrer: initiator.referrer(),
+            initiator_origin: Some(initiator.origin.clone()),
             bypass_cache: false,
             resource_type: ResourceType::Script,
             frame: None,
@@ -770,10 +812,7 @@ impl FetchEngine {
             )));
         }
 
-        let initiator = request
-            .initiator_origin
-            .as_deref()
-            .and_then(|o| Url::parse(o).ok());
+        let initiator = request.initiator_origin.as_ref();
         let referrer_source = request.referrer.as_deref().and_then(|r| Url::parse(r).ok());
         let mut method = Method::from_bytes(request.method.to_ascii_uppercase().as_bytes())
             .map_err(|_| NetError::invalid_url(format!("invalid method `{}`", request.method)))?;
@@ -807,7 +846,7 @@ impl FetchEngine {
             && !self.cache_disabled.load(Ordering::Relaxed)
             && method == Method::GET
             && request.body.is_none()
-            && !is_cross_origin(initiator.as_ref(), &url))
+            && !is_cross_origin(initiator, &url))
         .then(|| cache_request_parts(&url))
         .transpose()?;
         if let Some(parts) = &cache_parts {
@@ -831,7 +870,7 @@ impl FetchEngine {
                 )));
             }
 
-            let cross_origin = is_cross_origin(initiator.as_ref(), &url);
+            let cross_origin = is_cross_origin(initiator, &url);
             cross_origin_taint |= cross_origin;
             if cross_origin {
                 match request.mode {
@@ -855,7 +894,7 @@ impl FetchEngine {
                 Credentials::SameOrigin => !cross_origin,
             };
 
-            let origin = request_origin(&method, request.mode, initiator.as_ref(), origin_opaque);
+            let origin = request_origin(&method, request.mode, initiator, origin_opaque);
             let hreq = self.build_request(
                 &method,
                 &url,
@@ -871,7 +910,7 @@ impl FetchEngine {
                 referrer_source.as_ref(),
                 origin.as_deref(),
                 send_cookies,
-                is_same_site(initiator.as_ref(), &url),
+                is_same_site(initiator, &url),
                 now,
             )?;
 
@@ -961,7 +1000,7 @@ impl FetchEngine {
             // initiator's origin.
             let cross_origin = cross_origin_taint;
             if cross_origin && request.mode == RequestMode::Cors {
-                check_cors(&parts.headers, initiator.as_ref(), request.credentials)?;
+                check_cors(&parts.headers, initiator, request.credentials)?;
             }
             let response_type = match request.mode {
                 _ if !cross_origin => ResponseType::Basic,
@@ -1425,12 +1464,10 @@ fn downgrade_method(status: StatusCode, method: &mut Method, body: &mut Vec<u8>)
     }
 }
 
-/// Origin comparison (scheme + host + port). No initiator ⇒ same-origin.
-fn is_cross_origin(initiator: Option<&Url>, target: &Url) -> bool {
-    match initiator {
-        Some(init) => init.origin() != target.origin(),
-        None => false,
-    }
+/// Origin comparison (scheme + host + port). No initiator ⇒ same-origin; an
+/// opaque one is same-origin with no target.
+fn is_cross_origin(initiator: Option<&Origin>, target: &Url) -> bool {
+    initiator.is_some_and(|origin| *origin != target.origin())
 }
 
 /// Locks a mutex, recovering from poisoning.
@@ -1458,7 +1495,7 @@ fn lock_recovering<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn request_origin(
     method: &Method,
     mode: RequestMode,
-    initiator: Option<&Url>,
+    initiator: Option<&Origin>,
     opaque: bool,
 ) -> Option<String> {
     let needs_origin = !matches!(*method, Method::GET | Method::HEAD) || mode == RequestMode::Cors;
@@ -1468,26 +1505,27 @@ fn request_origin(
     if opaque {
         return Some("null".to_owned());
     }
-    // An opaque initiator (`data:`, `about:`) serializes to "null" already.
-    initiator.map(|url| url.origin().ascii_serialization())
+    // An opaque initiator serializes to "null" already.
+    initiator.map(Origin::ascii_serialization)
 }
 
 /// Schemeful same-site: same registrable domain and same scheme. No
-/// initiator (top-level navigation) ⇒ same-site.
-fn is_same_site(initiator: Option<&Url>, target: &Url) -> bool {
-    let Some(init) = initiator else {
-        return true;
+/// initiator (top-level navigation) ⇒ same-site; an opaque one is same-site
+/// with no target.
+fn is_same_site(initiator: Option<&Origin>, target: &Url) -> bool {
+    let (scheme, host) = match initiator {
+        None => return true,
+        Some(Origin::Opaque(_)) => return false,
+        Some(Origin::Tuple(scheme, host, _)) => (scheme, host.to_string()),
     };
-    if init.scheme() != target.scheme() {
+    let Some(target_host) = target.host_str() else {
         return false;
-    }
-    match (init.host_str(), target.host_str()) {
-        (Some(a), Some(b)) => match (registrable_domain(a), registrable_domain(b)) {
-            (Some(ra), Some(rb)) => ra == rb,
-            _ => a == b,
-        },
-        _ => false,
-    }
+    };
+    scheme == target.scheme()
+        && match (registrable_domain(&host), registrable_domain(target_host)) {
+            (Some(ours), Some(theirs)) => ours == theirs,
+            _ => host == target_host,
+        }
 }
 
 /// Whether a request is CORS-"simple" (no preflight needed).
@@ -1517,7 +1555,11 @@ fn is_simple_request(method: &Method, headers: &[(String, String)]) -> bool {
 }
 
 /// Validates a CORS response against the initiator origin and credentials.
-fn check_cors(headers: &HeaderMap, initiator: Option<&Url>, creds: Credentials) -> NetResult<()> {
+fn check_cors(
+    headers: &HeaderMap,
+    initiator: Option<&Origin>,
+    creds: Credentials,
+) -> NetResult<()> {
     let allow = headers
         .get("access-control-allow-origin")
         .and_then(|v| v.to_str().ok())
@@ -1530,7 +1572,7 @@ fn check_cors(headers: &HeaderMap, initiator: Option<&Url>, creds: Credentials) 
         }
         return Ok(());
     }
-    let origin = initiator.map(|u| u.origin().ascii_serialization());
+    let origin = initiator.map(Origin::ascii_serialization);
     if origin.as_deref() == Some(allow) {
         if creds == Credentials::Include {
             let acac = headers
@@ -2047,6 +2089,10 @@ mod tests {
         Url::parse(s).unwrap()
     }
 
+    fn o(s: &str) -> Origin {
+        u(s).origin()
+    }
+
     #[test]
     fn referrer_same_origin_is_full_url() {
         let r = compute_referrer(
@@ -2114,28 +2160,105 @@ mod tests {
     fn cross_origin_and_same_site() {
         assert!(!is_cross_origin(None, &u("https://a.test/")));
         assert!(is_cross_origin(
-            Some(&u("https://a.test")),
+            Some(&o("https://a.test")),
             &u("https://b.test/")
         ));
         assert!(is_same_site(
-            Some(&u("https://a.test")),
+            Some(&o("https://a.test")),
             &u("https://sub.a.test/")
         ));
         assert!(!is_same_site(
-            Some(&u("https://a.test")),
+            Some(&o("https://a.test")),
             &u("https://b.test/")
         ));
         // A frame's document is a navigation *with* an initiator, so a
         // cross-site embedder still counts as one.
-        let framed = NetRequest::frame_navigation("https://b.test/", "https://a.test/page");
+        let framed =
+            NetRequest::frame_navigation("https://b.test/", &Initiator::new("https://a.test/page"));
         assert_eq!(framed.mode, RequestMode::Navigate);
-        let initiator = framed.initiator_origin.as_deref().map(u);
-        assert!(!is_same_site(initiator.as_ref(), &u(&framed.url)));
+        assert!(!is_same_site(
+            framed.initiator_origin.as_ref(),
+            &u(&framed.url)
+        ));
         // Schemeful: http vs https is cross-site.
         assert!(!is_same_site(
-            Some(&u("http://a.test")),
+            Some(&o("http://a.test")),
             &u("https://a.test/")
         ));
+    }
+
+    #[test]
+    fn the_referrer_a_document_reads_is_the_one_that_was_sent() {
+        let page = Initiator::new("https://a.test/secret/path?q#frag");
+        assert_eq!(
+            page.referrer_for("https://a.test/next").as_deref(),
+            Some("https://a.test/secret/path?q")
+        );
+        assert_eq!(
+            page.referrer_for("https://b.test/").as_deref(),
+            Some("https://a.test/")
+        );
+        assert_eq!(page.referrer_for("http://b.test/"), None);
+        let sandboxed = Initiator::opaque("https://a.test/page");
+        assert_eq!(sandboxed.referrer_for("https://a.test/next"), None);
+    }
+
+    /// An opaque origin is somebody, and same-origin with nothing: not the
+    /// absence of an initiator, which may read whatever it asked for.
+    #[test]
+    fn an_opaque_initiator_is_foreign_to_every_target() {
+        let target = u("https://a.test/");
+        for document in [
+            Initiator::new("data:text/html,x"),
+            Initiator::new("about:blank"),
+            Initiator::new("file:///tmp/index.html"),
+            Initiator::new("not a url"),
+            // Sandboxed, at the target's own address.
+            Initiator::opaque("https://a.test/page"),
+        ] {
+            let origin = Some(&document.origin);
+            assert!(is_cross_origin(origin, &target), "{}", document.url);
+            assert!(!is_same_site(origin, &target), "{}", document.url);
+            assert_eq!(
+                request_origin(&Method::GET, RequestMode::Cors, origin, false).as_deref(),
+                Some("null")
+            );
+            assert_eq!(document.referrer(), None, "{}", document.url);
+            for request in [
+                NetRequest::subresource("https://a.test/", &document),
+                NetRequest::module("https://a.test/", &document),
+                NetRequest::frame_navigation("https://a.test/", &document),
+                NetRequest::form_navigation(
+                    "https://a.test/",
+                    Vec::new(),
+                    String::new(),
+                    Some(&document),
+                ),
+            ] {
+                assert_eq!(request.initiator_origin.as_ref(), origin);
+                assert_eq!(request.referrer, None);
+            }
+        }
+    }
+
+    #[test]
+    fn cors_lets_an_opaque_origin_in_by_a_wildcard_or_by_name() {
+        let opaque = Origin::new_opaque();
+        let check = |allow: Option<&'static str>, creds| {
+            let mut headers = HeaderMap::new();
+            if let Some(allow) = allow {
+                headers.insert(
+                    "access-control-allow-origin",
+                    HeaderValue::from_static(allow),
+                );
+            }
+            check_cors(&headers, Some(&opaque), creds).is_ok()
+        };
+        assert!(check(Some("*"), Credentials::SameOrigin));
+        assert!(check(Some("null"), Credentials::SameOrigin));
+        assert!(!check(None, Credentials::SameOrigin));
+        assert!(!check(Some("https://a.test"), Credentials::SameOrigin));
+        assert!(!check(Some("*"), Credentials::Include));
     }
 
     #[test]
@@ -2341,7 +2464,7 @@ mod tests {
 
     #[test]
     fn origin_header_follows_the_fetch_rules() {
-        let doc = u("https://example.com/page");
+        let doc = o("https://example.com/page");
 
         // Same-origin GET in no-cors mode: no Origin.
         assert_eq!(

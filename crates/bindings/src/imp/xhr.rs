@@ -308,10 +308,7 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
 
     // The initiating *realm's* origin: a frame's request is its own origin's,
     // and reporting the embedder's made the CORS decision the wrong one.
-    let doc_url = cx.state.frame.document_url();
-    let initiator_origin = url::Url::parse(&doc_url)
-        .ok()
-        .map(|u| u.origin().ascii_serialization());
+    let initiator = cx.state.frame.initiator();
 
     // XHR credentials mode: `same-origin` unless `withCredentials` opts into
     // sending cookies (and credentialed CORS) on cross-origin requests.
@@ -329,8 +326,8 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
         body: body_bytes,
         credentials,
         mode: RequestMode::Cors,
-        referrer: Some(doc_url),
-        initiator_origin,
+        referrer: initiator.referrer(),
+        initiator_origin: Some(initiator.origin),
         bypass_cache: false,
         resource_type: ResourceType::Xhr,
         // The realm doing the asking is the frame doing the asking, which is

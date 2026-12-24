@@ -463,7 +463,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
         download,
         // The document the link is in, which for `target="side"` is not the
         // context the navigation is queued on.
-        initiator: Some(cx.state.frame.document_url()),
+        initiator: Some(cx.state.frame.initiator()),
     };
     let target = target.unwrap_or_default();
     if let Some(context) = crate::window_open::resolve_target(&cx.state.frame, &target) {

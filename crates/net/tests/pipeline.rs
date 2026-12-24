@@ -143,7 +143,7 @@ fn get(port: u16, path: &str) -> NetRequest {
         credentials: Credentials::Include,
         mode: RequestMode::NoCors,
         referrer: None,
-        initiator_origin: Some(origin),
+        initiator_origin: Some(url::Url::parse(&origin).unwrap().origin()),
         bypass_cache: false,
         ..NetRequest::default()
     }

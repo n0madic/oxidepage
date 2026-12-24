@@ -63,7 +63,7 @@ fn notify(this: &Rc<StorageHandle>, notification: Option<StorageNotification>) {
 /// The URL stamped into a notification: this document's, because *this* is the
 /// document doing the writing.
 fn writer_url(cx: &BindCx<'_>) -> String {
-    cx.state.dom.borrow().document_url().to_owned()
+    cx.state.frame.document_url()
 }
 
 pub(crate) fn length(_cx: &BindCx<'_>, this: Rc<StorageHandle>) -> Result<f64, JsThrow> {
