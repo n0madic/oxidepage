@@ -38,8 +38,10 @@ const MAX_PAINT_DEPTH: usize = 256;
 /// it, so nesting such elements multiplies the page's text by their depth — `*
 /// { background-clip: text }` over a long document is enough. The backends pay
 /// for every one of them again, the PDF exporter with some 700 bytes of outline
-/// each. The cap is around thirty printed pages of text; past it text is left
-/// out, and its background with it.
+/// each. So does pushing one clip several times, which is charged each time, and
+/// an item of a line costs one more for every such inline element around it. The
+/// cap is around thirty printed pages of text; past it text is left out, and its
+/// background with it.
 const MAX_TEXT_CLIP_GLYPHS: usize = 1 << 16;
 
 /// Knobs that change *what* is painted, as opposed to where it lands.

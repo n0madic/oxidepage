@@ -48,26 +48,57 @@ pub(crate) fn is_clipped_to_text(style: &ComputedValues) -> bool {
             || !convert::background_color(style).is_transparent())
 }
 
-/// Runs `paint` inside the clip a layer with `background-clip: clip` needs.
+/// The text clip of one element's background, open across consecutive layers.
 ///
-/// Without text to show it through, a text-clipped layer paints nothing at all —
-/// never the unclipped slab.
-fn clipped(
-    builder: &mut PaintBuilder<'_>,
-    clip: BackgroundClip,
-    text: Option<&Arc<TextClip>>,
-    paint: impl FnOnce(&mut PaintBuilder<'_>),
-) {
-    if clip != BackgroundClip::Text {
-        paint(builder);
-        return;
+/// A backend pays for the whole outline at every push, and a declaration can
+/// list any number of layers, so they share one clip where they can. Layers that
+/// alternate with unclipped ones cannot, and every push after the first is
+/// charged to the glyph budget again.
+struct LayerClip<'t> {
+    text: Option<&'t Arc<TextClip>>,
+    open: bool,
+    /// Whether the glyphs were pushed before: the first time is paid for when
+    /// they are collected.
+    pushed: bool,
+}
+
+impl<'t> LayerClip<'t> {
+    fn new(text: Option<&'t Arc<TextClip>>) -> Self {
+        Self {
+            text: text.filter(|text| !text.is_empty()),
+            open: false,
+            pushed: false,
+        }
     }
-    let Some(text) = text.filter(|text| !text.is_empty()) else {
-        return;
-    };
-    builder.push(DisplayItem::PushTextClip(Arc::clone(text)));
-    paint(builder);
-    builder.push(DisplayItem::PopClip);
+
+    /// Prepares for a layer with `background-clip: clip`; `false` means it must
+    /// not be painted. Without text to show it through, a text-clipped layer
+    /// paints nothing at all — never the unclipped slab.
+    fn enter(&mut self, builder: &mut PaintBuilder<'_>, clip: BackgroundClip) -> bool {
+        if clip != BackgroundClip::Text {
+            self.close(builder);
+            return true;
+        }
+        if self.open {
+            return true;
+        }
+        let Some(text) = self.text else {
+            return false;
+        };
+        if self.pushed && !builder.charge_text_clip(text.glyph_count()) {
+            return false;
+        }
+        builder.push(DisplayItem::PushTextClip(Arc::clone(text)));
+        self.open = true;
+        self.pushed = true;
+        true
+    }
+
+    fn close(&mut self, builder: &mut PaintBuilder<'_>) {
+        if std::mem::take(&mut self.open) {
+            builder.push(DisplayItem::PopClip);
+        }
+    }
 }
 
 /// Paints the background of a styled box: the color at the bottom, then each
@@ -85,25 +116,21 @@ pub(crate) fn paint(
     let bg = style.get_background();
     let current = convert::current_color(style);
     let images = &bg.background_image.0;
+    let mut layer_clip = LayerClip::new(text);
 
     if paint_color {
         let color = convert::background_color(style);
-        if !color.is_transparent() {
-            // The color belongs to the bottom layer and takes its clip.
-            let clip = *pick(&bg.background_clip.0, images.len().saturating_sub(1));
-            clipped(builder, clip, text, |builder| {
-                builder.push(DisplayItem::Fill {
-                    rect: border_box,
-                    radii,
-                    brush: Brush::Solid(color),
-                });
+        // The color belongs to the bottom layer and takes its clip.
+        let clip = *pick(&bg.background_clip.0, images.len().saturating_sub(1));
+        if !color.is_transparent() && layer_clip.enter(builder, clip) {
+            builder.push(DisplayItem::Fill {
+                rect: border_box,
+                radii,
+                brush: Brush::Solid(color),
             });
         }
     }
 
-    if images.is_empty() {
-        return;
-    }
     let positioning_area = inset(border_box, edges.border);
 
     // Layers paint bottom-to-top: iterate the list in reverse.
@@ -132,12 +159,13 @@ pub(crate) fn paint(
                 } else {
                     (tile, BorderRadii::ZERO)
                 };
-                clipped(builder, clip, text, |builder| {
-                    builder.push(DisplayItem::Fill {
-                        rect,
-                        radii: layer_radii,
-                        brush,
-                    });
+                if !layer_clip.enter(builder, clip) {
+                    continue;
+                }
+                builder.push(DisplayItem::Fill {
+                    rect,
+                    radii: layer_radii,
+                    brush,
                 });
             }
             Image::Url(url) => {
@@ -147,28 +175,30 @@ pub(crate) fn paint(
                 };
                 let intrinsic = Size::new(image.width as f32, image.height as f32);
                 let tile = layer_tile(size, pos_x, pos_y, positioning_area, Some(intrinsic));
+                if !layer_clip.enter(builder, clip) {
+                    continue;
+                }
                 let id = image.id;
                 builder.add_image(image);
                 // Every background layer is clipped to its background-clip
                 // area, including a single no-repeat tile. `cover` commonly
                 // makes that tile larger than the box on one axis.
-                clipped(builder, clip, text, |builder| {
-                    builder.push(DisplayItem::PushClip {
-                        rect: border_box,
-                        radii,
-                    });
-                    builder.push(DisplayItem::Image {
-                        dst: tile,
-                        image: id,
-                        tile: tile_mode,
-                        radii: BorderRadii::ZERO,
-                    });
-                    builder.push(DisplayItem::PopClip);
+                builder.push(DisplayItem::PushClip {
+                    rect: border_box,
+                    radii,
                 });
+                builder.push(DisplayItem::Image {
+                    dst: tile,
+                    image: id,
+                    tile: tile_mode,
+                    radii: BorderRadii::ZERO,
+                });
+                builder.push(DisplayItem::PopClip);
             }
             _ => {} // none / unsupported
         }
     }
+    layer_clip.close(builder);
 }
 
 /// Maps a `background-repeat` to a display-list [`TileMode`].

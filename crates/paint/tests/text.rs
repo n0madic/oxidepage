@@ -245,6 +245,50 @@ fn background_color_takes_the_clip_of_the_bottom_layer() {
     assert_eq!(clipped("text"), [true, false], "both");
 }
 
+/// The outline is what a backend pays for, so layers share it; a declaration
+/// that keeps them from sharing runs into the glyph cap instead.
+#[test]
+fn background_layers_do_not_multiply_the_text_clip() {
+    const LAYERS: usize = 200;
+    let text = "X".repeat(2_000);
+    let clips_and_fills = |clip: &str| {
+        let list = display_list(&format!(
+            "{BODY}<div style='color: transparent; background-clip: {clip};\
+             background-image: {}'>{text}</div>",
+            ["linear-gradient(#0000ff, #ff0000)"; LAYERS].join(",")
+        ));
+        let clips = text_clips(&list);
+        let glyphs: usize = clips.iter().map(|(clip, _)| clip.glyph_count()).sum();
+        let fills = clips.iter().map(|(_, painted)| painted.len()).sum();
+        (clips.len(), glyphs, fills)
+    };
+    assert_eq!(clips_and_fills("text"), (1, 2_000, LAYERS));
+    let (clips, glyphs, fills) = clips_and_fills("text, border-box");
+    assert_eq!(clips, fills, "one layer in each");
+    assert!((2..LAYERS / 2).contains(&clips), "{clips} clips");
+    assert!(glyphs <= 1 << 16, "{glyphs} glyphs held");
+}
+
+/// Items without a glyph to show still take a fragment in every element around
+/// them, so they use the cap up as well.
+#[test]
+fn hidden_text_in_nested_inlines_is_bounded() {
+    const DEPTH: usize = 100;
+    let list = display_list(&format!(
+        "{BODY}{}{}<b>X</b>{}",
+        format!("<span style='{T}'>").repeat(DEPTH),
+        "<b style='visibility: hidden'>X</b><br>".repeat(1_000),
+        "</span>".repeat(DEPTH)
+    ));
+    assert!(text_clips(&list).is_empty());
+    assert!(
+        list.items
+            .iter()
+            .any(|i| matches!(i, DisplayItem::GlyphRun { .. })),
+        "the text itself is painted"
+    );
+}
+
 #[test]
 fn a_text_clipped_background_without_text_paints_nothing() {
     let list = display_list(&format!(

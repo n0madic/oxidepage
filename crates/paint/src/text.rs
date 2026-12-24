@@ -610,8 +610,13 @@ fn inline_text_backgrounds(
                 .and_then(|node| dom.flat_tree_parent(node)),
         };
         let Some(start) = start else { continue };
+        if !builder.has_text_clip_budget() {
+            break;
+        }
+        // Charged per element around the item, on top of the glyphs: hidden and
+        // empty items take fragments and time too, and nesting multiplies them.
         let around = inlines.around(dom, start, ifc_node, phase, positioned);
-        if around.is_empty() || !builder.has_text_clip_budget() {
+        if around.is_empty() || !builder.charge_text_clip(around.len()) {
             continue;
         }
         let rect = inline_item_rect(line.metrics(), &item);

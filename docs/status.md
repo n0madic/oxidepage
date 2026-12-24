@@ -183,9 +183,10 @@ v1 limits.
   or in the columns of a multi-column container (the element itself included) is
   left out of that clip, so there it stays unpainted. Any
   *other* background, and any border, of a non-atomic inline element is still
-  not painted. The text in one page's clips is capped at 65 536 glyphs, past
-  which it is left out as well. `text-decoration-color`, `-thickness` and
-  `text-underline-offset` are honoured, though a decoration does not propagate
+  not painted. The text in one page's clips is capped at 65 536 glyphs, counting
+  repeated ones every time, past which it is left out as well.
+  `text-decoration-color`, `-thickness` and `text-underline-offset` are
+  honoured, though a decoration does not propagate
   from a block to its inline descendants; `visibility` is resolved per run of
   text, not per box. The PDF carries the alpha of solid colors, but not that of
   gradient stops. The image pipeline loads over the net
