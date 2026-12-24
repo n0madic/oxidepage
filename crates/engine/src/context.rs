@@ -176,8 +176,9 @@ impl BrowserContext {
             // Fire-and-forget. `post` never blocks — which matters here,
             // because this runs on the *opener's* thread with JavaScript on
             // its stack.
+            let initiator = request.initiator.clone();
             let _ = handle.post(move |page| {
-                let _ = page.navigate(&url, oxidepage_page::WaitUntil::Load);
+                let _ = page.navigate_for(Some(initiator), &url, oxidepage_page::WaitUntil::Load);
             });
         }
 

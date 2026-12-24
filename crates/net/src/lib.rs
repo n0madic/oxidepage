@@ -40,7 +40,7 @@ pub mod timing;
 pub use blob::{BlobUrlError, BlobUrlStore};
 pub use cache::{CachePartition, HttpCache};
 pub use client::HttpClient;
-pub use cookies::{CookieJar, CookieSource, CookieView};
+pub use cookies::{CookieJar, CookieSource, CookieView, SameSiteContext};
 pub use data::DataBody;
 pub use error::{NetError, NetResult};
 pub use fetch::{

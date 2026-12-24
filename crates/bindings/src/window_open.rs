@@ -20,8 +20,22 @@ pub struct OpenWindowRequest {
     pub target: String,
     /// The `features` argument, uninterpreted.
     pub features: String,
-    /// The URL of the document that called `open`.
-    pub opener_url: String,
+    /// The document that called `open`, or holds the link: the one the new
+    /// page's first request is made for.
+    pub initiator: oxidepage_net::Initiator,
+}
+
+/// Whether `window.open`'s `features` string turns the boolean feature `name`
+/// on (HTML §7.2.2.1): present without a value, or with one that is `yes`,
+/// `true` or a number other than zero.
+pub(crate) fn has_feature(features: &str, name: &str) -> bool {
+    let separator = |c: char| c == ',' || c.is_ascii_whitespace();
+    features.split(separator).any(|feature| {
+        let (key, value) = feature.split_once('=').unwrap_or((feature, ""));
+        key.eq_ignore_ascii_case(name)
+            && (matches!(value.to_ascii_lowercase().as_str(), "" | "yes" | "true")
+                || value.parse::<i64>().is_ok_and(|number| number != 0))
+    })
 }
 
 /// What the embedder gives back: a live handle on the new browsing context.
@@ -124,8 +138,11 @@ pub fn resolve_target(
 /// Something the opener asks of the window it opened.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum WindowOp {
-    /// `w.location = url` / `w.location.href = url`.
-    Navigate(String),
+    /// `w.location = url` / `w.location.href = url`, and who said so.
+    Navigate {
+        url: String,
+        initiator: oxidepage_net::Initiator,
+    },
     /// `w.close()`.
     Close,
     /// `w.focus()`. There is no window manager here, so the embedder is told
@@ -154,4 +171,32 @@ pub enum WindowOp {
 pub(crate) enum WindowProxyData {
     Sibling(OpenedWindow),
     Frame(oxidepage_base::FrameId),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_feature;
+
+    #[test]
+    fn a_boolean_window_feature_is_on_unless_it_says_otherwise() {
+        for on in [
+            "noreferrer",
+            "popup, NoReferrer",
+            "width=1 noreferrer=yes",
+            "noreferrer=1",
+            "noreferrer=true",
+        ] {
+            assert!(has_feature(on, "noreferrer"), "{on}");
+        }
+        for off in [
+            "",
+            "popup",
+            "noreferrer=0",
+            "noreferrer=no",
+            "xnoreferrer",
+            "popup=noreferrer",
+        ] {
+            assert!(!has_feature(off, "noreferrer"), "{off}");
+        }
+    }
 }

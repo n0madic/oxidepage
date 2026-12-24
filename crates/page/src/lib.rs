@@ -56,7 +56,7 @@ use oxidepage_js::{
     RealmOptions,
 };
 use oxidepage_layout::LayoutEngine;
-use oxidepage_net::{FetchOutcome, Initiator, NetEvent, NetRequest, NetService, decode_charset};
+use oxidepage_net::{FetchOutcome, NetEvent, NetRequest, NetService, decode_charset};
 use oxidepage_style::{BlockingImportLoader, CssFetcher, StyleEngine};
 pub use remote::{
     AwaitToken, CallArgument, EvaluateOptions, EvaluateOutcome, MAX_PROPERTIES, RemoteError,
@@ -151,8 +151,9 @@ pub use oxidepage_js::{StackFrame, parse_stack};
 pub use oxidepage_layout::{BoxQuads, disable_system_fonts};
 pub use oxidepage_net::{
     AuthChallenge, AuthResponse, AuthSource, CachePartition, CookieJar, CookieSource, CookieView,
-    DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse, InterceptCommand, InterceptControl, NetPool,
-    NetworkEvent, RequestOverrides, RequestPattern, ResourcePolicy, ResourceType, SharedNetConfig,
+    DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse, Initiator, InterceptCommand, InterceptControl,
+    NetPool, NetworkEvent, RequestOverrides, RequestPattern, ResourcePolicy, ResourceType,
+    SharedNetConfig,
 };
 pub use oxidepage_paint::{DisplayList, PaintOptions};
 pub use oxidepage_raster_skia::{RasterImage, RasterOptions};
@@ -242,20 +243,19 @@ struct LoadKind {
     /// it says it is. See [`Page::take_download`].
     download: Option<String>,
     /// The initiating document, carried from
-    /// [`PendingNavigation::Load::initiator`]. `None` falls back to the one the
-    /// navigating context is showing, which is right for everything except a
-    /// *named* target.
+    /// [`PendingNavigation::Load::initiator`] or, going back to a document,
+    /// from its history entry. `None` is nobody: the embedder asked.
     initiator: Option<Initiator>,
 }
 
 impl LoadKind {
     /// An ordinary load: no body, no cache bypass, no download request.
-    fn plain() -> Self {
+    fn plain(initiator: Option<Initiator>) -> Self {
         Self {
             body: None,
             reload: false,
             download: None,
-            initiator: None,
+            initiator,
         }
     }
 
@@ -2311,6 +2311,21 @@ impl Page {
     /// goes next is no longer the answer to this call, whether it fails or
     /// turns out to be a download (ADR-0032 D13a).
     pub fn navigate(&self, url: &str, wait_until: WaitUntil) -> Result<(), JsError> {
+        self.navigate_for(None, url, wait_until)
+    }
+
+    /// [`Page::navigate`] on behalf of a document of another page: the one that
+    /// opened this page with `window.open` or a `target=_blank` link, or that
+    /// set the `location` of the proxy it got back.
+    ///
+    /// The request is that document's, not the embedder's (ADR-0047), so it has
+    /// a `Referer` and leaves another site's `SameSite=Strict` cookies behind.
+    pub fn navigate_for(
+        &self,
+        initiator: Option<Initiator>,
+        url: &str,
+        wait_until: WaitUntil,
+    ) -> Result<(), JsError> {
         let url = self.resolve_against_document(url);
         self.run_navigation(
             PendingNavigation::Load {
@@ -2319,8 +2334,7 @@ impl Page {
                 body: None,
                 reload: false,
                 download: None,
-                // Embedder-driven: no initiating document, so no referrer.
-                initiator: None,
+                initiator,
             },
             wait_until,
             /* embedder */ true,
@@ -2331,8 +2345,15 @@ impl Page {
     ///
     /// The session-history entry is *replaced*, not pushed: a reload does not
     /// add to the back stack. This is CDP's `Page.reload`.
+    ///
+    /// It asks again for whoever asked first, so a document another site led to
+    /// does not gain the `SameSite=Strict` cookies it was loaded without.
     pub fn reload(&self, wait_until: WaitUntil) -> Result<(), JsError> {
         let url = self.state.dom.borrow().document_url().to_owned();
+        let initiator = {
+            let history = self.state.history();
+            history.current().and_then(|entry| entry.initiator.clone())
+        };
         self.run_navigation(
             PendingNavigation::Load {
                 url,
@@ -2340,7 +2361,7 @@ impl Page {
                 body: None,
                 reload: true,
                 download: None,
-                initiator: None,
+                initiator,
             },
             wait_until,
             /* embedder */ true,
@@ -3287,14 +3308,12 @@ impl Page {
             initiator,
         } = load;
         self.record_navigation(NavigationEventKind::Started, url, None);
-        // The document that *asked* for the navigation. Usually that is the one
-        // being left, but a named target (`window.open(url, '_top')` from a
-        // frame) is queued on a context the initiator is not in, so the
-        // recorded initiator wins where there is one. It wins in an embedder's
-        // chain too: only the link the embedder asked for has no initiating
-        // document, and a form the page submits while it loads is a request
-        // from that page, not from nobody (ADR-0047).
-        let initiator = initiator.or_else(|| (!embedder).then(|| self.shared.initiator()));
+        // The initiator is the document that *asked*, as whoever queued the
+        // navigation recorded it, and it is not derived here: a named target
+        // (`window.open(url, '_top')` from a frame) is queued on a context the
+        // initiator is not in, and a form the page submits while an embedder's
+        // `navigate` still runs is a request from that page, not from nobody
+        // (ADR-0047).
         let request = match body {
             Some(body) => NetRequest::form_navigation(
                 url.to_owned(),
@@ -3351,6 +3370,7 @@ impl Page {
 
         self.state.set_referrer(
             initiator
+                .as_ref()
                 .and_then(|initiator| initiator.referrer_for(&final_url))
                 .unwrap_or_default(),
         );
@@ -3359,6 +3379,7 @@ impl Page {
             .borrow_mut()
             .set_document_url(final_url.clone());
         self.commit_history(final_url.clone(), target);
+        self.state.history().set_initiator(initiator);
         // The realm survives a navigation, so `localStorage`/`sessionStorage`
         // must be re-pointed at the *new* origin's areas — and this page must
         // re-subscribe there. Done at the commit, after the document URL is
@@ -3473,7 +3494,7 @@ impl Page {
         embedder: bool,
         requested: bool,
     ) -> Result<(), JsError> {
-        let Some((index, url, state, same_document)) = ({
+        let Some((index, url, state, initiator, same_document)) = ({
             let history = self.state.history();
             history.target_of(delta).and_then(|index| {
                 history.entry(index).map(|entry| {
@@ -3481,6 +3502,7 @@ impl Page {
                         index,
                         entry.url.clone(),
                         entry.state.clone(),
+                        entry.initiator.clone(),
                         entry.document_seq == history.document_seq(),
                     )
                 })
@@ -3493,11 +3515,12 @@ impl Page {
             return Ok(());
         }
         // A traversal re-fetches a document, never a download: the entry it
-        // returns to is one that committed.
+        // returns to is one that committed. The request is made for whoever
+        // asked for that document, not for the one being left.
         self.commit_document(
             &url,
             HistoryTarget::Traverse(index),
-            LoadKind::plain(),
+            LoadKind::plain(initiator),
             wait_until,
             embedder,
             requested,
@@ -5328,12 +5351,15 @@ impl Page {
         // different request with the same shape, which is the worst kind of
         // silent divergence.
         let request = match body {
-            Some(body) => NetRequest::form_navigation(
-                url.to_owned(),
-                body.bytes,
-                body.content_type,
-                Some(initiator),
-            ),
+            Some(body) => NetRequest {
+                top_level: false,
+                ..NetRequest::form_navigation(
+                    url.to_owned(),
+                    body.bytes,
+                    body.content_type,
+                    Some(initiator),
+                )
+            },
             None => NetRequest::frame_navigation(url, initiator),
         }
         .in_frame(frame.id());

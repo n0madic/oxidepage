@@ -81,9 +81,9 @@ impl WindowOps {
     /// on its stack and its own DOM borrowed.
     pub(crate) fn apply(&self, op: WindowOp) {
         match op {
-            WindowOp::Navigate(url) => {
+            WindowOp::Navigate { url, initiator } => {
                 let _ = self.cmd_tx.send(PageJob::new(move |page| {
-                    let _ = page.navigate(&url, WaitUntil::Load);
+                    let _ = page.navigate_for(Some(initiator), &url, WaitUntil::Load);
                 }));
             }
             WindowOp::Close => {

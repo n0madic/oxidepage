@@ -50,10 +50,11 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
    same-origin with its embedder although neither has an origin to name — an
    inherited one, or `file:` in `file:` — shares the embedder's. A `storage`
    event is dispatched only in the worlds over the area that changed.
-5. **A navigation keeps its initiator** from the queue to the request. Only the
-   link of a chain that an embedder asked for has none. A `POST` and a frame's
-   navigation carry its origin; a top-level `GET` carries the referrer alone (see
-   below).
+5. **A navigation keeps its initiator, origin included**, from the queue to the
+   request. It is recorded by whoever asks and never derived later: `None` means
+   the embedder asked. A page that opens another (`window.open`, `target=_blank`,
+   `w.location`) hands its own over, so `OpenWindowRequest` and
+   `WindowOp::Navigate` carry an `Initiator` and `Page::navigate_for` takes one.
    `document.referrer` is what the request said in `Referer`.
 6. **There is no exemption for the top-level document.** One the embedder
    supplied without an address (`load_html`, `Page.setContent`), one at `file:`
@@ -61,6 +62,17 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
    browser. An exemption by address would hand the hole to any page that can
    navigate itself to a `data:` URL. An embedder that wants its markup to act for
    a site gives it that site's address (`PageOptions::url`).
+7. **`Lax` and `Strict` are different rules.** The jar is asked with a
+   `SameSiteContext`. Another site taking the whole page somewhere with a safe
+   method sends `Lax` cookies and withholds `Strict` ones; any other cross-site
+   request sends neither. Each hop is judged by its own method, so the page a
+   cross-site `POST` redirects to is fetched with `Lax`.
+8. **A session-history entry has the initiator of its document.** Going back to
+   it, or an embedder's reload, repeats the first request: the same `Referer`,
+   the same cookies. `location.reload()` is asked by the document itself.
+9. **`noreferrer` hides the address and nothing else**
+   (`Initiator::without_referrer`). Popups send a `Referer` now, so a link or
+   `window.open` that asks for none has to be heard.
 
 ## Consequences
 
@@ -78,11 +90,14 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
 - Two `data:` documents loaded separately from one URL count as one origin, where
   a browser gives each its own. The address stands in for a record of which
   document inherited from which; both run the same markup.
-- **Not covered: `SameSite` on a top-level `GET`.** It names no initiator to
-  `net`, so a link or `window.open` from another site carries `Strict` cookies.
-  Naming it is not enough: the jar has one rule for `Lax` and `Strict`, a popup
-  is opened as if by the embedder, and a history entry does not record who asked
-  for it, so going back would lose the cookies the first visit had.
+- A page reached from another site is neither stored in the HTTP cache nor
+  served from it: it was made without the `Strict` cookies, and a visit that has
+  them must not be shown it.
+- **Not covered: the site of the page around a frame.** `SameSite` compares the
+  target with the document that asks. A browser also compares it with the
+  top-level page, so what a frame of another site requests from its own site
+  carries cookies here and not there. `SameSite` is not enforced when a
+  cross-site response *sets* a cookie either.
 - **Not covered: `file://` with `allow_file` on.** The design baseline (§8) says
   a network document never reads local files; `net` checks the policy and the
   jail, not who asks. `allow_file` is off by default and nothing in the CLI or

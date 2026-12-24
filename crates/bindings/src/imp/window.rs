@@ -84,6 +84,10 @@ pub(crate) fn open(
     } else {
         target
     };
+    let mut initiator = cx.state.frame.initiator();
+    if crate::window_open::has_feature(&features, "noreferrer") {
+        initiator = initiator.without_referrer();
+    }
     // `_self`/`_parent`/`_top` and a *named* context that exists all name a
     // browsing context of this page: HTML says navigate it and return it, not
     // open a sibling. `window.open(url, '_self')` is a common "navigate me"
@@ -106,7 +110,7 @@ pub(crate) fn open(
                 download: None,
                 // The *opener's* document, which for a named target is not the
                 // context being navigated.
-                initiator: Some(cx.state.frame.initiator()),
+                initiator: Some(initiator),
             });
         }
         // The calling window *is* its own `WindowProxy`, which is what a
@@ -122,7 +126,7 @@ pub(crate) fn open(
         url: resolved,
         target,
         features,
-        opener_url: opener_url.clone(),
+        initiator,
     };
     match cx.state.hooks.open_window(request) {
         Some(window) => cx.new_window_proxy(window),

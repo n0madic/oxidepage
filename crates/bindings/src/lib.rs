@@ -1568,6 +1568,7 @@ fn fetch_impl(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
         mode,
         referrer: initiator.referrer(),
         initiator_origin: Some(initiator.origin),
+        top_level: false,
         bypass_cache: false,
         resource_type: ResourceType::Fetch,
         // The realm doing the asking is the frame doing the asking, which is

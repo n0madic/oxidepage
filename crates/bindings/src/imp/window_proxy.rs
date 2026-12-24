@@ -130,7 +130,10 @@ pub(crate) fn set_location(
         .document_url_of(cx.state.frame.document())
         .to_owned();
     let resolved = crate::window_open::resolve_against(&base, &url);
-    (window.ops)(WindowOp::Navigate(resolved));
+    (window.ops)(WindowOp::Navigate {
+        url: resolved,
+        initiator: cx.state.frame.initiator(),
+    });
     Ok(())
 }
 

@@ -104,6 +104,19 @@ impl CookieView {
     }
 }
 
+/// Where a request comes from, as far as a `SameSite` cookie is concerned
+/// (RFC 6265bis §5.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SameSiteContext {
+    /// From the cookie's own site, or from no document at all.
+    SameSite,
+    /// A link, a `GET` form or a script on another site taking the whole page
+    /// here. `Lax` cookies go with it, `Strict` ones do not.
+    CrossSiteNavigation,
+    /// Anything else another site asks for: a subresource, a frame, a `POST`.
+    CrossSite,
+}
+
 /// A page's cookie store.
 #[derive(Default)]
 pub struct CookieJar {
@@ -174,16 +187,16 @@ impl CookieJar {
     }
 
     /// Builds the `Cookie:` request-header value for `url`, or `None` if no
-    /// cookie applies. `same_site` is whether the request is same-site to its
-    /// initiator; `source` gates `HttpOnly` visibility.
+    /// cookie applies. `context` is where the request comes from, which gates
+    /// `SameSite` cookies; `source` gates `HttpOnly` visibility.
     pub fn cookie_header(
         &mut self,
         url: &Url,
-        same_site: bool,
+        context: SameSiteContext,
         source: CookieSource,
         now: SystemTime,
     ) -> Option<String> {
-        let matches = self.matching(url, same_site, source, now);
+        let matches = self.matching(url, context, source, now);
         if matches.is_empty() {
             return None;
         }
@@ -198,7 +211,7 @@ impl CookieJar {
 
     /// The `document.cookie` getter value (same-site, script source).
     pub fn document_cookie(&mut self, url: &Url, now: SystemTime) -> String {
-        self.cookie_header(url, true, CookieSource::Script, now)
+        self.cookie_header(url, SameSiteContext::SameSite, CookieSource::Script, now)
             .unwrap_or_default()
     }
 
@@ -212,7 +225,7 @@ impl CookieJar {
     fn matching(
         &mut self,
         url: &Url,
-        same_site: bool,
+        context: SameSiteContext,
         source: CookieSource,
         now: SystemTime,
     ) -> Vec<(String, String)> {
@@ -241,7 +254,8 @@ impl CookieJar {
             }
             let same_site_ok = match c.same_site {
                 SameSite::None => true,
-                SameSite::Lax | SameSite::Strict => same_site,
+                SameSite::Lax => context != SameSiteContext::CrossSite,
+                SameSite::Strict => context == SameSiteContext::SameSite,
             };
             if !same_site_ok {
                 continue;
@@ -745,7 +759,7 @@ mod tests {
         let u = url("http://example.com/");
         assert!(jar.set_cookie(&u, "sid=abc", CookieSource::Http, t0()));
         assert_eq!(
-            jar.cookie_header(&u, true, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("sid=abc")
         );
@@ -759,7 +773,7 @@ mod tests {
         jar.set_cookie(&u, "b=2", CookieSource::Http, t0());
         // HTTP sees both; script sees only b.
         assert_eq!(
-            jar.cookie_header(&u, true, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("a=1; b=2")
         );
@@ -786,14 +800,14 @@ mod tests {
         // Subdomain gets the domain cookie but not the path cookie under /.
         let sub = url("http://www.example.com/");
         assert_eq!(
-            jar.cookie_header(&sub, true, CookieSource::Http, t0())
+            jar.cookie_header(&sub, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("d=1")
         );
         // /app path gets both, longer path first.
         let app = url("http://example.com/app/x");
         assert_eq!(
-            jar.cookie_header(&app, true, CookieSource::Http, t0())
+            jar.cookie_header(&app, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("p=2; d=1")
         );
@@ -870,10 +884,44 @@ mod tests {
         );
         // Cross-site: only the None cookie is sent.
         assert_eq!(
-            jar.cookie_header(&u, false, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::CrossSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("none=1")
         );
+    }
+
+    /// `Lax` and `Strict` part ways on one request: another site taking the
+    /// whole page here. A cookie that names no `SameSite` is `Lax`.
+    #[test]
+    fn a_cross_site_navigation_takes_lax_cookies_only() {
+        let mut jar = CookieJar::new();
+        let u = url("https://example.com/");
+        for cookie in [
+            "strict=1; SameSite=Strict",
+            "lax=1; SameSite=Lax",
+            "unsaid=1",
+            "none=1; SameSite=None; Secure",
+        ] {
+            jar.set_cookie(&u, cookie, CookieSource::Http, t0());
+        }
+        for (context, sent) in [
+            (
+                SameSiteContext::SameSite,
+                "strict=1; lax=1; unsaid=1; none=1",
+            ),
+            (
+                SameSiteContext::CrossSiteNavigation,
+                "lax=1; unsaid=1; none=1",
+            ),
+            (SameSiteContext::CrossSite, "none=1"),
+        ] {
+            assert_eq!(
+                jar.cookie_header(&u, context, CookieSource::Http, t0())
+                    .as_deref(),
+                Some(sent),
+                "{context:?}"
+            );
+        }
     }
 
     #[test]
@@ -897,7 +945,7 @@ mod tests {
             t0(),
         );
         assert!(
-            jar.cookie_header(&u, true, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .is_none()
         );
     }
@@ -933,8 +981,13 @@ mod tests {
             t0()
         ));
         assert_eq!(
-            jar.cookie_header(&url("https://example.com/"), true, CookieSource::Http, t0())
-                .as_deref(),
+            jar.cookie_header(
+                &url("https://example.com/"),
+                SameSiteContext::SameSite,
+                CookieSource::Http,
+                t0()
+            )
+            .as_deref(),
             Some("a=secure")
         );
     }
@@ -953,14 +1006,14 @@ mod tests {
         ));
         // The overflowing `Expires` is dropped → session cookie, still stored.
         assert_eq!(
-            jar.cookie_header(&u, true, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("a=1")
         );
         // The jar remains fully usable for subsequent operations.
         assert!(jar.set_cookie(&u, "b=2", CookieSource::Http, t0()));
         assert_eq!(
-            jar.cookie_header(&u, true, CookieSource::Http, t0())
+            jar.cookie_header(&u, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("a=1; b=2")
         );
@@ -994,12 +1047,22 @@ mod tests {
         let cap = t0() + MAX_COOKIE_LIFETIME;
         // Just before the cap the cookie is live; just after it is expired.
         assert!(
-            jar.cookie_header(&u, true, CookieSource::Http, cap - Duration::from_secs(10))
-                .is_some()
+            jar.cookie_header(
+                &u,
+                SameSiteContext::SameSite,
+                CookieSource::Http,
+                cap - Duration::from_secs(10)
+            )
+            .is_some()
         );
         assert!(
-            jar.cookie_header(&u, true, CookieSource::Http, cap + Duration::from_secs(10))
-                .is_none()
+            jar.cookie_header(
+                &u,
+                SameSiteContext::SameSite,
+                CookieSource::Http,
+                cap + Duration::from_secs(10)
+            )
+            .is_none()
         );
     }
 
@@ -1115,7 +1178,7 @@ mod tests {
 
         let exact = url("http://example.com/app");
         assert_eq!(
-            jar.cookie_header(&exact, true, CookieSource::Http, t0())
+            jar.cookie_header(&exact, SameSiteContext::SameSite, CookieSource::Http, t0())
                 .as_deref(),
             Some("p=2")
         );
@@ -1125,7 +1188,7 @@ mod tests {
         assert!(
             jar.cookie_header(
                 &url("http://example.com/other"),
-                true,
+                SameSiteContext::SameSite,
                 CookieSource::Http,
                 t0()
             )

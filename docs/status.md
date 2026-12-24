@@ -59,7 +59,8 @@ v1 limits.
   registries' *Globally Reachable* column, each range carrying a blocked address
   and its reachable neighbour as tests (ADR-0038 D3); TLS via `ring` + bundled `webpki-roots`; a hand-rolled
   redirect pipeline with per-hop SSRF re-validation; an RFC 6265bis cookie jar
-  (full PSL, `Secure`/`HttpOnly`/`SameSite`/prefixes/caps); an RFC 9111
+  (full PSL, `Secure`/`HttpOnly`/`SameSite`/prefixes/caps), where a visit from
+  another site brings `Lax` cookies and not `Strict` ones (ADR-0047); an RFC 9111
   in-memory cache; `strict-origin-when-cross-origin` referrer; gzip/br/zstd/
   deflate decompression; simple-request CORS, which a document with an opaque
   origin (`data:`, `file:`, no address, sandboxed) is held to like any other
@@ -663,7 +664,8 @@ v1 limits.
   `WindowProxy` does, and `w.focus()` is reported to the embedder as
   `PageEvent::FocusRequested` rather than acted on — there is no window manager
   to raise anything. **Not implemented:** named `window.open` targets,
-  `window.opener`, cross-page `postMessage` and `noopener` (so
+  `window.opener`, cross-page `postMessage` and `noopener` (`noreferrer` keeps
+  the `Referer` back and still returns a proxy;
   `open(u, "x")` twice opens two pages); network events on the `PageEvent` bus
   (stage 6 needs a bounded response-body LRU regardless, and a half-version now
   is one that stage 6 would have to replace); a per-context `ResourcePolicy`;

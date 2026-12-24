@@ -397,7 +397,7 @@ fn run_activation(
 /// them changes what the page does: a `javascript:` URL runs script, and
 /// `target` opens a second browsing context — neither of which exists here.
 fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
-    let (download, target) = {
+    let (download, target, rel) = {
         let dom = cx.state.dom.borrow();
         let Some(el) = dom.get(node).and_then(|n| n.as_element()) else {
             return;
@@ -406,7 +406,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
             el.attr(&oxidepage_dom::node::attr_name(name.into()))
                 .map(ToString::to_string)
         };
-        (attr("download"), attr("target"))
+        (attr("download"), attr("target"), attr("rel"))
     };
     // `reflect_url` resolves the `href` attribute against the base URL and
     // yields `""` when it is absent or will not parse — the spec's "if url is
@@ -455,15 +455,21 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     // `_self`, `_parent`, `_top` and a name all resolve to a real browsing
     // context now (ADR-0035 D10) — the navigation is queued on *that* context,
     // which is what makes a `target="side"` link drive the frame called `side`.
+    //
+    // The initiator is the document the link is in, which for `target="side"`
+    // is not the context the navigation is queued on.
+    let mut initiator = cx.state.frame.initiator();
+    let is_noreferrer = |token: &str| token.eq_ignore_ascii_case("noreferrer");
+    if rel.is_some_and(|rel| rel.split_ascii_whitespace().any(is_noreferrer)) {
+        initiator = initiator.without_referrer();
+    }
     let navigate = PendingNavigation::Load {
         url: resolved.clone(),
         replace: false,
         body: None,
         reload: false,
         download,
-        // The document the link is in, which for `target="side"` is not the
-        // context the navigation is queued on.
-        initiator: Some(cx.state.frame.initiator()),
+        initiator: Some(initiator.clone()),
     };
     let target = target.unwrap_or_default();
     if let Some(context) = crate::window_open::resolve_target(&cx.state.frame, &target) {
@@ -488,17 +494,11 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     // contract as `window.open` (ADR-0027 D12). Without a hook at all (a bare
     // `Page`, the CLI) this warns and navigates in place, which is the older
     // behaviour and still the least surprising one for a headless run.
-    let opener_url = cx
-        .state
-        .dom
-        .borrow()
-        .document_url_of(cx.state.frame.document())
-        .to_owned();
     let opened = cx.state.hooks.open_window(OpenWindowRequest {
         url: Some(resolved),
         target: target.clone(),
         features: String::new(),
-        opener_url,
+        initiator,
     });
     if opened.is_none() {
         cx.warn("link activation: target=`_blank` could not open a page; navigating in place");

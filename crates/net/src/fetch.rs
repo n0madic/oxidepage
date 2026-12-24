@@ -27,7 +27,7 @@ use url::{Origin, Url};
 
 use crate::cache::{CachePartition, HttpCache};
 use crate::client::HttpClient;
-use crate::cookies::{CookieJar, CookieSource, registrable_domain};
+use crate::cookies::{CookieJar, CookieSource, SameSiteContext, registrable_domain};
 use crate::data;
 use crate::error::{NetError, NetResult};
 use crate::file;
@@ -190,6 +190,8 @@ impl ResourceType {
 /// (ADR-0047). Whoever builds a request has to say which one it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Initiator {
+    /// Empty when the document keeps its address to itself
+    /// ([`Initiator::without_referrer`]).
     pub url: String,
     pub origin: Origin,
 }
@@ -214,11 +216,21 @@ impl Initiator {
         }
     }
 
+    /// The same document, not saying where it is: `rel=noreferrer`. It still
+    /// asked, so its origin decides cookies as before.
+    #[must_use]
+    pub fn without_referrer(self) -> Self {
+        Self {
+            url: String::new(),
+            ..self
+        }
+    }
+
     /// The URL to compute `Referer` from. A document with an opaque origin
     /// sends none (Referrer Policy, "determine request's referrer").
     #[must_use]
     pub fn referrer(&self) -> Option<String> {
-        self.origin.is_tuple().then(|| self.url.clone())
+        (self.origin.is_tuple() && !self.url.is_empty()).then(|| self.url.clone())
     }
 
     /// What a request for `target` says in `Referer`, which is also what the
@@ -247,14 +259,18 @@ pub struct NetRequest {
     pub mode: RequestMode,
     /// The referrer *source* URL (typically the document URL), or `None`.
     pub referrer: Option<String>,
-    /// The initiator's origin, or `None` for a request no document made, which
-    /// is what a top-level navigation is.
+    /// The initiator's origin, or `None` for a request no document made: one
+    /// the embedder asked for.
     ///
     /// `None` and an *opaque* origin are opposites: nobody to protect the
     /// response from, against somebody who is same-origin with nothing. They
     /// used to share one spelling here, and a `data:` document read any
     /// response without CORS (ADR-0047).
     pub initiator_origin: Option<Origin>,
+    /// Whether this replaces the document of a *top-level* browsing context.
+    /// With a safe method, it is the one request from another site that `Lax`
+    /// cookies go with.
+    pub top_level: bool,
     /// Skip the HTTP cache for this request.
     pub bypass_cache: bool,
     /// What this request is for (ADR-0032 D6). Set by the call site; the
@@ -307,6 +323,7 @@ impl Default for NetRequest {
             mode: RequestMode::default(),
             referrer: None,
             initiator_origin: None,
+            top_level: false,
             bypass_cache: false,
             resource_type: ResourceType::Other,
             frame: None,
@@ -329,6 +346,7 @@ impl NetRequest {
             mode: RequestMode::Navigate,
             referrer: None,
             initiator_origin: None,
+            top_level: true,
             bypass_cache: false,
             resource_type: ResourceType::Document,
             frame: None,
@@ -336,14 +354,12 @@ impl NetRequest {
         }
     }
 
-    /// A top-level document navigation carrying a referrer and/or skipping the
-    /// HTTP cache — a link click, a `location.href` write, `location.reload()`.
+    /// A top-level document navigation a document asked for and/or one skipping
+    /// the HTTP cache — a link click, a `location.href` write,
+    /// `location.reload()`.
     ///
-    /// The referrer is the URL of the document the navigation *left*, so it is
-    /// passed in rather than derived: by the time the request is built the
-    /// engine still has the outgoing document, but it is the caller that knows
-    /// whether this navigation has a referrer at all (an embedder-driven
-    /// `Page::navigate` does not).
+    /// The initiator is passed in rather than derived: it is not always the
+    /// document being left, and an embedder-driven `Page::navigate` has none.
     #[must_use]
     pub fn navigation_with(
         url: impl Into<String>,
@@ -352,6 +368,7 @@ impl NetRequest {
     ) -> Self {
         Self {
             referrer: initiator.and_then(Initiator::referrer),
+            initiator_origin: initiator.map(|i| i.origin.clone()),
             bypass_cache,
             ..Self::navigation(url)
         }
@@ -378,7 +395,7 @@ impl NetRequest {
             referrer: initiator.and_then(Initiator::referrer),
             // A POST needs an `Origin` header, and `request_origin` derives it
             // from the initiator — so unlike a GET navigation this one names
-            // the submitting document's origin, exactly as a browser does.
+            // the submitting document's origin on the wire, as a browser does.
             initiator_origin: initiator.map(|i| i.origin.clone()),
             ..Self::navigation(url)
         }
@@ -397,6 +414,7 @@ impl NetRequest {
             mode: RequestMode::NoCors,
             referrer: initiator.referrer(),
             initiator_origin: Some(initiator.origin.clone()),
+            top_level: false,
             bypass_cache: false,
             // One constructor, four kinds of consumer: scripts, images, fonts
             // and stylesheets all build a subresource request. The caller
@@ -436,6 +454,7 @@ impl NetRequest {
             mode: RequestMode::Cors,
             referrer: initiator.referrer(),
             initiator_origin: Some(initiator.origin.clone()),
+            top_level: false,
             bypass_cache: false,
             resource_type: ResourceType::Script,
             frame: None,
@@ -837,7 +856,9 @@ impl FetchEngine {
         let mut origin_opaque = false;
 
         // HTTP cache (RFC 9111): only a plain same-origin GET with no body is
-        // cacheable. The key/policy use the original request; a redirected
+        // cacheable, or one that takes the whole page there from its own site.
+        // From another site it is not: the answer was made without the `Strict`
+        // cookies, and a later visit that has them must not be served it. The key/policy use the original request; a redirected
         // chain is never stored (its final URL would be lost on a hit), and
         // neither is a response carrying `Set-Cookie` (the cache stays out of
         // cookie correctness). Correctness never depends on it — a miss just
@@ -846,7 +867,8 @@ impl FetchEngine {
             && !self.cache_disabled.load(Ordering::Relaxed)
             && method == Method::GET
             && request.body.is_none()
-            && !is_cross_origin(initiator, &url))
+            && (!is_cross_origin(initiator, &url)
+                || (request.top_level && is_same_site(initiator, &url))))
         .then(|| cache_request_parts(&url))
         .transpose()?;
         if let Some(parts) = &cache_parts {
@@ -910,7 +932,7 @@ impl FetchEngine {
                 referrer_source.as_ref(),
                 origin.as_deref(),
                 send_cookies,
-                is_same_site(initiator, &url),
+                same_site_context(&method, request.top_level, initiator, &url),
                 now,
             )?;
 
@@ -1131,7 +1153,7 @@ impl FetchEngine {
         referrer_source: Option<&Url>,
         origin: Option<&str>,
         send_cookies: bool,
-        same_site: bool,
+        same_site: SameSiteContext,
         now: SystemTime,
     ) -> NetResult<HttpRequest<Full<Bytes>>> {
         let uri: http::Uri = url
@@ -1507,6 +1529,23 @@ fn request_origin(
     }
     // An opaque initiator serializes to "null" already.
     initiator.map(Origin::ascii_serialization)
+}
+
+/// Which `SameSite` cookies this hop may carry. The method is the hop's own: a
+/// redirect that turns a `POST` into a `GET` makes it a safe navigation.
+fn same_site_context(
+    method: &Method,
+    top_level: bool,
+    initiator: Option<&Origin>,
+    target: &Url,
+) -> SameSiteContext {
+    if is_same_site(initiator, target) {
+        SameSiteContext::SameSite
+    } else if top_level && method.is_safe() {
+        SameSiteContext::CrossSiteNavigation
+    } else {
+        SameSiteContext::CrossSite
+    }
 }
 
 /// Schemeful same-site: same registrable domain and same scheme. No
@@ -2201,6 +2240,53 @@ mod tests {
         assert_eq!(page.referrer_for("http://b.test/"), None);
         let sandboxed = Initiator::opaque("https://a.test/page");
         assert_eq!(sandboxed.referrer_for("https://a.test/next"), None);
+    }
+
+    #[test]
+    fn only_a_safe_top_level_navigation_from_another_site_is_lax() {
+        let shop = u("https://shop.test/");
+        let from = |url: &str| Some(Initiator::new(url));
+        let own = from("https://www.shop.test/page");
+        let other = from("https://other.test/");
+        let opaque = from("data:text/html,x");
+        let context = |request: NetRequest| {
+            same_site_context(
+                &request.method.parse().unwrap(),
+                request.top_level,
+                request.initiator_origin.as_ref(),
+                &shop,
+            )
+        };
+        let get = |i: &Option<Initiator>| {
+            context(NetRequest::navigation_with(
+                shop.as_str(),
+                i.as_ref(),
+                false,
+            ))
+        };
+        let post = |i: &Option<Initiator>| {
+            context(NetRequest::form_navigation(
+                shop.as_str(),
+                Vec::new(),
+                String::new(),
+                i.as_ref(),
+            ))
+        };
+        for same in [&None, &own] {
+            assert_eq!(get(same), SameSiteContext::SameSite);
+            assert_eq!(post(same), SameSiteContext::SameSite);
+        }
+        for cross in [other, opaque] {
+            assert_eq!(get(&cross), SameSiteContext::CrossSiteNavigation);
+            assert_eq!(post(&cross), SameSiteContext::CrossSite);
+            let cross = cross.unwrap();
+            for embedded in [
+                NetRequest::frame_navigation(shop.as_str(), &cross),
+                NetRequest::subresource(shop.as_str(), &cross),
+            ] {
+                assert_eq!(context(embedded), SameSiteContext::CrossSite);
+            }
+        }
     }
 
     /// An opaque origin is somebody, and same-origin with nothing: not the

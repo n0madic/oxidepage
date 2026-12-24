@@ -328,6 +328,7 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
         mode: RequestMode::Cors,
         referrer: initiator.referrer(),
         initiator_origin: Some(initiator.origin),
+        top_level: false,
         bypass_cache: false,
         resource_type: ResourceType::Xhr,
         // The realm doing the asking is the frame doing the asking, which is

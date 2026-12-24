@@ -8,6 +8,7 @@
 //! Routes:
 //! - `/set-cookie` — sets `sid=<n>` with a per-server counter, so a test can
 //!   tell "the jar was shared" from "both pages set their own".
+//! - `/set-strict` — sets `strict=1; SameSite=Strict` and `lax=1`.
 //! - `/echo-cookie` — echoes the `Cookie:` header, or `none`.
 //! - `/cached` — `Cache-Control: max-age=60` over a per-server hit counter, so
 //!   an identical body proves the second request never reached the wire.
@@ -57,9 +58,20 @@ pub fn spawn_server() -> Server {
             .unwrap();
         runtime.block_on(async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            port_tx.send(listener.local_addr().unwrap().port()).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            // `localhost` may mean `::1` first, and a refusal there is slow on
+            // Windows.
+            let v6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
+            port_tx.send(port).unwrap();
             loop {
-                let Ok((sock, _)) = listener.accept().await else {
+                let accepted = match &v6 {
+                    Some(v6) => tokio::select! {
+                        accepted = listener.accept() => accepted,
+                        accepted = v6.accept() => accepted,
+                    },
+                    None => listener.accept().await,
+                };
+                let Ok((sock, _)) = accepted else {
                     return;
                 };
                 let cookie_seq = Arc::clone(&thread_cookie_seq);
@@ -118,6 +130,14 @@ async fn handle(
                 "<title>set</title>".to_owned(),
             )
         }
+        "/set-strict" => (
+            "text/html",
+            vec![
+                "Set-Cookie: strict=1; SameSite=Strict".to_owned(),
+                "Set-Cookie: lax=1".to_owned(),
+            ],
+            "<title>set</title>".to_owned(),
+        ),
         "/echo-cookie" => (
             "text/html",
             Vec::new(),

@@ -286,7 +286,7 @@ pub enum PendingNavigation {
         /// (ADR-0047).
         ///
         /// `None` for an embedder-driven navigation, which has no initiating
-        /// document and therefore sends no referrer.
+        /// document: it sends no referrer, and `SameSite` holds nothing back.
         initiator: Option<oxidepage_net::Initiator>,
     },
     /// `history.go(delta)`. The entry list lives here in the bindings, but a
@@ -342,6 +342,11 @@ pub struct HistoryEntry {
     /// Which loaded document this entry belongs to. Traversing to an entry
     /// whose sequence differs from the current one needs a document load.
     pub document_seq: u64,
+    /// Who asked for that document, `None` for the embedder. Fetching it again
+    /// — going back to it, reloading it — is still a request on their behalf:
+    /// it says the same in `Referer`, and carries the `SameSite` cookies the
+    /// first one did.
+    pub initiator: Option<oxidepage_net::Initiator>,
 }
 
 /// The session history of the page's one browsing context.
@@ -377,6 +382,7 @@ impl SessionHistory {
                 url,
                 state: None,
                 document_seq: 0,
+                initiator: None,
             }],
             index: 0,
             document_seq: 0,
@@ -443,13 +449,16 @@ impl SessionHistory {
     }
 
     /// Pushes a new entry after truncating everything forward of the current
-    /// one, and returns the new index.
+    /// one. It has the current one's initiator, as one of the same document
+    /// must; a load names its own with [`SessionHistory::set_initiator`].
     pub fn push(&mut self, url: String, state: Option<String>, document_seq: u64) {
+        let initiator = self.current().and_then(|entry| entry.initiator.clone());
         self.entries.truncate(self.index + 1);
         self.entries.push(HistoryEntry {
             url,
             state,
             document_seq,
+            initiator,
         });
         self.index = self.entries.len() - 1;
         self.trim();
@@ -472,6 +481,14 @@ impl SessionHistory {
         if let Some(entry) = self.entries.get_mut(index) {
             entry.url = url;
             entry.document_seq = document_seq;
+        }
+    }
+
+    /// Records who asked for the document the current entry was just loaded
+    /// with.
+    pub fn set_initiator(&mut self, initiator: Option<oxidepage_net::Initiator>) {
+        if let Some(entry) = self.entries.get_mut(self.index) {
+            entry.initiator = initiator;
         }
     }
 

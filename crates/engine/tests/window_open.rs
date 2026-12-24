@@ -420,3 +420,54 @@ fn a_bare_page_returns_null_from_window_open() {
         "null"
     );
 }
+
+/// The page `window.open` makes was asked for by the document that called it.
+/// The embedder's name on that request carried another site's `Strict` cookies.
+#[test]
+fn a_popup_is_requested_by_the_document_that_opened_it() {
+    let server = spawn_server();
+    let browser = browser();
+    let context = browser.default_context();
+    let opener = context.new_page(NewPageOptions::default()).unwrap();
+    // The cookies are `127.0.0.1`'s; the opener is on another site.
+    let load = |url: &str| opener.navigate(url, WaitUntil::Load).unwrap().unwrap();
+    load(&server.url("/set-strict"));
+    let elsewhere = format!("http://localhost:{}/", server.port);
+    load(&elsewhere);
+
+    let target = server.url("/echo-cookie");
+    let shown = |script: &str| {
+        eval(&opener, script);
+        let popup = sibling_of(&context, &opener);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let shown = eval(&popup, "document.title + ' from ' + document.referrer");
+            if shown.contains("=1") {
+                return (popup, shown);
+            }
+            assert!(Instant::now() < deadline, "{script}: shows `{shown}`");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let (popup, first) = shown(&format!("window.w = window.open('{target}'); 0"));
+    assert_eq!(first, format!("lax=1 from {elsewhere}"));
+    eval(&popup, "document.title = 'before'");
+    let (popup, moved) = shown(&format!("window.w.location = '{target}'; 0"));
+    assert_eq!(moved, format!("lax=1 from {elsewhere}"), "w.location");
+    popup.close();
+
+    let link = |rel: &str| {
+        format!(
+            "document.body.innerHTML = `<a href='{target}' target=_blank rel='{rel}'>go</a>`;
+             document.querySelector('a').click(); 0"
+        )
+    };
+    let (popup, linked) = shown(&link(""));
+    assert_eq!(linked, format!("lax=1 from {elsewhere}"), "target=_blank");
+    popup.close();
+    let (_, hidden) = shown(&link("noreferrer"));
+    assert_eq!(hidden, "lax=1 from ", "rel=noreferrer");
+
+    browser.close();
+}

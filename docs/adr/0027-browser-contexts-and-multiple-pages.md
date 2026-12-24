@@ -361,6 +361,10 @@ struct OpenedWindow { closed: Arc<AtomicBool>,
 enum WindowOp { Navigate(String), Close, Focus }
 ```
 
+(**Amended 2026-12-24, ADR-0047:** `opener_url` is now `initiator`, the opener's
+address and origin, and `Navigate` has one too: what the new page requests at the
+opener's word is requested on its behalf.)
+
 Every member is either an atomic read or a fire-and-forget message; **nothing on
 a `WindowProxy` blocks on the sibling's thread.** A getter that did would
 deadlock the first time two pages opened each other, so `closed` reads a shared
