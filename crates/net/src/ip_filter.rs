@@ -180,10 +180,7 @@ fn ipv6_allowed(ip: Ipv6Addr) -> bool {
     // this one False: it names a *local* translator, and its low 80 bits carry
     // no fixed IPv4 layout to recurse into. The branches cannot both match —
     // the one above requires `segs[2..6] == [0, 0, 0, 0]`.
-    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001 {
-        return false;
-    }
-    true
+    !(segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001)
 }
 
 #[cfg(test)]
