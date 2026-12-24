@@ -38,8 +38,11 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
    document's URL and the context's sandbox. Requests, `document.cookie`,
    storage areas, message origins, blob URLs and Resource Timing ask it.
    Whether two *contexts* may reach each other remains
-   `BindCx::same_origin_frame` (ADR-0035 D4), which compares `file:` addresses
-   by parts.
+   `BindCx::same_origin_frame` (ADR-0035 D4), which compares addresses by
+   parts. Two addresses with no host do not agree by both having none: apart from
+   `file:`, they have to be the same address, which is what a document that
+   inherited its embedder's origin has. For the same reason a `data:` document's
+   `pushState` may change its fragment only.
 3. **A sandbox is inherited.** A context's restrictions are its `<iframe>`'s on
    top of its embedder's.
 4. **Storage belongs to the frame's origin.** `FrameShared::storage_key` is the
@@ -47,8 +50,10 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
    same-origin with its embedder although neither has an origin to name — an
    inherited one, or `file:` in `file:` — shares the embedder's. A `storage`
    event is dispatched only in the worlds over the area that changed.
-5. **A navigation keeps its initiator, origin included**, from the queue to the
-   request. Only the link of a chain that an embedder asked for has none.
+5. **A navigation keeps its initiator** from the queue to the request. Only the
+   link of a chain that an embedder asked for has none. A `POST` and a frame's
+   navigation carry its origin; a top-level `GET` carries the referrer alone (see
+   below).
    `document.referrer` is what the request said in `Referer`.
 6. **There is no exemption for the top-level document.** One the embedder
    supplied without an address (`load_html`, `Page.setContent`), one at `file:`
@@ -70,6 +75,14 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
   origin: a page subscribes to its own area only.
 - `storage_origin_of` is gone from the public API of `bindings`, and the
   signatures of the `NetRequest` constructors changed.
+- Two `data:` documents loaded separately from one URL count as one origin, where
+  a browser gives each its own. The address stands in for a record of which
+  document inherited from which; both run the same markup.
+- **Not covered: `SameSite` on a top-level `GET`.** It names no initiator to
+  `net`, so a link or `window.open` from another site carries `Strict` cookies.
+  Naming it is not enough: the jar has one rule for `Lax` and `Strict`, a popup
+  is opened as if by the embedder, and a history entry does not record who asked
+  for it, so going back would lose the cookies the first visit had.
 - **Not covered: `file://` with `allow_file` on.** The design baseline (§8) says
   a network document never reads local files; `net` checks the policy and the
   jail, not who asks. `allow_file` is off by default and nothing in the CLI or

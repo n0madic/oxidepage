@@ -475,6 +475,36 @@ fn a_same_origin_frame_shares_the_pages_storage() {
     assert_log(&page, &["[null] frame local=page".to_owned()]);
 }
 
+/// Two `data:` documents have no host in common, not the same host: one nested
+/// in the other reaches neither its document nor its storage, and cannot get
+/// there by taking its URL. What inherited the outer one's origin can.
+#[test]
+fn a_data_frame_in_a_data_document_is_another_origin() {
+    let steps = "
+        ['reach', () => parent.document.title],
+        ['local', () => localStorage.getItem('k')],
+        ['fragment', () => { history.replaceState(null, '', '#x'); return location.hash; }],
+        ['url', () => history.replaceState(null, '', 'data:text/html,other')],";
+    let outer = format!(
+        "<title>outer</title><script>localStorage.setItem('k', 'outer')</script>{}{}",
+        data_frame(&probe("nested", steps)),
+        srcdoc("", &probe("inherited", steps)),
+    );
+    let page = blank(&format!("{COLLECT}{}", data_frame(&outer)));
+    page.settle(Duration::from_secs(5));
+    let expected = [
+        "nested reach=!SecurityError",
+        "nested local=null",
+        "nested fragment=#x",
+        "nested url=!SecurityError",
+        "inherited reach=outer",
+        "inherited local=outer",
+        "inherited fragment=#x",
+        "inherited url=!SecurityError",
+    ];
+    assert_log(&page, &expected.map(|line| format!("[null] {line}")));
+}
+
 /// A frame keeps nothing across a navigation from one opaque origin to another.
 #[test]
 fn an_opaque_documents_storage_goes_with_it() {

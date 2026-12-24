@@ -233,14 +233,12 @@ fn shared_history_push(
 
 /// The (scheme, host, port) tuple rather than `Url::origin()`: `file:` and
 /// other non-special schemes get a fresh *opaque* origin per parse, which would
-/// make every local test document fail its own same-origin check.
+/// make every local test document fail its own same-origin check. A `data:`
+/// document may only change its fragment: the URL is what says which documents
+/// share its origin, so taking another's would be taking its origin.
 pub(crate) fn same_origin(a: &str, b: &str) -> bool {
     match (Url::parse(a), Url::parse(b)) {
-        (Ok(a), Ok(b)) => {
-            a.scheme() == b.scheme()
-                && a.host_str() == b.host_str()
-                && a.port_or_known_default() == b.port_or_known_default()
-        }
+        (Ok(a), Ok(b)) => crate::imp::htmli_frame_element::urls_share_an_origin(&a, &b),
         _ => false,
     }
 }

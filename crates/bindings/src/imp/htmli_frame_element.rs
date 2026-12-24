@@ -73,15 +73,33 @@ pub(crate) fn content_window(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, J
 /// `about:blank` and `srcdoc` frames inherit the embedder's origin at load, so
 /// by the time this runs their URL is already the right one to compare.
 pub(crate) fn same_origin(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
+    match (parse_for_origin(a), parse_for_origin(b)) {
+        (Some(a), Some(b)) => urls_share_an_origin(&a, &b),
+        _ => a == b,
     }
-    let (Some(a), Some(b)) = (parse_for_origin(a), parse_for_origin(b)) else {
+}
+
+/// The comparison itself, for two URLs taken at face value.
+///
+/// A URL with no host names no origin, so two of them agreeing on having none
+/// is not agreement (ADR-0047): each `data:` document has an origin of its own.
+/// It shares it only with a document that inherited it, and that one has its
+/// URL as well — the fragment aside, which either may have changed since.
+/// `file:` is the exception this engine makes on purpose.
+pub(crate) fn urls_share_an_origin(a: &url::Url, b: &url::Url) -> bool {
+    use url::Position::{AfterQuery, BeforeScheme};
+    if a.scheme() != b.scheme() {
         return false;
-    };
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
+    }
+    match (a.host_str(), b.host_str()) {
+        (Some(ours), Some(theirs)) => {
+            ours == theirs && a.port_or_known_default() == b.port_or_known_default()
+        }
+        (None, None) => {
+            a.scheme() == "file" || a[BeforeScheme..AfterQuery] == b[BeforeScheme..AfterQuery]
+        }
+        _ => false,
+    }
 }
 
 /// Parses a document URL for an origin comparison, looking **through** a
