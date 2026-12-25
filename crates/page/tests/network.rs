@@ -2310,10 +2310,13 @@ fn a_beacon_outlives_the_document_that_sent_it() {
     )
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while BEACONS.lock().unwrap().len() < 4 && Instant::now() < deadline {
+    // The navigation waits for the page's own turn, and the beacons do not: on a
+    // slow machine all four can be in before the first `settle`.
+    let on_next = || page.eval_to_string("location.search").unwrap() == "?next";
+    while (BEACONS.lock().unwrap().len() < 4 || !on_next()) && Instant::now() < deadline {
         page.settle(Duration::from_millis(50));
     }
-    assert_eq!(page.eval_to_string("location.search").unwrap(), "?next");
+    assert!(on_next(), "the page has moved on");
     assert_eq!(page.eval_to_string("name").unwrap(), "true,true,true,true");
     let mut beacons = BEACONS.lock().unwrap().clone();
     beacons.sort();
