@@ -49,8 +49,9 @@ fn serve(document: impl Fn(&str) -> String + Send + 'static) -> Server {
             }
             let head = String::from_utf8_lossy(&head).into_owned();
             let path = head.split(' ').nth(1).unwrap_or("/").to_owned();
+            // First: `document` may let another server go on.
+            log.lock().unwrap().push(path.clone());
             let body = document(&path);
-            log.lock().unwrap().push(path);
             let _ = write!(
                 sock,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
@@ -95,7 +96,13 @@ const EVERYTHING_LEFT: &str = "number,number,number,left";
 
 #[test]
 fn a_script_does_not_follow_the_page_to_another_site() {
-    let second = serve(|_| {
+    // The commit cuts off what the first document still has under way. So the
+    // second one is not sent before the request from its `load` has arrived.
+    let (loaded, wait_for_load) = std::sync::mpsc::channel();
+    let second = serve(move |path| {
+        if path == "/second" {
+            let _ = wait_for_load.recv_timeout(Duration::from_secs(10));
+        }
         "<script>const same = 2; window.constWorked = true;</script>\
          <script>fetch('/secret?token=1');\
            window.report = [typeof fromFirst, String(window.stolen), \
@@ -104,6 +111,9 @@ fn a_script_does_not_follow_the_page_to_another_site() {
     });
     let next = second.url("/second");
     let first = serve(move |path| {
+        if path == "/load" {
+            let _ = loaded.send(());
+        }
         if path != "/first" {
             return String::new();
         }
