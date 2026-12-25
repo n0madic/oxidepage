@@ -509,6 +509,8 @@ pub(crate) struct PendingResponse {
 pub(crate) enum PendingNet {
     /// A `fetch()` promise: resolve with a `Response`, or reject on error.
     Fetch {
+        /// What was asked for, to name the request if it fails.
+        url: String,
         resolve: JsValue,
         reject: JsValue,
         response: PendingResponse,

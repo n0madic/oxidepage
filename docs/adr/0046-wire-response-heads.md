@@ -51,6 +51,13 @@ Fetch models this as a *filtered response* that keeps its *internal response*.
    navigation it keeps `initiator_origin`, which is what `SameSite` cookies are
    decided on.
 
+6. **Why a request failed is the operator's too** (2026-12-25). The network's
+   message can name where another origin's redirect led, or say how that origin
+   answered. `fetch()` rejects with "Failed to fetch" and `import()` names the
+   module it was asked for, and no more. The reason is reported as a resource
+   error, on the page as in a worker. `importScripts` follows the same rule
+   (ADR-0049).
+
 ## Consequences
 
 - A driver sees the real status, headers and MIME type of cross-origin

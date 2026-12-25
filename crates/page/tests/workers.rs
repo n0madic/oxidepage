@@ -198,6 +198,13 @@ fn answer(mut sock: TcpStream, requests: &Mutex<Vec<String>>) {
             "Location: /where.js?moved\r\n".to_owned(),
             "",
         ),
+        // An address that does not parse, so nobody goes looking for it.
+        "/lost.js" => (
+            "302 Found",
+            js,
+            "Location: http://hidden.test:port/\r\n".to_owned(),
+            "",
+        ),
         "/away.js" => {
             let other = if host.starts_with("127.") {
                 "localhost"
@@ -1011,6 +1018,43 @@ fn import_scripts_does_not_tell_how_another_origin_answered() {
             "{url}: {}",
             errors[0].message
         );
+    }
+}
+
+/// The network's own words name where another origin sent the request. `fetch()`
+/// and `import()` keep them from script, on the page as in a worker, and the
+/// embedder hears them.
+#[test]
+fn script_is_not_told_why_a_request_failed() {
+    let server = serve();
+    let page = server.page();
+    let url = server.other("/lost.js");
+    let tell = format!(
+        "fetch('{url}').catch((e) => say(e.name + ': ' + e.message))
+             .then(() => import('{url}'))
+             .catch((e) => say(e.name + ': ' + e.message));"
+    );
+    for script in [
+        format!("const say = (text) => seen.push(text); {tell}"),
+        format!("log(new Worker(blob(`const say = (text) => postMessage(text); {tell}`)))"),
+    ] {
+        assert_eq!(
+            seen_after(&page, &script),
+            format!(
+                r#"["TypeError: Failed to fetch","TypeError: module `{url}`: could not be loaded"]"#
+            ),
+            "{script}"
+        );
+        let errors = page.drain_errors();
+        assert_eq!(errors.len(), 2, "{script}: {errors:?}");
+        for error in &errors {
+            assert_eq!(error.kind, ScriptErrorKind::Resource, "{script}");
+            assert!(
+                error.message.contains(&url) && error.message.contains("hidden.test"),
+                "{script}: {}",
+                error.message
+            );
+        }
     }
 }
 

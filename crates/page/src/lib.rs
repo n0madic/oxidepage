@@ -1512,9 +1512,16 @@ fn resolve_module(
         .map_err(|e| format!("cannot resolve `{specifier}` against `{referrer}`: {e}"))
 }
 
+/// What script is told of a module that did not load. The reason is the
+/// embedder's: it can name where another origin's redirect led.
+fn unloaded_module(url: &str) -> String {
+    format!("module `{url}`: could not be loaded")
+}
+
 /// The ES module loader of one realm: resolves specifiers and loads the text of
 /// what a module imports.
 struct ModuleLoader {
+    hooks: Rc<LoopHooks>,
     net: Rc<NetService>,
     /// The context this realm belongs to.
     frame: Rc<oxidepage_bindings::FrameShared>,
@@ -1529,7 +1536,12 @@ impl ModuleSource for ModuleLoader {
     }
 
     fn load(&self, url: &str) -> Result<String, String> {
-        fetch_module(&self.net, &self.frame, url).map(|(source, _)| source)
+        fetch_module(&self.net, &self.frame, url)
+            .map(|(source, _)| source)
+            .map_err(|reason| {
+                self.hooks.report_resource_error(reason);
+                unloaded_module(url)
+            })
     }
 }
 
@@ -1983,6 +1995,7 @@ impl Page {
         // is the isolation this stage is for.
         for world in world_table.all() {
             world.realm().set_module_loader(Rc::new(ModuleLoader {
+                hooks: Rc::clone(&hooks),
                 net: Rc::clone(&net),
                 frame: Rc::clone(&shared),
             }));
@@ -6010,6 +6023,7 @@ impl Page {
         }
         install_rejection_tracker(&realm, &self.hooks);
         realm.set_module_loader(Rc::new(ModuleLoader {
+            hooks: Rc::clone(&self.hooks),
             net: Rc::clone(&self.net),
             frame: Rc::clone(frame.shared()),
         }));
@@ -7771,6 +7785,7 @@ impl Page {
         }
         install_rejection_tracker(&realm, &self.hooks);
         realm.set_module_loader(Rc::new(ModuleLoader {
+            hooks: Rc::clone(&self.hooks),
             net: Rc::clone(&self.net),
             frame: Rc::clone(&shared),
         }));

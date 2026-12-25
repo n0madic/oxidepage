@@ -1667,6 +1667,7 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
             .call(&reject, &JsValue::Undefined, std::slice::from_ref(&reason));
         return Ok(promise);
     }
+    let url = request.url.clone();
     let id = cx.state.hooks.start_fetch(request);
     // Tag the request with this world, so its completion is delivered here
     // and not to whichever world happens to be current (ADR-0033 D10).
@@ -1674,6 +1675,7 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     cx.state.pending_net.borrow_mut().insert(
         id,
         PendingNet::Fetch {
+            url,
             resolve,
             reject,
             response: PendingResponse::default(),
@@ -3242,6 +3244,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                     reject,
                     response,
                     signal,
+                    ..
                 }) => {
                     // Settled: drop this id from its signal's pending list.
                     prune_signal_fetch(&signal, id);
@@ -3274,9 +3277,17 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
         NetEvent::Error { error, .. } => {
             let entry = cx.state.pending_net.borrow_mut().remove(&id);
             match entry {
-                Some(PendingNet::Fetch { reject, signal, .. }) => {
+                Some(PendingNet::Fetch {
+                    url,
+                    reject,
+                    signal,
+                    ..
+                }) => {
                     prune_signal_fetch(&signal, id);
-                    let err = cx.type_error_value(&format!("Failed to fetch: {error}"));
+                    // Not for script: it can name where another origin's
+                    // redirect led.
+                    cx.report_engine_error(format!("fetch `{url}`: {error}"));
+                    let err = cx.type_error_value("Failed to fetch");
                     let _ = cx.scope.call(&reject, &JsValue::Undefined, &[err]);
                 }
                 Some(PendingNet::Xhr { xhr }) => {

@@ -567,7 +567,20 @@ impl ModuleSource for Modules {
             let script = self.hooks.load_script(request)?.into_script()?;
             Ok(script.source)
         };
-        load().map_err(|reason: String| format!("module `{url}`: {reason}"))
+        load().map_err(|reason: String| {
+            let reason = format!("module `{url}`: {reason}");
+            // A static import that fails leaves no worker whose script could
+            // see it, and the page reports it as the reason for that.
+            if self.owner.borrow().is_some() {
+                return reason;
+            }
+            self.hooks.link.send(FromWorker::Report(ScriptError::engine(
+                ScriptErrorKind::Resource,
+                reason,
+                crate::epoch_ms(),
+            )));
+            crate::unloaded_module(url)
+        })
     }
 }
 
