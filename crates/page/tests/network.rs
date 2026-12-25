@@ -2328,6 +2328,37 @@ fn a_beacon_outlives_the_document_that_sent_it() {
     );
 }
 
+/// Script is told `true` and nothing more, so a beacon that could not be sent
+/// has to be the embedder's to hear about.
+#[test]
+fn a_beacon_that_fails_is_reported() {
+    let page = loopback_page();
+    page.navigate(
+        &format!("http://127.0.0.1:{}/index.html", spawn_server()),
+        WaitUntil::Load,
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    let _ = page.drain_errors();
+    // Another origin has to be asked first about a type no form could send, and
+    // preflights are not implemented.
+    let url = format!("http://127.0.0.1:{}/elsewhere", spawn_server());
+    assert_eq!(
+        page.eval_to_string(&format!(
+            "navigator.sendBeacon('{url}', new Blob(['{{}}'], {{ type: 'application/json' }}))"
+        ))
+        .unwrap(),
+        "true"
+    );
+    page.settle(Duration::from_secs(5));
+    let errors = page.drain_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("sendBeacon") && errors[0].message.contains(&url),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn a_document_is_as_old_as_its_response_says() {
     let port = spawn_server();

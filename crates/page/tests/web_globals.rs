@@ -183,6 +183,19 @@ fn option_is_a_constructor() {
          <option selected=\"\">a</option>|false|true|true"
     );
     assert_eq!(attempt(&page, "Option('a')"), "TypeError");
+    // Constructing one does not make it dirty: the attribute goes on deciding.
+    assert_eq!(
+        s(
+            &page,
+            "const late = new Option('a', 'a'); late.defaultSelected = true;\
+             const list = document.createElement('select');\
+             list.append(new Option('b', 'b'), new Option('c', 'c'));\
+             list.options[1].setAttribute('selected', '');\
+             const off = new Option('d', 'd', true, false);\
+             [late.selected, list.value, off.selected].join()"
+        ),
+        "true,c,false"
+    );
 }
 
 #[test]

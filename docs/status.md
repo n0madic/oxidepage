@@ -340,7 +340,7 @@ v1 limits.
   limits: ADR-0012.
 - **Window proxies and the members pages probe (ADR-0050)**: done. A frame's
   `contentWindow` answers `parent`, `top`, `frames`, `length`, `name`,
-  `frameElement`, `origin` and child frames by index as a window does, refuses
+  `frameElement`, `origin` and child frames by index or name as a window does, refuses
   what another origin may not see with a `SecurityError`, and is gone in the same
   statement that removes its `<iframe>`; a frame's *globals* stay unreachable.
   Request bodies send the bytes of an `ArrayBuffer` or a view, and a request

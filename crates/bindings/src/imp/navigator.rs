@@ -157,7 +157,7 @@ pub(crate) fn send_beacon(
         .borrow()
         .values()
         .map(|pending| match pending {
-            PendingNet::Beacon { size } => *size,
+            PendingNet::Beacon { size, .. } => *size,
             _ => 0,
         })
         .sum::<usize>();
@@ -165,7 +165,8 @@ pub(crate) fn send_beacon(
         return Ok(false);
     }
     // The types a form could send need no one's leave. Any other goes by CORS,
-    // whose preflight is what asks.
+    // which asks another origin with a preflight. There is none here yet, so
+    // such a beacon fails, and the embedder hears of it.
     let simple = content_type.as_deref().is_none_or(|content_type| {
         let essence = content_type.split(';').next().unwrap_or_default().trim();
         [
@@ -194,11 +195,12 @@ pub(crate) fn send_beacon(
         frame: Some(cx.state.frame.frame()),
         ..NetRequest::subresource(url, &initiator)
     };
+    let url = request.url.clone();
     let id = cx.state.hooks.start_fetch(request);
     cx.state.frame.global.note_net_world(id, cx.state.id);
     cx.state
         .pending_net
         .borrow_mut()
-        .insert(id, PendingNet::Beacon { size });
+        .insert(id, PendingNet::Beacon { url, size });
     Ok(true)
 }

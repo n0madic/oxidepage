@@ -3346,7 +3346,10 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         imp::xml_http_request::request_error(cx, &xhr, "error");
                     }
                 }
-                Some(PendingNet::Beacon { .. }) | None => {}
+                Some(PendingNet::Beacon { url, .. }) => {
+                    cx.report_engine_error(format!("sendBeacon `{url}`: {error}"));
+                }
+                None => {}
             }
         }
         // Never routed here: `Page::dispatch_net_event` hands this back to the

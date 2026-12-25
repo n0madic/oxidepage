@@ -39,10 +39,15 @@ pub(crate) fn factory_option(
     if default_selected {
         set_default_selected(cx, option, true)?;
     }
-    cx.state
-        .dom
-        .borrow_mut()
-        .set_option_selected(option, selected);
+    // Set apart from the attribute only where the two differ. Being constructed
+    // does not make an option dirty, so a `selected` attribute it gets later
+    // still selects it.
+    if selected != default_selected {
+        cx.state
+            .dom
+            .borrow_mut()
+            .set_option_selected(option, selected);
+    }
     cx.node_to_js(option)
 }
 

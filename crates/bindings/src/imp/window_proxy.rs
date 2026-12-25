@@ -80,17 +80,39 @@ pub(crate) fn reach_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, Js
     }))
 }
 
-/// And its child window at an index, or `undefined`. An origin does not hide
-/// it: `length` and the child windows are what any reader sees.
+/// And its child window at an index or of a name, or `undefined`. An origin
+/// does not hide it: `length` and the child windows are what any reader sees.
 pub(crate) fn child_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window_proxy(&call.arg(0))?;
     let child = match (&*this, call.arg(1)) {
         (WindowProxyData::Frame(frame), JsValue::Number(index)) => {
             cx.live_child_frames(*frame).get(index as usize).copied()
         }
+        (WindowProxyData::Frame(frame), JsValue::String(name)) => named_child(cx, *frame, &name),
         _ => None,
     };
     child.map_or(Ok(JsValue::Undefined), |frame| cx.new_frame_proxy(frame))
+}
+
+/// The child window of `frame` called `name`: the first of that name, and only
+/// if it is of the window's own origin. HTML leaves any other out of the names,
+/// as a frame may rename itself to whatever its embedder is about to look up.
+fn named_child(
+    cx: &BindCx<'_>,
+    frame: oxidepage_base::FrameId,
+    name: &str,
+) -> Option<oxidepage_base::FrameId> {
+    if name.is_empty() {
+        return None;
+    }
+    let child = cx
+        .live_child_frames(frame)
+        .into_iter()
+        .filter_map(|child| cx.frame_state(child))
+        .find(|child| child.name() == name)?;
+    let window = cx.frame_state(frame)?;
+    cx.same_origin_frames(&window, &child)
+        .then(|| child.frame())
 }
 
 /// `window.document` through the proxy: a same-origin frame's current

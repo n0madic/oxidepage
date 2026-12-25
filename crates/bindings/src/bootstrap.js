@@ -248,8 +248,9 @@
     });
 
     // What a window shows whoever holds its proxy, beside `window`, `self`,
-    // `frames` and its child windows by index (HTML's cross-origin
-    // properties); and what only the window's own thread could answer.
+    // `frames` and its child windows by index or name (HTML's cross-origin
+    // properties); what only the window's own thread could answer; and what is
+    // `[Replaceable]`: assigning one makes it an ordinary property.
     const nameSet = (...names) => {
         const set = objectCreate(null);
         for (const name of names) set[name] = true;
@@ -260,13 +261,16 @@
         "postMessage", "parent", "top", "opener", "length");
     const UNKNOWN_OF_SIBLING = nameSet("opener", "length", "name", "frameElement",
         "origin", "isSecureContext");
+    const REPLACED_BY_READER = nameSet("self", "frames", "parent", "length", "opener",
+        "origin");
     const { toStringTag, hasInstance, isConcatSpreadable } = Symbol;
 
     // `iframe.contentWindow` and its kind: a Proxy over the `WindowProxy` host
     // object. `reach(target)` says what the reader may see of that window and
-    // `child(target, i)` is its i-th child window. The checks here decide what
-    // reads as absent, refused or `undefined`; the members themselves check
-    // again, so nothing rests on this layer (ADR-0035 D4).
+    // `child(target, key)` is its child window at an index or, for a string, of
+    // that name. The checks here decide what reads as absent, refused or
+    // `undefined`; the members themselves check again, so nothing rests on this
+    // layer (ADR-0035 D4).
     const OPEN = 0, OTHER_ORIGIN = 1, SIBLING = 2;
     const windowProxies = (reach, child) => (target) => {
         const refused = (prop) => new DOMException(
@@ -277,9 +281,11 @@
             value, writable: true, enumerable: true, configurable: true,
         });
         const isAbsent = (t, prop) => reach(t) === SIBLING && prop in UNKNOWN_OF_SIBLING;
+        const isOwn = (t, prop) => reflectGetOwnPropertyDescriptor(t, prop) !== undefined;
+        const named = (t, prop) => (typeof prop === "string" ? child(t, prop) : undefined);
         const proxy = new Proxy(target, {
             get(t, prop) {
-                if (prop in ITSELF) return proxy;
+                if (prop in ITSELF && !isOwn(t, prop)) return proxy;
                 const how = reach(t);
                 const i = indexOf(prop);
                 if (i !== null && how !== SIBLING) {
@@ -288,27 +294,30 @@
                     return found;
                 }
                 if (how === OTHER_ORIGIN && !(prop in SHOWN_TO_ALL)) {
+                    if (prop in ITSELF) return proxy;
+                    const found = named(t, prop);
+                    if (found !== undefined) return found;
                     if (prop === "then" || prop === toStringTag || prop === hasInstance
                         || prop === isConcatSpreadable) return undefined;
                     throw refused(prop);
                 }
-                if (reflectGetOwnPropertyDescriptor(t, prop) !== undefined) {
-                    return reflectGet(t, prop, t);
-                }
+                if (isOwn(t, prop)) return reflectGet(t, prop, t);
                 if (prop === toStringTag) return "Window";
                 if (how === SIBLING) {
                     // `window.open` makes top-level windows only.
                     if (prop === "parent" || prop === "top") return proxy;
                     if (prop in UNKNOWN_OF_SIBLING) return undefined;
                 }
-                return reflectGet(t, prop, t);
+                // The window's own members come before its children's names.
+                return reflectHas(t, prop) ? reflectGet(t, prop, t) : named(t, prop);
             },
             set(t, prop, value) {
-                if (prop in ITSELF) return false;
                 const how = reach(t);
                 if (how === OTHER_ORIGIN && prop !== "location") throw refused(prop);
-                if (indexOf(prop) !== null) return false;
-                if (prop === "opener" || isAbsent(t, prop)) return setOwn(t, prop, value);
+                if (prop === "window" || indexOf(prop) !== null) return false;
+                if (prop in REPLACED_BY_READER || isAbsent(t, prop)) {
+                    return setOwn(t, prop, value);
+                }
                 return reflectSet(t, prop, value, t);
             },
             has(t, prop) {
@@ -317,12 +326,12 @@
                 const i = indexOf(prop);
                 if (i !== null && how !== SIBLING) return child(t, i) !== undefined;
                 if (how === OTHER_ORIGIN && !(prop in SHOWN_TO_ALL)) {
+                    if (named(t, prop) !== undefined) return true;
                     if (prop === "then") return false;
                     throw refused(prop);
                 }
-                return isAbsent(t, prop)
-                    ? reflectGetOwnPropertyDescriptor(t, prop) !== undefined
-                    : reflectHas(t, prop);
+                if (isAbsent(t, prop)) return isOwn(t, prop);
+                return reflectHas(t, prop) || named(t, prop) !== undefined;
             },
         });
         return proxy;

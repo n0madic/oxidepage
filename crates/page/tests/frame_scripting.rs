@@ -1140,6 +1140,72 @@ fn another_origins_window_refuses_what_is_its_own() {
     );
 }
 
+/// `[Replaceable]`: the reader's own value takes the attribute's place, in
+/// strict mode too, where a refused assignment would throw.
+#[test]
+fn replaceable_members_of_a_frames_window_give_way() {
+    let page = page("<!doctype html><iframe id=f></iframe><iframe id=g sandbox></iframe>");
+    s(
+        &page,
+        "window.assign = (w, name) => { 'use strict';\
+           try { w[name] = 'mine'; return w[name]; } catch (e) { return e.name; } }; 0",
+    );
+    let names =
+        "['self', 'frames', 'parent', 'length', 'origin', 'opener', 'window', 'top', 'closed']";
+    assert_eq!(
+        s(
+            &page,
+            &format!("{names}.map((name) => assign(f.contentWindow, name)).join()")
+        ),
+        "mine,mine,mine,mine,mine,mine,TypeError,TypeError,TypeError"
+    );
+    assert_eq!(
+        s(
+            &page,
+            &format!("{names}.map((name) => assign(g.contentWindow, name)).join()")
+        ),
+        ["SecurityError"; 9].join(",")
+    );
+}
+
+/// A window's children are found by name as well as by index, whoever asks: it
+/// is how a frame looks for the one its embedder put there for it.
+#[test]
+fn a_frames_window_finds_its_children_by_name() {
+    let page = page(
+        "<!doctype html><iframe id=f srcdoc='<iframe id=inner name=kid></iframe>\
+         <iframe name=closed></iframe><iframe name=far sandbox></iframe>'></iframe>\
+         <iframe id=g src='data:text/html,<iframe name=kid></iframe><iframe name=then></iframe>\
+         <iframe name=far src=\"data:text/html,x\"></iframe>'></iframe>",
+    );
+    page.settle(Duration::from_millis(500));
+    s(
+        &page,
+        "window.read = (get) => { try { return String(get()); } catch (e) { return e.name; } };\
+         window.w = f.contentWindow; window.x = g.contentWindow; 0",
+    );
+    // The window's own members win, and a child of another origin is not named.
+    assert_eq!(
+        s(
+            &page,
+            "[() => w.kid === w[0], () => w.frames.kid === w.document.getElementById('inner').contentWindow,\
+              () => 'kid' in w, () => w.closed, () => w.length, () => w.far, () => 'far' in w,\
+              () => w.nosuch, () => w['']].map(read).join()"
+        ),
+        "true,true,true,false,3,undefined,false,undefined,undefined"
+    );
+    assert_eq!(
+        s(
+            &page,
+            "[() => x.length, () => x.kid === x[0], () => x.frames.kid === x[0], () => 'kid' in x,\
+              () => x.then === x[1], () => x.far, () => 'far' in x, () => x.nosuch,\
+              () => { x.kid = 1; }].map(read).join()"
+        ),
+        "3,true,true,true,true,SecurityError,SecurityError,SecurityError,SecurityError"
+    );
+    assert_eq!(s(&page, "g.remove(); read(() => x.kid)"), "undefined");
+}
+
 /// Removing an `<iframe>` discards its window there and then, though the page
 /// tears the context down later.
 #[test]

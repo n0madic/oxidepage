@@ -37,7 +37,7 @@ that decides per access by how far the caller reaches:
 | Reach | What it sees |
 |---|---|
 | Same origin | every member we implement; an unknown one is absent |
-| Another origin | `window`, `self`, `frames`, `parent`, `top`, `opener`, `length`, `closed`, `location` (write), `postMessage`, `focus`, `blur`, `close` and child frames by index; anything else, read or written, is a `SecurityError` |
+| Another origin | `window`, `self`, `frames`, `parent`, `top`, `opener`, `length`, `closed`, `location` (write), `postMessage`, `focus`, `blur`, `close` and child frames by index or name; anything else, read or written, is a `SecurityError` |
 | A page of its own (`window.open`) | what ADR-0027 D12 gives it; a member only a frame has reads as absent |
 | Discarded | `closed` is `true`, `parent`/`top`/`opener`/`frameElement` are `null`, `length` is 0 |
 
@@ -45,6 +45,11 @@ The check is repeated in each native getter, so taking a getter off
 `WindowProxy.prototype` does not go around the `Proxy`. The `location` object of
 a frame checks at every read as well. Script can keep it, and it used to go on
 telling the frame's address after the frame had moved to another origin.
+
+A child frame answers to its name only while it is of its own window's origin,
+as in HTML. The window's own members come first. What HTML calls `[Replaceable]`
+(`self`, `frames`, `parent`, `length`, `origin`; `opener` behaves alike) gives
+way to a value the reader assigns, on the reader's proxy alone.
 
 A frame's globals (`contentWindow.eval`, `contentWindow.Array`,
 `contentWindow.myVar`) are still unreachable.
@@ -90,7 +95,10 @@ they test for it, and take its absence for a sign of a broken browser, as they
 did with `PerformanceObserver` (ADR-0048). It is a real `POST` through the page's
 `NetService`, so interception, the SSRF filter and the page's budgets apply. At
 most 64 KiB may be on the way at once, beyond which it returns `false`. The
-request outlives the document that sent it, not the page.
+request outlives the document that sent it, not the page. One that fails is
+reported to the embedder, as script has only the `true` it got. That includes
+every beacon to another origin of a type no form could send, such as
+`application/json`: it takes a CORS preflight, which is not implemented.
 
 ### D7. The small members
 
