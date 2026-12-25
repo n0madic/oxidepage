@@ -43,6 +43,14 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
    `file:`, they have to be the same address, which is what a document that
    inherited its embedder's origin has. For the same reason a `data:` document's
    `pushState` may change its fragment only.
+
+   **Amended (2026-12-25).** Two loads of one `data:` URL have the same address
+   and nothing else in common, and could read each other's documents. The origin
+   is not derived any more: a document is given a `DocumentOrigin` when it is
+   loaded, its address's or its embedder's, and keeps it. An opaque one equals
+   itself and its copies only, which is what inheriting it means. Two contexts
+   may reach each other iff theirs are equal, and `document.open()` changes
+   neither the origin nor the sandbox.
 3. **A sandbox is inherited.** A context's restrictions are its `<iframe>`'s on
    top of its embedder's.
 4. **Storage belongs to the frame's origin.** `FrameShared::storage_key` is the
@@ -87,9 +95,6 @@ sent as its embedder's, with no `Origin` and with `SameSite` cookies.
   origin: a page subscribes to its own area only.
 - `storage_origin_of` is gone from the public API of `bindings`, and the
   signatures of the `NetRequest` constructors changed.
-- Two `data:` documents loaded separately from one URL count as one origin, where
-  a browser gives each its own. The address stands in for a record of which
-  document inherited from which; both run the same markup.
 - A page reached from another site is neither stored in the HTTP cache nor
   served from it: it was made without the `Strict` cookies, and a visit that has
   them must not be shown it.

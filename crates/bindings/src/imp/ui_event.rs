@@ -8,6 +8,7 @@
 //! calls the one above it. That is why every subinterface constructor starts
 //! with [`parse_ui_init`].
 
+use oxidepage_base::FrameId;
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
@@ -127,25 +128,22 @@ pub(crate) fn parse_ui_init(
     data.time_stamp = cx.now_ms();
     let mut payload = UiPayload::new(kind);
     payload.detail = member_i32(cx, init, "detail");
-    payload.has_view = parse_view(cx, init)?;
+    payload.view = parse_view(cx, init)?;
     payload.modifiers = parse_modifiers(cx, init);
     data.ui = Some(Box::new(payload));
     Ok(data)
 }
 
-/// Whether `view` was set to the Window. There is one browsing context, so the
-/// only legal non-null value is the global itself.
-fn parse_view(cx: &BindCx<'_>, init: &JsValue) -> Result<bool, JsThrow> {
+/// The browsing context of the Window that `view` was set to.
+fn parse_view(cx: &BindCx<'_>, init: &JsValue) -> Result<Option<FrameId>, JsThrow> {
     let Some(value) = member(cx, init, "view").filter(|v| !v.is_nullish()) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let global = JsValue::Object(cx.with_js(|js| js.global.clone())?);
-    if cx.scope.strict_equals(&value, &global) {
-        Ok(true)
-    } else {
-        Err(JsThrow::Type(
+    match cx.frame_of_window(&value) {
+        Some(frame) => Ok(Some(frame)),
+        None => Err(JsThrow::Type(
             "UIEventInit: `view` is not a Window".to_owned(),
-        ))
+        )),
     }
 }
 
@@ -178,15 +176,11 @@ pub(crate) fn detail(_cx: &BindCx<'_>, this: EventRef) -> Result<f64, JsThrow> {
     payload(&this, "UIEvent", |p| Some(f64::from(p.detail)))
 }
 
-/// `view` is the Window or null — there is one browsing context, so the
-/// payload stores only whether it was set.
 pub(crate) fn view(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
-    let has_view = payload(&this, "UIEvent", |p| Some(p.has_view))?;
-    if !has_view {
-        return Ok(JsValue::Null);
+    match payload(&this, "UIEvent", |p| Some(p.view))? {
+        Some(frame) => cx.window_to_js(frame),
+        None => Ok(JsValue::Null),
     }
-    let global = cx.with_js(|js| js.global.clone())?;
-    Ok(JsValue::Object(global))
 }
 
 pub(crate) fn init_ui_event(
@@ -206,7 +200,7 @@ pub(crate) fn init_ui_event(
     let payload = ev
         .ui
         .get_or_insert_with(|| Box::new(UiPayload::new(UiKind::Plain)));
-    payload.has_view = !view.is_nullish();
+    payload.view = (!view.is_nullish()).then(|| cx.state.frame.frame());
     payload.detail = detail;
     Ok(())
 }

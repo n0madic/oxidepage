@@ -19,6 +19,9 @@ pub(crate) fn constructor(
     options: JsValue,
 ) -> Result<JsValue, JsThrow> {
     let options = Options::read(cx, &options)?;
+    if cx.window_is_gone() {
+        return Err(cx.gone_throw("Worker"));
+    }
     let Some(host) = cx.state.hooks.worker_host() else {
         // Not reachable by name: the global is absent without a host.
         return Err(JsThrow::Type("workers are not available".into()));

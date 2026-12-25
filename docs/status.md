@@ -342,7 +342,7 @@ v1 limits.
   `contentWindow` answers `parent`, `top`, `frames`, `length`, `name`,
   `frameElement`, `origin` and child frames by index or name as a window does, refuses
   what another origin may not see with a `SecurityError`, and is gone in the same
-  statement that removes its `<iframe>`; a frame's *globals* stay unreachable.
+  statement that removes its `<iframe>`.
   Request bodies send the bytes of an `ArrayBuffer` or a view, and a request
   keeps the blob its URL named, so revoking the URL on the next line is safe.
   New on `window`: `isSecureContext`, `origin`, `crossOriginIsolated`,
@@ -360,6 +360,23 @@ v1 limits.
   been replaced. After `DOMContentLoaded` the event loop finishes the load and
   serves the driver's commands between its tasks. `waitUntil: 'networkidle0'`
   works. The parse itself still holds the page's thread.
+- **A window ends with its document (ADR-0053)**: done. Every navigation of the
+  page to a new document gets a new global object, as a frame's always did, so
+  no script, listener or patched built-in of one site reaches the next.
+  Nor does what such a script had queued: a `javascript:` URL, a message, an
+  unfinished `document.write()`.
+  `document.open()` and navigations inside a document keep the window. Unlike in
+  a browser, the initial `about:blank` never lends its window to the first
+  document of the same origin.
+- **Live frame windows (ADR-0054)**: done. For script of the frame's origin
+  `iframe.contentWindow` is the frame's window: its globals, its built-ins
+  (`contentWindow.eval`, `.Array`), its `getComputedStyle`. Nodes and objects
+  that pass between such windows are the same objects on both sides, with the
+  prototypes of the window they came from. Another origin sees what it did, and
+  can no longer reach its embedder's document through a node it made itself
+  (`new Text().ownerDocument`). A window whose frame was removed keeps its
+  ordinary functions and starts nothing: no timer, request, message or dialog.
+  Two loads of one `data:` URL are two origins (ADR-0047).
 - **Start-up scripts compiled once (ADR-0051)**: done. The process compiles
   `bootstrap.js`, `streams.js` and `clone.js` once, and every realm loads the
   bytecode. Starting an `<iframe>`, a world or a page takes about half the time.
@@ -954,16 +971,16 @@ around plain data is cloned through its traps, where a browser refuses it, and
 `DOMRect` is refused, where a browser clones it. Both HTML overloads work — `(message, targetOrigin, transfer)` and
 `(message, { targetOrigin, transfer })` — on a frame's `WindowProxy` and on
 `window` itself, whose `postMessage` posts to its own listeners as a task with
-`event.source === window`. An object reached across a frame boundary carries the *accessing* realm's
-prototypes, and a child's globals (`contentWindow.myVar`) are unreachable —
-both deliberate (ADR-0035 D4). The proxy's own members (`parent`, `top`, `length`,
-`name`, `frameElement`, `origin`, …) answer as a window's do, and everything another
-origin may not see is a `SecurityError` (ADR-0050). The one exception is `contentWindow.document`,
-which is the frame's document in the accessing realm's wrapper, exactly what
-`contentDocument` returns, and a `SecurityError` cross-origin. Indexed and named access to a child context
+`event.source === window`. For script of its origin `contentWindow` is the frame's window, globals included,
+though `contentWindow.eval("window") === contentWindow` is `false` (ADR-0054); for
+another origin everything but a few members is a `SecurityError` (ADR-0050).
+Indexed and named access to a child context
 (`window[0]`, `window.frames[0]`, `window.frames['inner']`) is present and
 tree-ordered, and a `WindowProxy` is one object per (realm, context) so
-`event.source === iframe.contentWindow` holds. `window.name` and named targets
+`event.source === iframe.contentWindow` holds. An event at a node belongs to the
+node's document whoever dispatched it: a page and its same-origin frame hear each
+other's events at a node both listen to, and a link or form the page activates in
+the frame navigates the frame. `window.name` and named targets
 resolve too: `_self`/`_parent`/`_top`/`<name>` name a real context for links,
 `window.open` and `<form target>` — a name that matches nothing navigates in
 place rather than opening a page per click, `_blank` still opens one.
@@ -979,8 +996,9 @@ the event loop's turn instead. The navigation to `src`/`srcdoc` stays a task,
 and so does the `load` HTML fires for an `<iframe>` with no `src` (or an empty
 one): it arrives in that turn rather than inside `appendChild`, so a handler
 assigned just after the insertion still runs where a browser would already
-have fired. `contentDocument.open()`/`write()` from the embedder's realm is
-refused (the frame's parser belongs to the frame's realm), while removal
+have fired. `contentDocument.open()`/`write()`/`close()` from
+the embedder replaces the frame's document in the event loop's next turn, not
+at once, while removal
 clears `contentDocument` and `contentWindow` at once and tears the context down a
 turn later (ADR-0050). Removing `src` later navigates
 to `about:blank` and fires `load` again, and several source changes in one

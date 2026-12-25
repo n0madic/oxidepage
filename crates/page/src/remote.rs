@@ -151,14 +151,32 @@ impl std::fmt::Display for RemoteError {
     }
 }
 
+/// What an evaluation is told when its window ended before it did. Chrome's
+/// words, which both drivers look for.
+pub(crate) const CONTEXT_DESTROYED: &str = "Execution context was destroyed.";
+
+/// The result of an evaluation that has none, and why.
+pub(crate) fn failed(text: String) -> EvaluationResult {
+    EvaluationResult {
+        result: RemoteObject::undefined(),
+        exception: Some(ExceptionDetails {
+            text,
+            ..ExceptionDetails::default()
+        }),
+    }
+}
+
 impl Page {
     /// The id of the current document's execution context.
     ///
-    /// Bumped on every commit, so a driver holding an old one can tell its
+    /// Another with every commit, so a driver holding an old one can tell its
     /// handles are dead without probing each.
+    ///
+    /// A control job reads it ([`crate::PageJob::control`]), at any wait point:
+    /// the table of worlds is never borrowed across one.
     #[must_use]
     pub fn execution_context_id(&self) -> u64 {
-        self.state.context_id.get()
+        self.main_state().context_id
     }
 
     /// How many handles are currently retained. Diagnostic.
@@ -286,12 +304,8 @@ impl Page {
             (None, None) => oxidepage_bindings::MAIN_WORLD,
         };
         // Scoped, not held to the end of the function: `run_until_stalled`
-        // below can commit a document replacement, and that destroys every
-        // isolated world's `Runtime`. A `JsValue` of that world still on this
-        // stack would then outlive it — `JS_FreeRuntime` aborts the process on
-        // a non-empty `gc_obj_list` (ADR-0033 D4), which is a crash and not a
-        // failure. `document.close()` from a utility-world `callFunctionOn` —
-        // Playwright's `setContent` exactly — is how it is reached.
+        // below can commit a navigation, which ends every window of this page,
+        // and a value of one still on this stack would keep all its memory.
         let this_value = match object_id {
             Some(id) => Some(self.lookup(id)?),
             None => None,
@@ -537,7 +551,7 @@ impl Page {
                             // The *calling* world, not the main one: a
                             // binding installed in a utility world reports
                             // that world's context to the driver.
-                            context_id: state.context_id.get(),
+                            context_id: state.context_id,
                         });
                         Ok(JsValue::Undefined)
                     }),
@@ -553,8 +567,7 @@ impl Page {
     /// Takes the binding payloads the page has produced since the last call.
     #[must_use]
     pub fn drain_binding_calls(&self) -> Vec<oxidepage_bindings::BindingCall> {
-        self.state
-            .frame
+        self.shared
             .global
             .binding_calls
             .borrow_mut()
@@ -654,10 +667,8 @@ impl Page {
     /// from**.
     ///
     /// The world is not decoration. Describing a world-B value from world A
-    /// would file the handle in A's object store, and teardown then drops a
-    /// `Persistent` of B's runtime after that runtime is gone — the
-    /// `JS_FreeRuntime` abort (ADR-0033 D4), found by
-    /// `dropping_a_page_with_live_worlds_is_clean`.
+    /// would file the handle in A's object store, where it cannot be used, and
+    /// where it keeps B's runtime alive after B.
     fn finish_value(
         &self,
         world: oxidepage_bindings::WorldId,
@@ -754,13 +765,7 @@ impl Page {
                 result,
                 exception: None,
             },
-            Err(error) => EvaluationResult {
-                result: RemoteObject::undefined(),
-                exception: Some(ExceptionDetails {
-                    text: error.to_string(),
-                    ..ExceptionDetails::default()
-                }),
-            },
+            Err(error) => failed(error.to_string()),
         }
     }
 
@@ -770,6 +775,9 @@ impl Page {
     /// a *later* task, and simply reading its state here would report `pending`
     /// forever. The `settle` budget bounds it, so a promise that never resolves
     /// is reported as still pending rather than hanging the connection.
+    ///
+    /// What the loop runs may be a navigation, and then the promise has died
+    /// with its window. The world's id does not tell: the next window has it.
     fn settle_promise(
         &self,
         world: oxidepage_bindings::WorldId,
@@ -777,6 +785,7 @@ impl Page {
         options: &EvaluateOptions,
     ) -> EvaluationResult {
         let deadline = std::time::Instant::now() + AWAIT_PROMISE_BUDGET;
+        let context = self.context_of(world);
         while !self.promise_is_settled(world, &promise) {
             // A page that is closing or suspended runs none of its own work, so
             // `settle` returns instantly and this loop would spin at 100% CPU
@@ -792,8 +801,17 @@ impl Page {
                 return self.described(world, &promise, options);
             }
             self.settle(AWAIT_PROMISE_STEP);
+            if self.context_of(world) != context {
+                return failed(CONTEXT_DESTROYED.to_owned());
+            }
         }
         self.describe_settled(world, &promise, options)
+    }
+
+    /// The execution context `world` is now, if it is one.
+    fn context_of(&self, world: oxidepage_bindings::WorldId) -> Option<u64> {
+        let state = self.worlds.get(world)?.state()?;
+        Some(state.context_id)
     }
 
     /// Describes what a **settled** promise settled to.

@@ -508,7 +508,8 @@ pub(crate) fn insert_adjacent_text(
         return Ok(());
     };
     let mut dom = cx.state.dom.borrow_mut();
-    let text = dom.create_text(data.into());
+    let owner = dom.node_document(this);
+    let text = dom.create_text_in(owner, data.into());
     dom.insert_before(parent, text, before)
         .map_err(|e| cx.dom_exception(e))?;
     Ok(())

@@ -123,7 +123,7 @@ impl Page {
     #[must_use]
     pub fn render_pixels(&self, options: &RasterOptions) -> RasterImage {
         let list = self.display_list();
-        let scroll = self.state.layout.borrow().viewport_scroll();
+        let scroll = self.shared.layout.borrow().viewport_scroll();
         render_scrolled(&list, options, scroll)
     }
 
@@ -260,7 +260,7 @@ impl Page {
     pub fn pdf_options_with_css_page(&self, options: &PdfOptions) -> PdfOptions {
         use oxidepage_style::page_rules::{Orientation, PageSize};
 
-        let style = self.state.style.borrow().page_style();
+        let style = self.shared.style.borrow().page_style();
         let mut out = *options;
         if options.prefer_css_page_size {
             match style.size {
@@ -324,7 +324,7 @@ impl Page {
     /// for them and the fallback for a future direct one.
     fn budgeted_page_boundaries(&self, page_height: f32) -> Vec<f32> {
         let _budget = oxidepage_layout::arm_layout_budget(self.layout_budget.get());
-        let layout = self.state.layout.borrow();
+        let layout = self.shared.layout.borrow();
         match oxidepage_layout::catch_layout_abort(|| layout.page_boundaries(page_height)) {
             Ok(boundaries) => boundaries,
             Err(reason) => {
@@ -349,8 +349,8 @@ impl Page {
             subframes: self.build_subframe_lists(options),
             ..options.clone()
         };
-        let dom = self.state.dom.borrow();
-        let engine = self.state.layout.borrow();
+        let dom = self.shared.dom.borrow();
+        let engine = self.shared.layout.borrow();
         build_display_list(&dom, &engine, &options)
     }
 
@@ -464,7 +464,7 @@ impl Page {
             return cached;
         }
         let subframe_key = self.subframe_key();
-        let stamp = self.state.layout.borrow().paint_stamp();
+        let stamp = self.shared.layout.borrow().paint_stamp();
         if self.render.stamp.get() == Some(stamp)
             && self.render.subframe_key.get() == Some(subframe_key)
             && let Some(cached) = self.render.cache.borrow().clone()
@@ -473,8 +473,8 @@ impl Page {
         }
 
         let subframes = self.build_subframe_lists(&PaintOptions::default());
-        let dom = self.state.dom.borrow();
-        let engine = self.state.layout.borrow();
+        let dom = self.shared.dom.borrow();
+        let engine = self.shared.layout.borrow();
 
         let options = PaintOptions {
             subframes,

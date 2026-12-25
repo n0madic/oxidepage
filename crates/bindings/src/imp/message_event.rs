@@ -74,7 +74,7 @@ pub(crate) fn last_event_id(_cx: &BindCx<'_>, this: EventRef) -> Result<String, 
         .unwrap_or_default())
 }
 
-/// The sending context, as a `WindowProxy` minted **in this realm**.
+/// The sending context, as the realm that reads sees it.
 ///
 /// `null` once the sender's context is gone, which is what a receiver holding
 /// the event past a frame's removal sees. When the sender is the reading
@@ -84,7 +84,7 @@ pub(crate) fn last_event_id(_cx: &BindCx<'_>, this: EventRef) -> Result<String, 
 pub(crate) fn source(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
     let source = this.borrow().message.as_ref().and_then(|m| m.source);
     match source {
-        Some(frame) if cx.frame_state(frame).is_some() => cx.new_frame_proxy(frame),
+        Some(frame) if cx.frame_state(frame).is_some() => cx.window_to_js(frame),
         _ => Ok(JsValue::Null),
     }
 }
@@ -148,12 +148,9 @@ fn message_source(
     if value.is_nullish() {
         return Ok(None);
     }
-    if cx.scope.strict_equals(value, &cx.global_value()?) {
-        return Ok(Some(cx.state.frame.frame()));
-    }
-    match cx.this_window_proxy(value).as_deref() {
-        Ok(crate::window_open::WindowProxyData::Frame(frame)) => Ok(Some(*frame)),
-        _ => Err(JsThrow::Type(
+    match cx.frame_of_window(value) {
+        Some(frame) => Ok(Some(frame)),
+        None => Err(JsThrow::Type(
             "initMessageEvent: source is not a window of this page".to_owned(),
         )),
     }

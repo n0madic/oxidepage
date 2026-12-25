@@ -27,5 +27,5 @@ pub(crate) fn related_target(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue,
         UiKind::Focus { related } => Some(related.as_ref().map(crate::events::PinnedNode::id)),
         _ => None,
     })?;
-    cx.opt_node_to_js(related)
+    cx.opt_node_to_js(related.filter(|&node| cx.may_have(node)))
 }

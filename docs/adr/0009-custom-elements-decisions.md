@@ -1,6 +1,6 @@
 # ADR-0009: Autonomous custom elements
 
-- Status: accepted; **D4 superseded by ADR-0021**
+- Status: accepted; **D4 superseded by ADR-0021, D6 by ADR-0053**
 - Date: 2026-07-10
 
 ## Context
@@ -78,7 +78,9 @@ collected.
 **D6 — Reset on navigation.** The realm survives navigation, so
 `PageState::reset_for_navigation` clears the registry (definitions,
 `whenDefined` promises, construction stack), the strong wrapper map, and the
-DOM's defined-names mirror + reaction queue.
+DOM's defined-names mirror + reaction queue. **Superseded by ADR-0053**: a new
+document gets a new realm, with an empty registry. Only `document.open()` still
+clears one.
 
 ## Mechanics
 

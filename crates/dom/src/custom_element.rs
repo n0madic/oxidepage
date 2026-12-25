@@ -48,6 +48,19 @@ pub enum CustomElementReaction {
     },
 }
 
+impl CustomElementReaction {
+    /// The element it is of.
+    #[must_use]
+    pub fn node(&self) -> NodeId {
+        match self {
+            Self::Upgrade(node)
+            | Self::Connected(node)
+            | Self::Disconnected(node)
+            | Self::AttributeChanged { node, .. } => *node,
+        }
+    }
+}
+
 /// Names that match the PotentialCustomElementName grammar but are reserved by
 /// other specifications (SVG/MathML) and are therefore *not* valid custom
 /// element names.

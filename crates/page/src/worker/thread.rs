@@ -123,6 +123,8 @@ fn run_to_exit(link: &PageLink, body: impl FnOnce() -> Result<(), String>) {
             crate::epoch_ms(),
         ))),
     }
+    #[cfg(test)]
+    super::tests::note_runtimes_left();
     link.send_exit();
 }
 
@@ -211,9 +213,10 @@ pub(super) struct Worker {
 }
 
 impl Drop for Worker {
-    /// Lets go of every value while the runtime is alive: QuickJS aborts the
-    /// process over one that outlives it. In a `Drop` so that a worker stopped
-    /// mid-task and one that panics leave the same way as one that is done.
+    /// Lets go of every value: one that is left keeps the whole runtime
+    /// (ADR-0053 D4), on a thread that is about to end. In a `Drop` so that a
+    /// worker stopped mid-task and one that panics leave the same way as one
+    /// that is done.
     fn drop(&mut self) {
         self.hooks.timers.clear();
         self.state.release_js();

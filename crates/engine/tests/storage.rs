@@ -322,11 +322,9 @@ fn a_storage_event_carries_the_writers_url() {
 }
 
 #[test]
-fn a_captured_storage_reference_follows_the_document_across_origins() {
-    // The realm survives a navigation, so a script can hold `localStorage` from
-    // the previous document. If that reference stayed aimed at the old origin's
-    // area, a b-origin document would write a-origin data — and notify
-    // a-origin siblings about it. The handle is re-pointed instead.
+fn a_page_that_moves_to_another_origin_leaves_its_storage_behind() {
+    // A b-origin document must never write a-origin data, or notify a-origin
+    // siblings about it.
     let one_server = spawn_server();
     let other_server = spawn_server();
     let browser = Browser::new(test_options()).unwrap();
@@ -340,9 +338,10 @@ fn a_captured_storage_reference_follows_the_document_across_origins() {
     page.navigate(&other_server.url("/b"), WaitUntil::Load)
         .unwrap()
         .unwrap();
-    // The captured reference now names the *new* origin's area, which is empty.
-    assert_eq!(eval(&page, "String(window.ls.getItem('who'))"), "null");
-    page.eval_to_string("window.ls.setItem('who', 'second')")
+    // The reference went with its window, and the new origin's area is empty.
+    assert_eq!(eval(&page, "typeof window.ls"), "undefined");
+    assert_eq!(eval(&page, "String(localStorage.getItem('who'))"), "null");
+    page.eval_to_string("localStorage.setItem('who', 'second')")
         .unwrap()
         .unwrap();
     assert_eq!(eval(&page, "localStorage.getItem('who')"), "second");

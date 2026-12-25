@@ -101,19 +101,18 @@ fn resize_observer_callback_mutation_converges() {
 fn navigation_resets_the_observer_registry() {
     let page = page();
     page.eval(
-        "window.n = 0;\
-         window.ro = new ResizeObserver(() => window.n++);\
+        "window.ro = new ResizeObserver(() => console.log('resized'));\
          window.ro.observe(document.getElementById('box'));",
     )
     .unwrap();
     page.run_until_stalled();
-    assert_eq!(page.eval_to_string("window.n").unwrap(), "1");
+    assert_eq!(page.drain_console().len(), 1);
 
     page.load_html("<!DOCTYPE html><html><body>second</body></html>")
         .unwrap();
     page.run_until_stalled();
     // The registry was cleared on navigation; the stale observer did not fire.
-    assert_eq!(page.eval_to_string("window.n").unwrap(), "1");
+    assert!(page.drain_console().is_empty());
 }
 
 /// `unobserve`/`disconnect` stop further deliveries.

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use oxidepage_base::{DomException, DomExceptionKind, NodeId};
+use oxidepage_base::{DomException, DomExceptionKind, FrameId, MAIN_FRAME, NO_FRAME, NodeId};
 use oxidepage_dom::{NodeData, NodeKind};
 use oxidepage_js::{HostCall, HostFn, JsObject, JsScope, JsThrow, JsValue, PropertyDef};
 
@@ -22,7 +22,7 @@ use crate::netdata::{
 use crate::state::{
     AbortSignalData, AttrData, GlobalKind, HostData, InterfaceEntry, IntersectionObserverData,
     IoEntryView, JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData,
-    ResizeObserverData, RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldState,
+    ResizeObserverData, RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldId, WorldState,
 };
 use crate::storage::StorageHandle;
 use crate::window_open::WindowProxyData;
@@ -92,6 +92,10 @@ fn native_inner(f: NativeFn, ce: bool) -> HostFn {
             // must be visible to the script that resumes after this call, and
             // to any inline script the call connected.
             crate::sync_named_properties(&cx)?;
+            // The script may be another window's, and have named this one.
+            if cx.state.group.is_shared() {
+                cx.sync_names_of(&cx.asking())?;
+            }
             // "Pop the element queue and invoke its reactions." Gated on
             // `is_ok` like the sibling hooks: a DOM operation validates before
             // it mutates, so a throwing one enqueued nothing — and were that
@@ -253,11 +257,214 @@ impl BindCx<'_> {
         Ok(JsValue::Object(self.scope.global()))
     }
 
+    /// This realm's window as an event target.
+    pub(crate) fn window_key(&self) -> EventTargetKey {
+        EventTargetKey::Window(self.window_frame())
+    }
+
+    /// The browsing context of the window that the member this is for is of.
+    pub(crate) fn window_frame(&self) -> FrameId {
+        if self.window_is_gone() {
+            NO_FRAME
+        } else {
+            self.state.frame.frame()
+        }
+    }
+
+    /// Whether the member this is for is of a window that is gone (ADR-0054
+    /// D5): its `<iframe>` has left the page, or the page has taken the window
+    /// apart since, and the state is that of another which stands in for it.
+    ///
+    /// Reading and making things is all the same then. A member that starts
+    /// something, or changes the window it is of, has to ask this first: there
+    /// is nothing left for it to run in, or it would do so to the other window.
+    pub(crate) fn window_is_gone(&self) -> bool {
+        let frame = self.state.frame.frame();
+        self.scope.stands_in() || (frame != MAIN_FRAME && self.live_frame(frame).is_none())
+    }
+
+    /// What a member throws that has no other answer for a window that is gone.
+    pub(crate) fn gone_throw(&self, member: &str) -> JsThrow {
+        self.dom_throw(
+            DomExceptionKind::InvalidStateError,
+            &format!("{member}: the window it belongs to is gone"),
+        )
+    }
+
+    /// What `f` answers as `member`, a window that shares this one's runtime;
+    /// `None` if it can no longer be entered.
+    pub(crate) fn in_member<T>(
+        &self,
+        member: &Rc<WorldState>,
+        f: impl FnOnce(&BindCx<'_>) -> T,
+    ) -> Option<T> {
+        if member.id == self.state.id {
+            return Some(f(self));
+        }
+        let mut f = Some(f);
+        let mut answer = None;
+        self.state.frame.global.in_world(member.id, |cx| {
+            if let Some(f) = f.take() {
+                answer = Some(f(cx));
+            }
+        });
+        answer
+    }
+
+    /// The window whose document `node` is in, if that is another one and
+    /// shares this one's runtime.
+    pub(crate) fn window_with(&self, node: NodeId) -> Option<Rc<WorldState>> {
+        if !self.state.group.is_shared() {
+            return None;
+        }
+        let frame = self.frame_for(node).frame();
+        (frame != self.state.frame.frame())
+            .then(|| self.state.group.window_of(frame))
+            .flatten()
+    }
+
+    /// The window of `frame` as the script that asks sees it: its own as its
+    /// global object, any other as a `WindowProxy`.
+    ///
+    /// The one asking need not be of this realm. What a window hands to another
+    /// that shares its runtime keeps the members it was made with, and
+    /// `frame.contentDocument.defaultView` has to be the embedder's
+    /// `frame.contentWindow` all the same.
+    pub(crate) fn window_to_js(&self, frame: FrameId) -> Result<JsValue, JsThrow> {
+        self.in_member(&self.asking(), |cx| cx.own_view_of(frame))
+            .unwrap_or_else(|| self.own_view_of(frame))
+    }
+
+    /// The window whose script called the member this is for: another one, when
+    /// that script got the member from a window it shares the runtime with.
+    ///
+    /// Script can hide behind another window by having one of its built-ins
+    /// make the call (see [`JsScope::caller_state`]), but only behind one that
+    /// it could act for anyway, as the two have one origin.
+    pub(crate) fn asking(&self) -> Rc<WorldState> {
+        self.scope
+            .caller_state()
+            .and_then(|state| state.downcast::<WorldState>().ok())
+            .unwrap_or_else(|| Rc::clone(&self.state))
+    }
+
+    /// Brings the names that another window finds elements and frames by up to
+    /// date. It is entered only if they are not.
+    fn sync_names_of(&self, window: &Rc<WorldState>) -> Result<(), JsThrow> {
+        let ids = Some(self.state.dom.borrow().id_version());
+        if window.id == self.state.id
+            || (window.named_props_version.get() == ids
+                && window.frame_props_version.get() == Some(self.frames_version()))
+        {
+            return Ok(());
+        }
+        self.in_member(window, crate::sync_named_properties)
+            .unwrap_or(Ok(()))
+    }
+
+    /// Changes whenever what a window knows of the frames in it may have.
+    pub(crate) fn frames_version(&self) -> u64 {
+        // Neither ever decreases, so neither can hide a change of the other.
+        self.state.dom.borrow().frame_version() + self.state.frame.global.frames_version()
+    }
+
+    /// The global object that `frame` has now, if this realm shares its runtime.
+    pub(crate) fn global_of(&self, frame: FrameId) -> Option<JsValue> {
+        let window = self.state.group.window_of(frame)?;
+        // Its names are brought up to date when its script is entered, or calls
+        // the engine; a reader from outside does neither.
+        self.sync_names_of(&window).ok()?;
+        let js = window.js.borrow();
+        js.as_ref().map(|js| JsValue::Object(js.global.clone()))
+    }
+
+    /// The browsing context whose window, as any realm of this runtime sees it,
+    /// `value` is.
+    pub(crate) fn frame_of_window(&self, value: &JsValue) -> Option<FrameId> {
+        if let Ok(proxy) = self.this_window_proxy(value) {
+            return match &*proxy {
+                WindowProxyData::Frame(frame) => Some(*frame),
+                WindowProxyData::Sibling(_) => None,
+            };
+        }
+        let members = self.state.group.members();
+        let window = members.into_iter().find(|member| {
+            let js = member.js.borrow();
+            js.as_ref().is_some_and(|js| {
+                self.scope
+                    .strict_equals(value, &JsValue::Object(js.global.clone()))
+            })
+        })?;
+        Some(window.frame.frame())
+    }
+
+    /// The world to remember a listener at `target`: this one, unless that is
+    /// another window. A listener of a window must not outlive it, or it would
+    /// hear the frame's next document, which may be of another origin.
+    pub(crate) fn world_listening_at(&self, target: EventTargetKey) -> Rc<WorldState> {
+        match target {
+            EventTargetKey::Window(frame) if frame != self.state.frame.frame() => {
+                self.state.group.window_of(frame)
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| Rc::clone(&self.state))
+    }
+
+    /// The world to keep the event handlers of `target` in. It has but one for
+    /// each type, whichever window's script sets it.
+    pub(crate) fn world_handling_at(&self, target: EventTargetKey) -> Rc<WorldState> {
+        match target {
+            EventTargetKey::Node(node) => self
+                .window_with(node)
+                .unwrap_or_else(|| Rc::clone(&self.state)),
+            target => self.world_listening_at(target),
+        }
+    }
+
+    /// Records that `world` listens for `event_type` at `target`, which is how
+    /// a dispatch from another browsing context finds it.
+    pub(crate) fn note_listening(
+        &self,
+        world: &WorldState,
+        target: EventTargetKey,
+        event_type: &str,
+    ) {
+        if matches!(target, EventTargetKey::Node(_) | EventTargetKey::Window(_)) {
+            self.state.frame.global.note_listening(event_type, world.id);
+        }
+    }
+
+    /// The worlds an event of this type about `home`'s document is offered to:
+    /// `home`'s main one, whose content attributes may handle it, then whichever
+    /// listen for the type somewhere, `home`'s own first (ADR-0033 D6).
+    pub(crate) fn worlds_hearing(&self, home: FrameId, event_type: &str) -> Vec<WorldId> {
+        let home = self
+            .frame_state(home)
+            .unwrap_or_else(|| Rc::clone(&self.state.frame));
+        let mut worlds = vec![home.default_world()];
+        self.state
+            .frame
+            .global
+            .for_each_listening(event_type, |world| {
+                if !worlds.contains(&world) {
+                    worlds.push(world);
+                }
+            });
+        if worlds.len() > 1 {
+            // A frame's worlds are listed in the order they were made.
+            let own = home.world_ids();
+            let position = |world| own.iter().position(|&w| w == world);
+            worlds.sort_by_key(|&world| (position(world).unwrap_or(own.len()), world));
+        }
+        worlds
+    }
+
     /// The state of one of this page's browsing contexts, or `None` once it has
     /// been discarded.
     pub(crate) fn frame_state(
         &self,
-        frame: oxidepage_base::FrameId,
+        frame: FrameId,
     ) -> Option<std::rc::Rc<crate::state::FrameShared>> {
         self.state.frame.global.frame_state(frame)
     }
@@ -267,10 +474,7 @@ impl BindCx<'_> {
     /// `None` as soon as its `<iframe>`, or one around that, has left its
     /// document. The page discards the context as a task (ADR-0035 D5), and
     /// that delay is not for script to see: HTML discards it with the removal.
-    pub(crate) fn live_frame(
-        &self,
-        frame: oxidepage_base::FrameId,
-    ) -> Option<Rc<crate::state::FrameShared>> {
+    pub(crate) fn live_frame(&self, frame: FrameId) -> Option<Rc<crate::state::FrameShared>> {
         let state = self.frame_state(frame)?;
         let dom = self.state.dom.borrow();
         let mut current = Rc::clone(&state);
@@ -286,10 +490,7 @@ impl BindCx<'_> {
 
     /// The contexts nested directly in `frame` that are still part of it, which
     /// is none once it has gone itself.
-    pub(crate) fn live_child_frames(
-        &self,
-        frame: oxidepage_base::FrameId,
-    ) -> Vec<oxidepage_base::FrameId> {
+    pub(crate) fn live_child_frames(&self, frame: FrameId) -> Vec<FrameId> {
         if self.live_frame(frame).is_none() {
             return Vec::new();
         }
@@ -304,8 +505,41 @@ impl BindCx<'_> {
         children
     }
 
+    /// The same, each with the name by which it is found among them, or `""`.
+    ///
+    /// The first of a name has it, and one of another origin only if that is
+    /// what its `<iframe>` calls it: a frame may rename itself to whatever its
+    /// embedder is about to look up. HTML hides every one of another origin.
+    /// Browsers do not, and `frames["name"].postMessage(…)` counts on it.
+    pub(crate) fn named_child_frames(&self, frame: FrameId) -> Vec<(FrameId, String)> {
+        let window = self.frame_state(frame);
+        let mut seen = std::collections::HashSet::new();
+        let children = self.live_child_frames(frame).into_iter();
+        children
+            .map(|child| {
+                let name = self.frame_state(child).and_then(|state| {
+                    let name = state.name();
+                    let shown = seen.insert(name.clone())
+                        && (window.as_ref().is_some_and(|w| w.is_same_origin(&state))
+                            || self.name_given_to(child).as_deref() == Some(&*name));
+                    shown.then_some(name)
+                });
+                (child, name.unwrap_or_default())
+            })
+            .collect()
+    }
+
+    /// The `name` of the `<iframe>` embedding `frame`.
+    fn name_given_to(&self, frame: FrameId) -> Option<String> {
+        let owner = self.frame_owner(frame)?;
+        let dom = self.state.dom.borrow();
+        let element = dom.get(owner)?.as_element()?;
+        let name = element.attr(&oxidepage_dom::node::attr_name("name".into()))?;
+        Some(name.to_string())
+    }
+
     /// The `<iframe>` element embedding `frame`, in its parent's document.
-    pub(crate) fn frame_owner(&self, frame: oxidepage_base::FrameId) -> Option<NodeId> {
+    pub(crate) fn frame_owner(&self, frame: FrameId) -> Option<NodeId> {
         let state = self.frame_state(frame)?;
         let dom = self.state.dom.borrow();
         // The owner is the element whose `contentDocument` points here — the
@@ -314,32 +548,8 @@ impl BindCx<'_> {
     }
 
     /// Whether `other` is same-origin with this realm's own document.
-    ///
-    /// Compared as `(scheme, host, port)` rather than through `Url::origin()`,
-    /// which hands `file:` an opaque origin and would make two files of one
-    /// directory cross-origin — the same reason `pushState` compares by parts
-    /// (ADR-0022 §4). `srcdoc` and `about:blank` frames inherit the embedder's
-    /// URL at load, so by the time this runs their URL already compares right.
     pub(crate) fn same_origin_frame(&self, other: &crate::state::FrameShared) -> bool {
-        self.same_origin_frames(&self.state.frame, other)
-    }
-
-    /// [`Self::same_origin_frame`] for any two of the page's contexts.
-    pub(crate) fn same_origin_frames(
-        &self,
-        one: &crate::state::FrameShared,
-        other: &crate::state::FrameShared,
-    ) -> bool {
-        // A `sandbox` without `allow-same-origin` gives the context an **opaque**
-        // origin, which is same-origin with nothing — not even with itself for
-        // this purpose, and certainly not with its embedder (ADR-0035 D11).
-        if !other.sandbox().same_origin || !one.sandbox().same_origin {
-            return false;
-        }
-        let dom = self.state.dom.borrow();
-        let here = dom.document_url_of(one.document());
-        let there = dom.document_url_of(other.document());
-        crate::imp::htmli_frame_element::same_origin(here, there)
+        self.state.frame.is_same_origin(other)
     }
 
     /// The browsing context `node` belongs to — **this** realm's frame unless
@@ -356,6 +566,21 @@ impl BindCx<'_> {
         document
             .and_then(|doc| self.state.frame.global.frame_of_document(doc))
             .unwrap_or_else(|| std::rc::Rc::clone(&self.state.frame))
+    }
+
+    /// Whether this realm may be given `node`: any but one of a document that
+    /// another origin's window shows.
+    ///
+    /// Every node lives in one arena, whatever page or frame it is of, so no
+    /// wall stands between them but this. A member that means to answer across
+    /// a frame checks the origin itself, and says what the standard says; this
+    /// is for the one that did not think it could.
+    pub(crate) fn may_have(&self, node: NodeId) -> bool {
+        let document = self.state.dom.borrow().containing_document(node);
+        document
+            .filter(|&document| document != self.state.frame.document())
+            .and_then(|document| self.state.frame.global.frame_of_document(document))
+            .is_none_or(|frame| self.same_origin_frame(&frame))
     }
 
     // === JS-side helper access ===
@@ -379,7 +604,7 @@ impl BindCx<'_> {
     /// The trampoline is the one place where the mutating call has returned
     /// (so no `dom` borrow is held) and no further JS has run yet.
     pub(crate) fn queue_mutation_microtask(&self) -> Result<(), JsThrow> {
-        if self.state.mutation_microtask_queued.get() {
+        if self.state.group.mutation_microtask_queued.get() {
             return Ok(());
         }
         if !self.state.dom.borrow().observers().has_pending_records() {
@@ -387,7 +612,7 @@ impl BindCx<'_> {
         }
         let (enqueue, notify) =
             self.with_js(|js| (js.enqueue_microtask.clone(), js.mutation_notify.clone()))?;
-        self.state.mutation_microtask_queued.set(true);
+        self.state.group.mutation_microtask_queued.set(true);
         self.call_helper(&enqueue, &[notify])?;
         Ok(())
     }
@@ -503,6 +728,20 @@ impl BindCx<'_> {
         // used to live in this slot; drop it and mint a fresh wrapper.
         if !cached.is_undefined() && self.payload(&cached) == Some((TAG_NODE, pack_node(id))) {
             return Ok(cached);
+        }
+
+        if !self.may_have(id) {
+            return Err(self.dom_throw(
+                DomExceptionKind::SecurityError,
+                "the node is of a document of another origin",
+            ));
+        }
+        // A node looks like what it is in the window of its document, and it
+        // is that window which sees to it that the wrapper stays.
+        if let Some(window) = self.window_with(id)
+            && let Some(made) = self.in_member(&window, |cx| cx.node_to_js(id))
+        {
+            return made;
         }
 
         // Create a fresh wrapper with the interface prototype for the node's
@@ -823,14 +1062,14 @@ impl BindCx<'_> {
         // harness is left half-initialized, and every later `setup({…})` dies on
         // a null output handler. `this_window` has always applied the same rule.
         if matches!(value, JsValue::Undefined | JsValue::Null) {
-            return Ok(EventTargetKey::Window);
+            return Ok(self.window_key());
         }
         if let Some((TAG_NODE, _)) = self.payload(value) {
             return Ok(EventTargetKey::Node(self.this_node(value)?));
         }
         if let Some((TAG_SLAB, key)) = self.payload(value)
             && matches!(
-                self.state.slab.borrow().get(key),
+                self.state.group.slab.borrow().get(key),
                 Some(HostData::MediaQueryList(_))
             )
         {
@@ -838,7 +1077,7 @@ impl BindCx<'_> {
         }
         if let Some((TAG_SLAB, key)) = self.payload(value)
             && matches!(
-                self.state.slab.borrow().get(key),
+                self.state.group.slab.borrow().get(key),
                 Some(HostData::AbortSignal(_))
             )
         {
@@ -850,7 +1089,7 @@ impl BindCx<'_> {
         // object.
         if let Some((TAG_SLAB, key)) = self.payload(value)
             && matches!(
-                self.state.slab.borrow().get(key),
+                self.state.group.slab.borrow().get(key),
                 Some(
                     HostData::EventTarget(_)
                         | HostData::Xhr(_)
@@ -862,11 +1101,19 @@ impl BindCx<'_> {
         {
             return Ok(EventTargetKey::Host(key));
         }
-        let global = self.with_js(|js| js.global.clone())?;
-        if self.scope.strict_equals(value, &JsValue::Object(global)) {
-            return Ok(EventTargetKey::Window);
+        match self.frame_of_window(value) {
+            Some(frame) if frame == self.state.frame.frame() => Ok(self.window_key()),
+            // Only one that shares the runtime: it is the one to remember the
+            // listeners, so that they end with it.
+            Some(frame)
+                if self.state.group.window_of(frame).is_some()
+                    && self.live_frame(frame).is_some() =>
+            {
+                Ok(EventTargetKey::Window(frame))
+            }
+            _ if self.window_is_gone() => Ok(self.window_key()),
+            _ => Err(JsThrow::Type("receiver is not an EventTarget".into())),
         }
-        Err(JsThrow::Type("receiver is not an EventTarget".into()))
     }
 
     /// `this` as the realm's one Window/global object.
@@ -885,11 +1132,12 @@ impl BindCx<'_> {
         // (`matchMedia(...)`) passes. Any other foreign receiver still fails the
         // brand check.
         if matches!(value, JsValue::Undefined | JsValue::Null) {
-            return Ok(EventTargetKey::Window);
+            return Ok(self.window_key());
         }
-        let global = self.with_js(|js| js.global.clone())?;
-        if self.scope.strict_equals(value, &JsValue::Object(global)) {
-            Ok(EventTargetKey::Window)
+        // By its proxy, too: that is what `frame.contentWindow.matchMedia(…)`
+        // passes.
+        if self.window_is_gone() || self.frame_of_window(value) == Some(self.state.frame.frame()) {
+            Ok(self.window_key())
         } else {
             Err(JsThrow::Type(format!("receiver is not a {expected}")))
         }
@@ -904,7 +1152,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type(format!("receiver is not a {expected}")));
         };
-        let slab = self.state.slab.borrow();
+        let slab = self.state.group.slab.borrow();
         slab.get(key)
             .and_then(f)
             .ok_or_else(|| JsThrow::Type(format!("receiver is not a {expected}")))
@@ -925,7 +1173,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a NodeList".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::Collection(_)) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a NodeList".into())),
         }
@@ -988,9 +1236,10 @@ impl BindCx<'_> {
     }
 
     /// The `location` of a worker; a brand, like [`Self::this_location`].
-    pub(crate) fn this_worker_location(&self, value: &JsValue) -> Result<u64, JsThrow> {
-        self.slab_data(value, "WorkerLocation", |data| {
-            matches!(data, HostData::WorkerLocation).then_some(0)
+    pub(crate) fn this_worker_location(&self, value: &JsValue) -> Result<FrameId, JsThrow> {
+        self.slab_data(value, "WorkerLocation", |data| match data {
+            HostData::WorkerLocation => Some(self.state.frame.frame()),
+            _ => None,
         })
     }
 
@@ -1015,9 +1264,10 @@ impl BindCx<'_> {
         });
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::Worker(Rc::clone(&data)));
+            .insert(self.state.id, HostData::Worker(Rc::clone(&data)));
         data.key.set(key);
         let proto = self.interface_proto("Worker")?;
         let object = JsValue::Object(
@@ -1058,49 +1308,50 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a Performance".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::Performance) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a Performance".into())),
         }
     }
 
-    /// Brand-checks the `location` receiver. A Location has no state of its
-    /// own — it *is* the document URL — so the slab key is only a brand token.
-    pub(crate) fn this_location(&self, value: &JsValue) -> Result<u64, JsThrow> {
-        let Some((TAG_SLAB, key)) = self.payload(value) else {
-            return Err(JsThrow::Type("receiver is not a Location".into()));
-        };
-        match self.state.slab.borrow().get(key) {
-            Some(HostData::Location) => Ok(key),
-            _ => Err(JsThrow::Type("receiver is not a Location".into())),
-        }
+    /// The browsing context that a `location` is of.
+    pub(crate) fn this_location(&self, value: &JsValue) -> Result<FrameId, JsThrow> {
+        self.slab_data(value, "Location", |data| match data {
+            HostData::Location(frame) => Some(*frame),
+            _ => None,
+        })
     }
 
     pub(crate) fn new_location(&self) -> Result<JsValue, JsThrow> {
-        self.new_slab_object("Location", HostData::Location)
+        self.new_slab_object("Location", HostData::Location(self.window_frame()))
     }
 
-    /// Brand-checks the `history` receiver (state lives in
-    /// [`crate::state::WorldState::history`]).
-    pub(crate) fn this_history(&self, value: &JsValue) -> Result<u64, JsThrow> {
-        let Some((TAG_SLAB, key)) = self.payload(value) else {
-            return Err(JsThrow::Type("receiver is not a History".into()));
-        };
-        match self.state.slab.borrow().get(key) {
-            Some(HostData::History) => Ok(key),
-            _ => Err(JsThrow::Type("receiver is not a History".into())),
+    /// Checks that `value` is the `history` of this window (its state lives in
+    /// [`crate::state::FrameShared::history`]). One that is kept from a window
+    /// that is gone throws, as HTML has every member of it do.
+    pub(crate) fn this_history(&self, value: &JsValue) -> Result<FrameId, JsThrow> {
+        let frame = self.slab_data(value, "History", |data| match data {
+            HostData::History(frame) => Some(*frame),
+            _ => None,
+        })?;
+        if frame == self.state.frame.frame() && !self.window_is_gone() {
+            return Ok(frame);
         }
+        Err(self.dom_throw(
+            DomExceptionKind::SecurityError,
+            "History: its document is not the one that its window shows",
+        ))
     }
 
     pub(crate) fn new_history(&self) -> Result<JsValue, JsThrow> {
-        self.new_slab_object("History", HostData::History)
+        self.new_slab_object("History", HostData::History(self.window_frame()))
     }
 
     pub(crate) fn this_performance_timing(&self, value: &JsValue) -> Result<u64, JsThrow> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a PerformanceTiming".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::PerformanceTiming) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a PerformanceTiming".into())),
         }
@@ -1114,7 +1365,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a FontFaceSet".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::FontFaceSet) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a FontFaceSet".into())),
         }
@@ -1133,7 +1384,10 @@ impl BindCx<'_> {
                 "receiver is not a CustomElementRegistry".into(),
             ));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
+            Some(HostData::CustomElementRegistry) if self.window_is_gone() => {
+                Err(self.gone_throw("CustomElementRegistry"))
+            }
             Some(HostData::CustomElementRegistry) => Ok(key),
             _ => Err(JsThrow::Type(
                 "receiver is not a CustomElementRegistry".into(),
@@ -1282,7 +1536,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a PluginArray".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::PluginArray) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a PluginArray".into())),
         }
@@ -1292,7 +1546,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a MimeTypeArray".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::MimeTypeArray) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a MimeTypeArray".into())),
         }
@@ -1395,7 +1649,7 @@ impl BindCx<'_> {
     pub(crate) fn this_xhr_event_target(&self, value: &JsValue) -> Result<EventTargetKey, JsThrow> {
         if let Some((TAG_SLAB, key)) = self.payload(value)
             && matches!(
-                self.state.slab.borrow().get(key),
+                self.state.group.slab.borrow().get(key),
                 Some(HostData::Xhr(_) | HostData::XhrUpload(_))
             )
         {
@@ -1497,9 +1751,10 @@ impl BindCx<'_> {
         let data = Rc::new(FileReaderData::default());
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::FileReader(Rc::clone(&data)));
+            .insert(self.state.id, HostData::FileReader(Rc::clone(&data)));
         let proto = self.interface_proto("FileReader")?;
         let wrapper = JsValue::Object(
             self.scope
@@ -1582,9 +1837,10 @@ impl BindCx<'_> {
     pub(crate) fn new_style_decl(&self, data: StyleDeclData) -> Result<JsValue, JsThrow> {
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::StyleDecl(Rc::new(data)));
+            .insert(self.state.id, HostData::StyleDecl(Rc::new(data)));
         let proto = self.interface_proto("CSSStyleDeclaration")?;
         let target = self
             .scope
@@ -1639,7 +1895,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a DOMParser".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::DomParser) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not a DOMParser".into())),
         }
@@ -1650,7 +1906,7 @@ impl BindCx<'_> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not an XMLSerializer".into()));
         };
-        match self.state.slab.borrow().get(key) {
+        match self.state.group.slab.borrow().get(key) {
             Some(HostData::XmlSerializer) => Ok(key),
             _ => Err(JsThrow::Type("receiver is not an XMLSerializer".into())),
         }
@@ -1784,7 +2040,12 @@ impl BindCx<'_> {
         data: HostData,
         named: bool,
     ) -> Result<JsValue, JsThrow> {
-        let key = self.state.slab.borrow_mut().insert(data);
+        let key = self
+            .state
+            .group
+            .slab
+            .borrow_mut()
+            .insert(self.state.id, data);
         let proto = self.interface_proto(interface)?;
         let target = self
             .scope
@@ -1852,10 +2113,7 @@ impl BindCx<'_> {
     /// and `window.frames[i] === window[i]` has to hold for an index to be
     /// worth anything. Minting a fresh slab object per access made each of
     /// those false. For the realm's own context the one object is its global.
-    pub(crate) fn new_frame_proxy(
-        &self,
-        frame: oxidepage_base::FrameId,
-    ) -> Result<JsValue, JsThrow> {
+    fn own_view_of(&self, frame: FrameId) -> Result<JsValue, JsThrow> {
         if frame == self.state.frame.frame() {
             return self.global_value();
         }
@@ -1898,9 +2156,10 @@ impl BindCx<'_> {
         });
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::MediaQueryList(Rc::clone(&data)));
+            .insert(self.state.id, HostData::MediaQueryList(Rc::clone(&data)));
         data.key.set(Some(key));
         let proto = self.interface_proto("MediaQueryList")?;
         let wrapper = JsValue::Object(
@@ -1922,7 +2181,7 @@ impl BindCx<'_> {
     pub(crate) fn abort_signal_key(&self, value: &JsValue) -> Result<u64, JsThrow> {
         if let Some((TAG_SLAB, key)) = self.payload(value)
             && matches!(
-                self.state.slab.borrow().get(key),
+                self.state.group.slab.borrow().get(key),
                 Some(HostData::AbortSignal(_))
             )
         {
@@ -1934,7 +2193,7 @@ impl BindCx<'_> {
     /// Whether the `AbortSignal` behind `key` has already been aborted.
     pub(crate) fn abort_signal_aborted(&self, key: u64) -> bool {
         matches!(
-            self.state.slab.borrow().get(key),
+            self.state.group.slab.borrow().get(key),
             Some(HostData::AbortSignal(data)) if data.aborted.get()
         )
     }
@@ -1947,9 +2206,10 @@ impl BindCx<'_> {
         });
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::EventTarget(Rc::clone(&data)));
+            .insert(self.state.id, HostData::EventTarget(Rc::clone(&data)));
         let proto = self.interface_proto("EventTarget")?;
         let wrapper = JsValue::Object(
             self.scope
@@ -1970,9 +2230,10 @@ impl BindCx<'_> {
         });
         let signal_key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::AbortSignal(Rc::clone(&data)));
+            .insert(self.state.id, HostData::AbortSignal(Rc::clone(&data)));
         data.key.set(Some(signal_key));
         let signal_proto = self.interface_proto("AbortSignal")?;
         let signal_wrapper = JsValue::Object(
@@ -1983,9 +2244,10 @@ impl BindCx<'_> {
         *data.wrapper.borrow_mut() = Some(signal_wrapper);
         let controller_key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::AbortController(Rc::clone(&data)));
+            .insert(self.state.id, HostData::AbortController(Rc::clone(&data)));
         let controller_proto = self.interface_proto("AbortController")?;
         Ok(JsValue::Object(
             self.scope
@@ -2405,9 +2667,10 @@ impl BindCx<'_> {
         let data = Rc::new(std::cell::RefCell::new(data));
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::Event(Rc::clone(&data)));
+            .insert(self.state.id, HostData::Event(Rc::clone(&data)));
         let proto = self.interface_proto(interface)?;
         let wrapper = self
             .scope
@@ -2458,9 +2721,10 @@ impl BindCx<'_> {
         let iface = data.borrow().iface;
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::Event(Rc::clone(data)));
+            .insert(self.state.id, HostData::Event(Rc::clone(data)));
         let proto = self.interface_proto(iface)?;
         let wrapper = self
             .scope
@@ -2485,9 +2749,10 @@ impl BindCx<'_> {
         );
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::Collection(data));
+            .insert(self.state.id, HostData::Collection(data));
         let proto = self.interface_proto(interface)?;
         let target = self
             .scope
@@ -2501,9 +2766,10 @@ impl BindCx<'_> {
     pub(crate) fn new_mutation_record(&self, view: RecordView) -> Result<JsValue, JsThrow> {
         let key = self
             .state
+            .group
             .slab
             .borrow_mut()
-            .insert(HostData::MutationRecord(Rc::new(view)));
+            .insert(self.state.id, HostData::MutationRecord(Rc::new(view)));
         let proto = self.interface_proto("MutationRecord")?;
         let wrapper = self
             .scope
@@ -2520,22 +2786,19 @@ impl BindCx<'_> {
         member: &'static str,
         make: impl FnOnce(&Self) -> Result<JsValue, JsThrow>,
     ) -> Result<JsValue, JsThrow> {
-        let key = (node.index(), node.generation().get(), member);
-        if let Some(cached) = self.state.same_object.borrow().get(&key) {
-            return Ok(cached.clone());
+        if let Some(cached) = self.state.group.same_object(node, member) {
+            return Ok(cached);
         }
         let value = make(self)?;
         self.state
-            .same_object
-            .borrow_mut()
-            .insert(key, value.clone());
+            .group
+            .keep_same_object(self.state.id, node, member, value.clone());
         Ok(value)
     }
 
     /// The `[SameObject]` value cached for `node`'s `member`, without minting one.
     fn same_object_peek(&self, node: NodeId, member: &'static str) -> Option<JsValue> {
-        let key = (node.index(), node.generation().get(), member);
-        self.state.same_object.borrow().get(&key).cloned()
+        self.state.group.same_object(node, member)
     }
 
     /// Drops the per-index wrapper cache of `sheet`'s `cssRules` list.
@@ -2919,7 +3182,12 @@ impl BindCx<'_> {
         interface: &str,
         data: HostData,
     ) -> Result<JsValue, JsThrow> {
-        let key = self.state.slab.borrow_mut().insert(data);
+        let key = self
+            .state
+            .group
+            .slab
+            .borrow_mut()
+            .insert(self.state.id, data);
         let proto = self.interface_proto(interface)?;
         let wrapper = self
             .scope

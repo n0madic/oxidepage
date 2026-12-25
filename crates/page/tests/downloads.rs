@@ -342,6 +342,38 @@ fn the_download_attribute_forces_a_download_without_a_disposition_header() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// A `blob:` URL is of the origin that minted it, so what a page made itself can
+/// be saved: the commonest use of the attribute.
+#[test]
+fn the_download_attribute_saves_a_blob() {
+    let port = spawn_server();
+    let directory = temp_dir("blob");
+    let page = page_with(Some(directory.clone()));
+    let seen = watch(&page);
+    page.navigate(
+        &format!("http://127.0.0.1:{port}/host.html"),
+        WaitUntil::Load,
+    )
+    .expect("host document");
+    page.eval(
+        "const a = document.body.appendChild(document.createElement('a'));
+         a.href = URL.createObjectURL(new Blob(['made here'], { type: 'text/plain' }));
+         a.download = 'made.txt';
+         a.click();",
+    )
+    .expect("click");
+    page.settle(Duration::from_secs(5));
+
+    let events = seen.borrow().clone();
+    assert_eq!(events.last().unwrap().state, DownloadState::Completed);
+    assert_eq!(
+        std::fs::read_to_string(directory.join("made.txt")).expect("the download"),
+        "made here"
+    );
+    assert_eq!(page.eval_to_string("document.title").unwrap(), "doc");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// The attribute's *value* is the suggested filename, and it is sanitized.
 #[test]
 fn the_download_attribute_names_the_file_and_cannot_escape_the_directory() {

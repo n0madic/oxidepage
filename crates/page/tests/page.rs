@@ -345,15 +345,17 @@ fn invalid_navigator_profiles_fail_page_construction() {
 }
 
 #[test]
-fn navigator_identity_survives_same_realm_navigation() {
+fn the_windows_own_objects_survive_document_open() {
     let page = load_html_page(
         "<script>globalThis.savedNavigator = navigator;
          globalThis.savedScreen = screen; globalThis.savedPerformance = performance;</script>",
         PageOptions::default(),
     )
     .unwrap();
-    page.load_html("<!doctype html><title>second</title>")
+    page.eval("document.open(); document.write('<title>second</title>'); document.close()")
         .unwrap();
+    page.run_until_stalled();
+    assert_eq!(eval_string(&page, "document.title"), "second");
     assert_eq!(
         eval_string(
             &page,
@@ -364,18 +366,19 @@ fn navigator_identity_survives_same_realm_navigation() {
     );
 }
 
-/// Navigation replaces the arena wholesale. Without carrying the generation
-/// high-water mark across, a fresh arena hands out `(k, FIRST_GENERATION)`
-/// again — so a `NodeId` a script saved from the *old* document would still
+/// A replaced document takes the whole arena with it. Without carrying the
+/// generation high-water mark across, a fresh arena hands out
+/// `(k, FIRST_GENERATION)` again — so a `NodeId` that a script saved before
+/// `document.open()`, which keeps the window (ADR-0053), would still
 /// pass its generation check and silently resolve to an *unrelated node of the
 /// new document*: `saved.textContent` would read a stranger, and GC of the old
 /// wrapper would unpin a live node. The old ids must die, not alias.
 ///
 /// The document (slot 0, gen 1) is the deliberate exception: `window.document`
-/// is a non-configurable data property whose wrapper outlives the realm-wide
-/// navigation, so its payload must keep resolving — to the incoming document.
+/// is a non-configurable data property whose wrapper outlives the replacement,
+/// so its payload must keep resolving — to the incoming document.
 #[test]
-fn old_node_ids_go_stale_across_navigation() {
+fn old_node_ids_go_stale_across_document_open() {
     let page = load_html_page(
         "<!doctype html><html><body><p id=old>old</p>\
          <script>globalThis.saved = document.getElementById('old');\
@@ -386,8 +389,12 @@ fn old_node_ids_go_stale_across_navigation() {
     .unwrap();
     assert_eq!(eval_string(&page, "saved.textContent"), "old");
 
-    page.load_html("<!doctype html><html><body><div id=new>new</div></body></html>")
-        .unwrap();
+    page.eval(
+        "document.open(); document.write('<!doctype html><html><body><div id=new>new</div>'); \
+         document.close()",
+    )
+    .unwrap();
+    page.run_until_stalled();
 
     // The new document parsed, and `document` still names it.
     assert_eq!(

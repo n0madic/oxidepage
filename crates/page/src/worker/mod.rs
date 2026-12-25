@@ -729,7 +729,7 @@ impl Page {
         // The page's document must have parsed before its script hears from a
         // worker, for the reason `deliver_messages` gives.
         let may_enter =
-            |frame: FrameId| frame != oxidepage_base::MAIN_FRAME || !self.state.parsing();
+            |frame: FrameId| frame != oxidepage_base::MAIN_FRAME || !self.shared.parsing();
         // A handler may answer a failure with another worker that fails. Those
         // are for the next turn, or this one would never end.
         let newest = WorkerId(table.last_id.get());

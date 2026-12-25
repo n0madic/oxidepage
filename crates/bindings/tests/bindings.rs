@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use oxidepage_base::{RequestId, id::FIRST_GENERATION};
 use oxidepage_bindings::{
-    BindCx, ConsoleLevel, ConsoleMessage, DialogEvent, DialogRequest, DialogResponse, HostHooks,
-    ScriptError, WorldState, install,
+    BindCx, ConsoleLevel, ConsoleMessage, DialogEvent, DialogRequest, DialogResponse,
+    DocumentOrigin, HostHooks, Sandbox, ScriptError, WorldState, install,
 };
 use oxidepage_bindings::{PrivateStorageAreas, SharedStorage, StorageAreaKind};
 use oxidepage_dom::{ParseOptions, parse_document};
@@ -1574,10 +1574,11 @@ fn xhr_with_credentials_defaults_false_and_is_settable() {
 #[test]
 fn document_cookie_round_trips() {
     let h = Harness::new("<html></html>");
+    let url = "http://example.test/";
+    h.state.dom.borrow_mut().set_document_url(url.to_owned());
     h.state
-        .dom
-        .borrow_mut()
-        .set_document_url("http://example.test/".to_owned());
+        .frame
+        .set_document_origin(Sandbox::unrestricted(), DocumentOrigin::of_url(url));
     assert_eq!(h.eval_string("document.cookie"), "");
     h.eval("document.cookie = 'sid=abc'").unwrap();
     h.eval("document.cookie = 'theme=dark'").unwrap();

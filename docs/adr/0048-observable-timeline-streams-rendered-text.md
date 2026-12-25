@@ -34,7 +34,8 @@ Three APIs that pages use as a matter of course were absent.
      world that observes them is due whenever its context's log has moved.
    - A document's observers and entries end with it. The realm survives a
      navigation, so the timeline compares a per-document epoch rather than
-     `navigationStart`, which two quick navigations can share.
+     `navigationStart`, which two quick navigations can share. (**Amended by
+     ADR-0053:** the realm ends too, and the epoch is gone.)
    - `observe({ entryTypes, buffered })` ignores `buffered`. The standard
      throws; no browser does.
 

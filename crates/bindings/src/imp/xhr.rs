@@ -148,6 +148,9 @@ pub(crate) fn open(
     _username: Option<String>,
     _password: Option<String>,
 ) -> Result<(), JsThrow> {
+    if cx.window_is_gone() {
+        return Err(cx.gone_throw("XMLHttpRequest.open"));
+    }
     if !is_valid_header_name(&method) {
         return Err(cx.dom_throw(
             DomExceptionKind::SyntaxError,
@@ -281,6 +284,9 @@ fn document_body(cx: &BindCx<'_>, document: NodeId) -> crate::imp::body::Body {
 }
 
 pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), JsThrow> {
+    if cx.window_is_gone() {
+        return Err(cx.gone_throw("XMLHttpRequest.send"));
+    }
     {
         let x = this.borrow();
         if x.ready_state != OPENED || x.send_flag {

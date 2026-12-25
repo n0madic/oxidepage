@@ -25,7 +25,7 @@ use url::Url;
 
 use crate::cx::BindCx;
 use crate::events::{EventData, EventTargetKey, dispatch_event};
-use crate::state::{NavigationBody, PendingNavigation};
+use crate::state::{FrameShared, NavigationBody, PendingNavigation};
 
 const URLENCODED: &str = "application/x-www-form-urlencoded";
 const MULTIPART: &str = "multipart/form-data";
@@ -68,12 +68,13 @@ pub(crate) fn submit(
         // `onsubmit = e => { e.preventDefault(); validate(); form.submit(); }`,
         // the canonical validate-then-submit idiom, leaving the page looking
         // hung with no warning.
-        if cx.state.frame.firing_submission_events.get() {
+        let frame = cx.frame_for(form);
+        if frame.firing_submission_events.get() {
             return Ok(());
         }
-        cx.state.frame.firing_submission_events.set(true);
+        frame.firing_submission_events.set(true);
         let proceed = fire_submit_event(cx, form, submitter);
-        cx.state.frame.firing_submission_events.set(false);
+        frame.firing_submission_events.set(false);
         if !proceed? {
             return Ok(());
         }
@@ -98,24 +99,26 @@ fn fire_submit_event(
 }
 
 fn submit_inner(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> Result<(), JsThrow> {
-    let plan = match plan_submission(cx, form, submitter) {
+    // The form's own browsing context, whichever window submits it.
+    let frame = cx.frame_for(form);
+    let plan = match plan_submission(cx, &frame, form, submitter) {
         Some(plan) => plan,
         None => return Ok(()),
     };
     let entries = crate::imp::form_data::construct_the_entry_list(cx, form, submitter);
-    let navigation = encode(cx, &plan, entries);
+    let navigation = encode(cx, &frame, &plan, entries);
     // `target` names the context that receives the response — a named frame, an
     // ancestor, or this one (ADR-0035 D10). A name nothing answers to would
     // open a context in a browser; here it falls back to this one, with a
     // warning, rather than silently submitting somewhere else.
-    match crate::window_open::resolve_target(&cx.state.frame, &plan.target) {
+    match crate::window_open::resolve_target(&frame, &plan.target) {
         Some(context) => context.request_navigation(navigation),
         None => {
             cx.warn(&format!(
                 "form submission: target=`{}` names no browsing context; submitting in place",
                 plan.target
             ));
-            cx.state.request_navigation(navigation);
+            frame.request_navigation(navigation);
         }
     }
     Ok(())
@@ -133,7 +136,12 @@ struct Plan {
     target: String,
 }
 
-fn plan_submission(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> Option<Plan> {
+fn plan_submission(
+    cx: &BindCx<'_>,
+    frame: &FrameShared,
+    form: NodeId,
+    submitter: Option<NodeId>,
+) -> Option<Plan> {
     let (raw_action, raw_method, raw_enctype, document_url) = {
         let dom = cx.state.dom.borrow();
         let overridden = |form_attr: &str, own_attr: &str| {
@@ -149,7 +157,7 @@ fn plan_submission(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> 
             // URL, and a relative one resolves against it. `dom.document_url()`
             // is the top-level document's, so a form inside a frame submitted
             // to the embedder's URL (ADR-0035 D1).
-            dom.document_url_of(cx.state.frame.document()).to_owned(),
+            dom.document_url_of(frame.document()).to_owned(),
         )
     };
     // `target`/`formtarget`: which browsing context receives the response.
@@ -210,6 +218,7 @@ fn plan_submission(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> 
 /// action URL's query, a POST carries a body.
 fn encode(
     cx: &BindCx<'_>,
+    frame: &FrameShared,
     plan: &Plan,
     entries: Vec<(String, crate::netdata::FormDataValue)>,
 ) -> PendingNavigation {
@@ -258,7 +267,7 @@ fn encode(
             download: None,
             // The document the form is in; a `target="side"` submission is
             // queued on another context and must not borrow its referrer.
-            initiator: Some(cx.state.frame.initiator()),
+            initiator: Some(frame.initiator()),
         };
     }
 
@@ -298,7 +307,7 @@ fn encode(
         }),
         reload: false,
         download: None,
-        initiator: Some(cx.state.frame.initiator()),
+        initiator: Some(frame.initiator()),
     }
 }
 

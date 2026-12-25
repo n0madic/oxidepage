@@ -54,6 +54,13 @@ way to a value the reader assigns, on the reader's proxy alone.
 A frame's globals (`contentWindow.eval`, `contentWindow.Array`,
 `contentWindow.myVar`) are still unreachable.
 
+**Amended (2026-12-25, ADR-0054).** They are not: the first row of the table is
+the frame's window itself now, and a value that is assigned to one of its members
+is assigned for everybody. The other rows are unchanged, but for two things that
+HTML asks for: listing the keys of another origin's window throws nothing, and
+its prototype is `null`. A child frame of another origin does answer to a name,
+if its `<iframe>` gives it that name (ADR-0054 D4).
+
 ### D2. Removing an `<iframe>` discards its window at once, for script
 
 `contentWindow`, `contentDocument`, `closed`, `length` and indexed access look at

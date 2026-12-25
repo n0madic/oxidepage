@@ -1,18 +1,24 @@
 //! QuickJS-NG backend for the [`JsEngine`] traits, via `rquickjs`.
 //!
+//! Realms of one runtime ([`QuickJsRealm::new_sibling`]) share a [`Heap`]: the
+//! objects, the job queue, the stack budget (ADR-0054). A realm with a heap to
+//! itself is the ordinary case of that.
+//!
 //! Lifetime rules this module upholds:
 //!
-//! - `rquickjs::Context::with` must not be entered re-entrantly (the runtime
-//!   lock is a `RefCell`). Host callbacks therefore never touch the realm
-//!   handle; they operate through the [`QuickScope`] built from the `Ctx`
-//!   the engine passed them.
+//! - `rquickjs::Context::with` cannot be entered twice on one runtime (its lock
+//!   is a `RefCell`). [`JsRealm::with_scope`] therefore takes the lock only for
+//!   the outermost scope of a heap; the ones inside it, a sibling's included,
+//!   run under the lock that is already held ([`RealmInner::enter_nested`]).
 //! - Every [`Persistent`] engine reference must be dropped before the
-//!   [`Runtime`]. `RealmInner`'s field order guarantees that for the helper
-//!   functions and the host state; embedders uphold it for their own state
-//!   by dropping it before the realm (see `JsObject` docs).
-//! - Host functions capture only a `Weak` realm reference: JS objects
-//!   holding strong references back to the realm would keep the runtime
-//!   alive forever.
+//!   [`Runtime`], or the engine aborts the process. The field order of
+//!   `RealmInner` and `Heap` guarantees that for what they hold, and what is
+//!   handed out holds the runtime itself ([`Held`]).
+//! - Host functions capture only `Weak` references: a JS object that owned a
+//!   realm of its own runtime would keep the runtime alive forever. The same
+//!   goes for anything an embedder's [`HostFn`] captures.
+//! - The engine keeps pointers to a context that it does not count, so a
+//!   context is freed only when none can be left ([`Gone`]).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -50,6 +56,62 @@ impl JsEngine for QuickJsEngine {
     }
 }
 
+thread_local! {
+    static LIVE_RUNTIMES: Cell<usize> = const { Cell::new(0) };
+    static LIVE_REALMS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many engine runtimes this thread has: one for every realm that is not a
+/// sibling, and one for every realm that is gone while Rust still holds a value
+/// of it. For tests, which find a forgotten value with it.
+#[doc(hidden)]
+#[must_use]
+pub fn live_runtimes() -> usize {
+    LIVE_RUNTIMES.get()
+}
+
+/// How many realms this thread has, with those that are gone while script still
+/// refers to them, or may. For tests, which find a window that is never freed
+/// with it.
+#[doc(hidden)]
+#[must_use]
+pub fn live_realms() -> usize {
+    LIVE_REALMS.get()
+}
+
+/// A runtime, counted for [`live_runtimes`].
+struct CountedRuntime(Runtime);
+
+impl CountedRuntime {
+    fn new(rt: Runtime) -> Rc<Self> {
+        LIVE_RUNTIMES.set(LIVE_RUNTIMES.get() + 1);
+        Rc::new(Self(rt))
+    }
+}
+
+impl std::ops::Deref for CountedRuntime {
+    type Target = Runtime;
+
+    fn deref(&self) -> &Runtime {
+        &self.0
+    }
+}
+
+impl Drop for CountedRuntime {
+    fn drop(&mut self) {
+        // The thread may be on its way out, with its locals gone.
+        let _ = LIVE_RUNTIMES.try_with(|live| live.set(live.get() - 1));
+    }
+}
+
+/// What a [`JsObject`] is made of. It holds the runtime, so that one an
+/// embedder forgot costs the memory until it is dropped, and not the process.
+struct Held {
+    /// Above the runtime, which it must be dropped before.
+    value: Persistent<Value<'static>>,
+    _rt: Rc<CountedRuntime>,
+}
+
 /// Queue of `(tag, data)` payloads of garbage-collected host objects.
 type FinalizedQueue = Rc<RefCell<Vec<(u32, u64)>>>;
 
@@ -58,20 +120,288 @@ type FinalizedQueue = Rc<RefCell<Vec<(u32, u64)>>>;
 struct Helpers {
     define_property: Persistent<Function<'static>>,
     strict_equals: Persistent<Function<'static>>,
+    /// `(ref) => value | undefined`, for a `WeakRef`.
+    deref: Persistent<Function<'static>>,
 }
 
-struct RealmInner {
-    // Drop order matters: `state` and `helpers` hold `Persistent` references
-    // and must drop before `context`/`rt`; `fin` must outlive `rt` because
-    // the runtime's final GC pushes into it.
-    state: RefCell<Option<Rc<dyn Any>>>,
-    helpers: RefCell<Option<Helpers>>,
-    context: Context,
-    rt: Runtime,
+/// Runs in every realm before anything else does. Returns `[defineProperty,
+/// strictEquals, deref, root, ref]`, the last two being the halves of
+/// [`Gone`].
+///
+/// The engine's `FinalizationRegistry` remembers the context it was made in
+/// without counting it, and queues its jobs there. Script can cut every other
+/// tie between the two, so the callback the engine is given is always a
+/// function of that same realm: it holds the context, and dies with it.
+const PRELUDE: &str = r#"(() => {
+    const { defineProperty, setPrototypeOf } = Object;
+    const { apply, construct } = Reflect;
+    const { deref } = WeakRef.prototype;
+    const Native = FinalizationRegistry;
+    const { prototype } = Native;
+    const NotCallable = TypeError;
+    const Registry = function FinalizationRegistry(cleanupCallback) {
+        if (new.target === undefined) throw new NotCallable("constructor requires 'new'");
+        if (typeof cleanupCallback !== "function") throw new NotCallable("not a function");
+        return construct(Native, [(held) => { apply(cleanupCallback, undefined, [held]); }], new.target);
+    };
+    defineProperty(Registry, "prototype", { value: prototype, writable: false });
+    defineProperty(prototype, "constructor", { value: Registry });
+    defineProperty(globalThis, "FinalizationRegistry", { value: Registry });
+    const root = Function.prototype;
+    return [
+        defineProperty,
+        (a, b) => a === b,
+        (ref) => apply(deref, ref, []),
+        root,
+        setPrototypeOf(new WeakRef(root), null),
+    ];
+})()"#;
+
+/// What keeps the context of a realm alive after the realm itself has gone.
+///
+/// Script may still hold functions of that context, so it cannot simply be
+/// freed; and the engine must not be left to free it whenever it likes, because
+/// a queued job names its context without counting it (`JSJobEntry::ctx`).
+/// Freed under a queued job, the context is read after it is gone.
+///
+/// So it is held here, and let go only by [`Heap::collect`], which runs while
+/// no job is queued.
+struct Gone {
+    /// The context's own `Function.prototype`. The two hold each other for as
+    /// long as either lives, whatever script does to the object.
+    _root: Persistent<Value<'static>>,
+    /// A `WeakRef` to it, which itself refers to nothing. (The reference to
+    /// *it* holds a context, as every one that Rust has does.)
+    weak: Persistent<Value<'static>>,
+    _counted: CountedRealm,
+}
+
+/// A realm's context, counted for [`live_realms`].
+struct CountedRealm;
+
+impl CountedRealm {
+    fn new() -> Self {
+        LIVE_REALMS.set(LIVE_REALMS.get() + 1);
+        Self
+    }
+}
+
+impl Drop for CountedRealm {
+    fn drop(&mut self) {
+        let _ = LIVE_REALMS.try_with(|live| live.set(live.get() - 1));
+    }
+}
+
+/// The part of the engine that every realm of one runtime shares: the objects,
+/// the job queue, the stack budget and the finalization queue.
+struct Heap {
+    /// The contexts of realms that are gone, which script may still refer to.
+    gone: RefCell<Vec<Gone>>,
+    /// How many of them no collection has looked at.
+    unexamined: Cell<usize>,
+    /// Set while the engine must not be interrupted, whatever the embedder's
+    /// callback says.
+    uninterrupted: Rc<Cell<bool>>,
+    /// Below `gone`, whose references must be dropped first.
+    rt: Rc<CountedRuntime>,
     fin: FinalizedQueue,
-    /// The engine's class id for host objects, once this realm has made one
+    /// The engine's class id for host objects, once a realm has made one
     /// (`0`, which names no class, until then). See `as_host_object`.
     host_class: Cell<u32>,
+    /// Whether the runtime has been told of [`SourceLoader`], and of the
+    /// rejection tracker. Each serves every realm, and telling it takes the
+    /// lock that a running scope holds, so it is done for the first one only.
+    loads_modules: Cell<bool>,
+    tracks_rejections: Cell<bool>,
+    /// The realms whose scopes are on the stack, innermost last.
+    entered: RefCell<Vec<Rc<RealmInner>>>,
+    /// Oldest first. A realm that is gone is skipped, and forgotten when the
+    /// next one is made.
+    realms: RefCell<Vec<Weak<RealmInner>>>,
+}
+
+impl Heap {
+    /// The live realm whose context is `ctx`.
+    fn realm_of(&self, ctx: &Ctx<'_>) -> Option<Rc<RealmInner>> {
+        let raw = ctx.as_raw();
+        self.realms
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|realm| realm.context.as_raw() == raw)
+    }
+
+    /// The realm that stands in for one that is gone: that of the caller, or
+    /// the one whose scope is running when the caller's is gone too.
+    fn stand_in(&self, caller: &Ctx<'_>) -> Option<Rc<RealmInner>> {
+        self.realm_of(caller)
+            .or_else(|| self.entered.borrow().last().cloned())
+    }
+
+    fn enter(&self, realm: &Rc<RealmInner>) -> Entered<'_> {
+        let mut entered = self.entered.borrow_mut();
+        if entered.is_empty() {
+            anchor_stack(&realm.context);
+        }
+        entered.push(Rc::clone(realm));
+        Entered(self)
+    }
+
+    fn is_entered(&self) -> bool {
+        !self.entered.borrow().is_empty()
+    }
+
+    /// A full garbage collection, which also frees the contexts of gone realms
+    /// that nothing refers to any more, if it may.
+    ///
+    /// It may when no job is queued and no scope is running. `realm` is any
+    /// live realm of this heap.
+    fn collect(&self, realm: &Rc<RealmInner>) {
+        if self.is_entered() || self.rt.is_job_pending() || self.gone.borrow().is_empty() {
+            self.rt.run_gc();
+            return;
+        }
+        let gone = self.gone.take();
+        self.unexamined.set(0);
+        // Read through `realm`'s context, the weak references hold none of
+        // those in question. Without its root either, a context that script
+        // does not refer to is garbage.
+        let weak = self.read_weak(realm, |ctx, _| {
+            let rehomed = gone.into_iter().map(|gone| {
+                let weak = rehome(ctx, gone.weak.restore(ctx)?);
+                Ok((Persistent::save(ctx, weak), gone._counted))
+            });
+            rehomed.collect::<rquickjs::Result<Vec<_>>>()
+        });
+        self.rt.run_gc();
+        // The others must be held again before script gets to run.
+        let kept = self.read_weak(realm, |ctx, deref| {
+            let mut kept = Vec::new();
+            for (weak, _counted) in weak {
+                let root: Value<'_> = deref.call((weak.clone().restore(ctx)?,))?;
+                if !root.is_undefined() {
+                    let _root = Persistent::save(ctx, rehome(ctx, root));
+                    kept.push(Gone {
+                        _root,
+                        weak,
+                        _counted,
+                    });
+                }
+            }
+            Ok(kept)
+        });
+        *self.gone.borrow_mut() = kept;
+    }
+
+    /// Runs `f` with `realm`'s context and its function that reads a weak
+    /// reference. That allocates nothing and runs no script, so all that could
+    /// stop it is the interrupt.
+    fn read_weak<T>(
+        &self,
+        realm: &Rc<RealmInner>,
+        f: impl for<'js> FnOnce(&Ctx<'js>, Function<'js>) -> rquickjs::Result<T>,
+    ) -> T {
+        self.uninterrupted.set(true);
+        let entered = self.enter(realm);
+        let read = realm
+            .context
+            .with(|ctx| f(&ctx, realm.helpers.deref.clone().restore(&ctx)?));
+        drop(entered);
+        self.uninterrupted.set(false);
+        // Going on without knowing which contexts are alive is not an option.
+        read.expect("a weak reference can always be read")
+    }
+}
+
+/// `value` as one of `ctx`, whichever realm of the runtime it came from. A
+/// reference that Rust has holds the context it was made with, so one that is
+/// kept should be of the realm that keeps it.
+#[allow(unsafe_code)]
+fn rehome<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Value<'js> {
+    if value.ctx().as_raw() == ctx.as_raw() {
+        return value;
+    }
+    // SAFETY: a value belongs to the runtime, which both contexts share.
+    // `from_raw` takes over the reference made for it here.
+    unsafe {
+        let raw = qjs::JS_DupValue(ctx.as_raw().as_ptr(), value.as_raw());
+        Value::from_raw(ctx.clone(), raw)
+    }
+}
+
+/// Clears the entry even if the scope unwinds.
+struct Entered<'a>(&'a Heap);
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        let left = self.0.entered.borrow_mut().pop();
+        // Outside the borrow: it may be the last reference to the realm.
+        drop(left);
+    }
+}
+
+/// Re-anchors a runtime's native-stack budget at the current stack depth.
+///
+/// QuickJS records a runtime's stack ceiling **once, in `JS_NewRuntime`**, and
+/// rquickjs's own `RawRuntime::update_stack_top` compiles to nothing without
+/// the `parallel` feature — so `Context::with`'s call to it is a no-op for us.
+/// A realm therefore measures `max_stack_size` from wherever its runtime
+/// happened to be *created*, giving one created deep in the page thread's stack
+/// an effective budget of `max_stack_size + (creation_depth - entry_depth)`:
+/// unbounded, and anchored to the wrong frame. A world is routinely created
+/// deep (inside an embedder job, or from another world's host callback), so
+/// this is load-bearing rather than theoretical — measured at 1.53x the
+/// intended budget for a realm created 512 KiB down.
+///
+/// Done where the outermost scope of a heap is entered, which makes the budget
+/// exactly `max_stack_size` from there: that is what lets N nested runtimes be
+/// bounded against one thread stack. The scopes inside it share the budget, a
+/// sibling's too, or two realms calling each other would get a new one with
+/// every call. Nothing needs restoring on exit.
+#[allow(unsafe_code)]
+fn anchor_stack(context: &Context) {
+    // SAFETY: `get_runtime_ptr` returns the context's live runtime, which the
+    // context keeps alive for the call.
+    unsafe { qjs::JS_UpdateStackTop(context.get_runtime_ptr()) }
+}
+
+type RejectionTracker = Rc<dyn Fn(JsError, bool)>;
+
+struct RealmInner {
+    // Drop order matters: `state`, `helpers` and `kept` hold `Persistent`
+    // references and must drop before `context` and `heap`.
+    state: RefCell<Option<Rc<dyn Any>>>,
+    helpers: Helpers,
+    /// Passed on to the heap when the realm goes.
+    kept: Cell<Option<Gone>>,
+    modules: RefCell<Option<Rc<dyn ModuleSource>>>,
+    rejections: RefCell<Option<RejectionTracker>>,
+    context: Context,
+    heap: Rc<Heap>,
+}
+
+impl Drop for RealmInner {
+    fn drop(&mut self) {
+        // Before the context is let go of below.
+        self.heap.gone.borrow_mut().extend(self.kept.take());
+        self.heap.unexamined.set(self.heap.unexamined.get() + 1);
+    }
+}
+
+impl RealmInner {
+    /// This realm's context, for as long as the runtime stays entered.
+    ///
+    /// # Safety
+    ///
+    /// A scope of this runtime must be on the stack for all of `'js`: that is
+    /// what holds the lock the engine is used under.
+    #[allow(unsafe_code)]
+    unsafe fn enter_nested<'js>(&self) -> Ctx<'js> {
+        assert!(self.heap.is_entered(), "the runtime is not entered");
+        // SAFETY: the context is alive, as `self` owns it, and the caller
+        // vouches for the lock.
+        unsafe { Ctx::from_raw(self.context.as_raw()) }
+    }
 }
 
 /// A QuickJS realm.
@@ -158,56 +488,138 @@ impl QuickJsRealm {
             rt.set_gc_threshold(threshold);
         }
         let context = Context::full(&rt).map_err(|e| JsError::Engine(e.to_string()))?;
-        Ok(Self {
-            inner: Rc::new(RealmInner {
-                state: RefCell::new(None),
-                helpers: RefCell::new(None),
-                context,
-                rt,
-                fin: Rc::new(RefCell::new(Vec::new())),
-                host_class: Cell::new(0),
-            }),
-        })
+        let (helpers, kept) = context.with(|ctx| run_prelude(&ctx))?;
+        let heap = Rc::new(Heap {
+            gone: RefCell::new(Vec::new()),
+            unexamined: Cell::new(0),
+            uninterrupted: Rc::new(Cell::new(false)),
+            rt: CountedRuntime::new(rt),
+            fin: Rc::new(RefCell::new(Vec::new())),
+            host_class: Cell::new(0),
+            loads_modules: Cell::new(false),
+            tracks_rejections: Cell::new(false),
+            entered: RefCell::new(Vec::new()),
+            realms: RefCell::new(Vec::new()),
+        });
+        Ok(Self::register(context, heap, helpers, kept))
+    }
+
+    fn register(context: Context, heap: Rc<Heap>, helpers: Helpers, kept: Gone) -> Self {
+        let inner = Rc::new(RealmInner {
+            state: RefCell::new(None),
+            helpers,
+            kept: Cell::new(Some(kept)),
+            modules: RefCell::new(None),
+            rejections: RefCell::new(None),
+            context,
+            heap: Rc::clone(&heap),
+        });
+        let mut realms = heap.realms.borrow_mut();
+        realms.retain(|realm| realm.strong_count() > 0);
+        realms.push(Rc::downgrade(&inner));
+        drop(realms);
+        Self { inner }
+    }
+
+    /// Another realm on this one's runtime: a global object and intrinsics of
+    /// its own, whose values this realm can use directly.
+    ///
+    /// The two are equals, and either may go first. They share the limits this
+    /// realm was made with, the job queue and [`JsRealm::take_finalized`]. It
+    /// may be called while a scope of either is running.
+    ///
+    /// Nothing that a value of this runtime owns — what a [`HostFn`] captures,
+    /// above all — may own a realm of the same runtime, or neither is ever
+    /// freed.
+    #[allow(unsafe_code)]
+    pub fn new_sibling(&self) -> Result<Self, JsError> {
+        let heap = Rc::clone(&self.inner.heap);
+        let nested = heap.is_entered();
+        // The new context runs the prelude under this realm's name: until it
+        // is done, the new realm does not exist.
+        let _entered = heap.enter(&self.inner);
+        // SAFETY: the runtime is alive, and this is the thread it lives on.
+        // `Context::full` would do the same under the runtime's lock, which the
+        // scope that is asking for the realm may already hold. The new context
+        // has the one reference that `Context::from_raw` takes over.
+        let context = unsafe {
+            let raw = qjs::JS_NewContext(self.inner.context.get_runtime_ptr());
+            let raw = std::ptr::NonNull::new(raw)
+                .ok_or_else(|| JsError::Engine(rquickjs::Error::Allocation.to_string()))?;
+            Context::from_raw(raw, heap.rt.0.clone())
+        };
+        let (helpers, kept) = if nested {
+            // SAFETY: the context is alive, and a scope of this runtime is on
+            // the stack below this call, holding the lock.
+            run_prelude(&unsafe { Ctx::from_raw(context.as_raw()) })?
+        } else {
+            context.with(|ctx| run_prelude(&ctx))?
+        };
+        Ok(Self::register(context, Rc::clone(&heap), helpers, kept))
     }
 }
 
-impl QuickJsRealm {
-    /// Re-anchors this realm's native-stack budget at the current stack depth.
-    ///
-    /// QuickJS records a runtime's stack ceiling **once, in `JS_NewRuntime`**,
-    /// and rquickjs's own `RawRuntime::update_stack_top` compiles to nothing
-    /// without the `parallel` feature — so `Context::with`'s call to it is a
-    /// no-op for us. A realm therefore measures `max_stack_size` from wherever
-    /// it happened to be *created*,
-    /// giving a realm created deep in the page thread's stack an effective
-    /// budget of `max_stack_size + (creation_depth - entry_depth)`: unbounded,
-    /// and anchored to the wrong frame. With one runtime per world a world is
-    /// routinely created deep (inside an embedder job, or from another world's
-    /// host callback), so this is load-bearing rather than theoretical —
-    /// measured at 1.53x the intended budget for a realm created 512 KiB down.
-    ///
-    /// Re-anchoring on entry makes each world's budget exactly
-    /// `max_stack_size` from its own entry point, which is what lets N nested
-    /// worlds be bounded against one thread stack. Nothing needs restoring on
-    /// exit: entering a runtime already on the stack is refused a layer up, so
-    /// every entry is the outermost one for its own runtime.
-    #[allow(unsafe_code)]
-    fn anchor_stack(&self) {
-        // SAFETY: `get_runtime_ptr` returns this realm's live runtime, which
-        // `RealmInner` owns and keeps alive for the call.
-        unsafe { qjs::JS_UpdateStackTop(self.inner.context.get_runtime_ptr()) }
-    }
+fn run_prelude(ctx: &Ctx<'_>) -> Result<(Helpers, Gone), JsError> {
+    let mut opts = EvalOptions::default();
+    opts.filename = Some("<prelude>".to_owned());
+    let parts = ctx
+        .eval_with_options::<Array<'_>, _>(PRELUDE, opts)
+        .map_err(|e| match e {
+            rquickjs::Error::Exception => {
+                let (_, message, _) = split_exception(&ctx.catch());
+                JsError::Engine(format!("cannot set up a realm: {message}"))
+            }
+            e => JsError::Engine(e.to_string()),
+        })?;
+    let value = |index| {
+        parts
+            .get::<Value<'_>>(index)
+            .map(|value| Persistent::save(ctx, value))
+            .map_err(|e| JsError::Engine(e.to_string()))
+    };
+    let function = |index| {
+        parts
+            .get::<Function<'_>>(index)
+            .map(|function| Persistent::save(ctx, function))
+            .map_err(|e| JsError::Engine(e.to_string()))
+    };
+    Ok((
+        Helpers {
+            define_property: function(0)?,
+            strict_equals: function(1)?,
+            deref: function(2)?,
+        },
+        Gone {
+            _root: value(3)?,
+            weak: value(4)?,
+            _counted: CountedRealm::new(),
+        },
+    ))
 }
 
 impl JsRealm for QuickJsRealm {
+    #[allow(unsafe_code)]
     fn with_scope<T>(&self, f: impl FnOnce(&dyn JsScope) -> T) -> T {
-        self.anchor_stack();
-        self.inner.context.with(|ctx| {
-            let scope = QuickScope {
+        let nested = self.inner.heap.is_entered();
+        let _entered = self.inner.heap.enter(&self.inner);
+        if nested {
+            // SAFETY: a scope of this runtime is on the stack below this call,
+            // and `f` cannot keep anything of the scope it is given.
+            let ctx = unsafe { self.inner.enter_nested() };
+            return f(&QuickScope {
                 ctx,
                 inner: Rc::clone(&self.inner),
-            };
-            f(&scope)
+                caller: None,
+                stands_in: false,
+            });
+        }
+        self.inner.context.with(|ctx| {
+            f(&QuickScope {
+                ctx,
+                inner: Rc::clone(&self.inner),
+                caller: None,
+                stands_in: false,
+            })
         })
     }
 
@@ -220,9 +632,15 @@ impl JsRealm for QuickJsRealm {
     }
 
     fn set_module_loader(&self, source: Rc<dyn ModuleSource>) {
+        *self.inner.modules.borrow_mut() = Some(source);
+        if self.inner.heap.loads_modules.replace(true) {
+            return;
+        }
+        let heap = Rc::downgrade(&self.inner.heap);
         self.inner
+            .heap
             .rt
-            .set_loader(SourceResolver(Rc::clone(&source)), SourceLoader(source));
+            .set_loader(SourceResolver(heap.clone()), SourceLoader(heap));
     }
 
     fn pump_jobs(&self) -> Vec<JsError> {
@@ -230,54 +648,67 @@ impl JsRealm for QuickJsRealm {
     }
 
     fn has_pending_jobs(&self) -> bool {
-        self.inner.rt.is_job_pending()
+        self.inner.heap.rt.is_job_pending()
     }
 
     fn run_gc(&self) {
-        self.inner.rt.run_gc();
+        self.inner.heap.collect(&self.inner);
+    }
+
+    fn unexamined_realms(&self) -> usize {
+        self.inner.heap.unexamined.get()
     }
 
     fn take_finalized(&self) -> Vec<(u32, u64)> {
-        std::mem::take(&mut *self.inner.fin.borrow_mut())
+        std::mem::take(&mut *self.inner.heap.fin.borrow_mut())
     }
 
     fn set_interrupt(&self, callback: Option<Box<dyn FnMut() -> bool>>) {
-        self.inner.rt.set_interrupt_handler(callback);
+        let uninterrupted = Rc::clone(&self.inner.heap.uninterrupted);
+        self.inner.heap.rt.set_interrupt_handler(callback.map(
+            |mut callback| -> Box<dyn FnMut() -> bool> {
+                Box::new(move || !uninterrupted.get() && callback())
+            },
+        ));
     }
 
     fn set_rejection_tracker(&self, callback: Option<Box<dyn Fn(JsError, bool)>>) {
-        match callback {
-            Some(callback) => self
-                .inner
-                .rt
-                .set_host_promise_rejection_tracker(Some(Box::new(
-                    move |_ctx, _promise, reason, is_handled| {
-                        // No `value`: the tracker must not capture the realm
-                        // (the runtime owns this closure, so a strong
-                        // reference back would be a cycle), and importing the
-                        // reason needs a scope built from it.
-                        let (name, message, stack) = split_exception(&reason);
-                        callback(
-                            JsError::Exception {
-                                name,
-                                message,
-                                stack,
-                                value: None,
-                            },
-                            is_handled,
-                        );
-                    },
-                ))),
-            None => self.inner.rt.set_host_promise_rejection_tracker(None),
+        *self.inner.rejections.borrow_mut() = callback.map(Rc::from);
+        if self.inner.heap.tracks_rejections.replace(true) {
+            return;
         }
+        let heap = Rc::downgrade(&self.inner.heap);
+        self.inner
+            .heap
+            .rt
+            .set_host_promise_rejection_tracker(Some(Box::new(
+                move |ctx, _promise, reason, is_handled| {
+                    let Some(realm) = heap.upgrade().and_then(|heap| heap.stand_in(&ctx)) else {
+                        return;
+                    };
+                    let Some(callback) = realm.rejections.borrow().clone() else {
+                        return;
+                    };
+                    let (name, message, stack) = split_exception(&reason);
+                    callback(
+                        JsError::Exception {
+                            name,
+                            message,
+                            stack,
+                            value: None,
+                        },
+                        is_handled,
+                    );
+                },
+            )));
     }
 
     fn set_memory_limit(&self, bytes: usize) {
-        self.inner.rt.set_memory_limit(bytes);
+        self.inner.heap.rt.set_memory_limit(bytes);
     }
 
     fn memory_used(&self) -> i64 {
-        self.inner.rt.memory_usage().memory_used_size
+        self.inner.heap.rt.memory_usage().memory_used_size
     }
 }
 
@@ -326,6 +757,10 @@ impl<'js> JsClass<'js> for HostObject {
 pub struct QuickScope<'js> {
     ctx: Ctx<'js>,
     inner: Rc<RealmInner>,
+    /// The context a host function was called from, if this scope is for one.
+    caller: Option<Ctx<'js>>,
+    /// Whether that function is of a realm that is gone, and not of `inner`.
+    stands_in: bool,
 }
 
 /// The engine's class id of `value`, or `0` for anything but an object.
@@ -384,11 +819,18 @@ impl<'js> QuickScope<'js> {
     }
 
     fn import_ref(&self, value: Value<'js>) -> JsValue {
-        JsValue::Object(JsObject::new(Rc::new(Persistent::save(&self.ctx, value))))
+        JsValue::Object(self.hold(rehome(&self.ctx, value)))
     }
 
     fn import_obj(&self, object: Object<'js>) -> JsObject {
-        JsObject::new(Rc::new(Persistent::save(&self.ctx, object.into_value())))
+        self.hold(object.into_value())
+    }
+
+    fn hold(&self, value: Value<'js>) -> JsObject {
+        JsObject::new(Rc::new(Held {
+            value: Persistent::save(&self.ctx, value),
+            _rt: Rc::clone(&self.inner.heap.rt),
+        }))
     }
 
     /// Neutral value → engine value.
@@ -404,11 +846,11 @@ impl<'js> QuickScope<'js> {
     }
 
     fn export_obj(&self, object: &JsObject) -> rquickjs::Result<Value<'js>> {
-        let persistent = object
+        let held = object
             .0
-            .downcast_ref::<Persistent<Value<'static>>>()
+            .downcast_ref::<Held>()
             .ok_or(rquickjs::Error::UnrelatedRuntime)?;
-        persistent.clone().restore(&self.ctx)
+        Ok(rehome(&self.ctx, held.value.clone().restore(&self.ctx)?))
     }
 
     /// Like [`Self::export_obj`] but requiring an actual object.
@@ -435,7 +877,7 @@ impl<'js> QuickScope<'js> {
     /// takes a backtrace, and taking a backtrace calls the page's own
     /// `Error.prepareStackTrace` when it has set one.
     fn as_host_object(&self, object: &Object<'js>) -> Option<(u32, u64)> {
-        if raw_class_id(object.as_value()) != self.inner.host_class.get() {
+        if raw_class_id(object.as_value()) != self.inner.heap.host_class.get() {
             return None;
         }
         // Anything already pending is not ours to drop, and QuickJS would let
@@ -511,18 +953,34 @@ impl<'js> QuickScope<'js> {
 
     /// Builds the host-function trampoline shared by functions and
     /// constructors.
+    #[allow(unsafe_code)]
     fn make_function(&self, f: HostFn) -> Result<Function<'js>, JsError> {
         let weak: Weak<RealmInner> = Rc::downgrade(&self.inner);
+        let heap = Rc::downgrade(&self.inner.heap);
         Function::new(
             self.ctx.clone(),
-            move |ctx: Ctx<'js>,
+            move |caller: Ctx<'js>,
                   this: This<Value<'js>>,
                   args: Rest<Value<'js>>|
                   -> rquickjs::Result<Value<'js>> {
-                let Some(inner) = weak.upgrade() else {
-                    return Ok(Value::new_undefined(ctx));
+                let own = weak.upgrade();
+                let stands_in = own.is_none();
+                let owner = own.or_else(|| heap.upgrade().and_then(|heap| heap.stand_in(&caller)));
+                let Some(inner) = owner else {
+                    return Ok(Value::new_undefined(caller));
                 };
-                let scope = QuickScope { ctx, inner };
+                // The engine passes the context of the *caller*. What a
+                // function reads and makes belongs to its own realm.
+                // SAFETY: script is running, so the runtime is entered, and
+                // stays so for the whole call.
+                let ctx = unsafe { inner.enter_nested() };
+                let _entered = inner.heap.enter(&inner);
+                let scope = QuickScope {
+                    ctx,
+                    inner: Rc::clone(&inner),
+                    caller: Some(caller),
+                    stands_in,
+                };
                 let call = HostCall {
                     this: scope.import(this.0),
                     args: args.0.into_iter().map(|v| scope.import(v)).collect(),
@@ -611,36 +1069,34 @@ impl<'js> QuickScope<'js> {
             .ok()
             .and_then(|exception| exception.stack())
     }
-
-    fn helpers<T>(&self, f: impl FnOnce(&Helpers) -> T) -> Result<T, JsError> {
-        // Evaluate outside any borrow of `helpers`: `ctx.eval` runs JS, and
-        // holding the `RefCell` across it risks a re-entrant borrow panic.
-        if self.inner.helpers.borrow().is_none() {
-            let define_property: Function<'js> = self
-                .ctx
-                .eval("Object.defineProperty")
-                .map_err(|e| self.error_from(e))?;
-            let strict_equals: Function<'js> = self
-                .ctx
-                .eval("(a, b) => a === b")
-                .map_err(|e| self.error_from(e))?;
-            let helpers = Helpers {
-                define_property: Persistent::save(&self.ctx, define_property),
-                strict_equals: Persistent::save(&self.ctx, strict_equals),
-            };
-            let mut slot = self.inner.helpers.borrow_mut();
-            if slot.is_none() {
-                *slot = Some(helpers);
-            }
-        }
-        let slot = self.inner.helpers.borrow();
-        Ok(f(slot.as_ref().expect("helpers just initialized")))
-    }
 }
 
 impl<'js> JsScope for QuickScope<'js> {
     fn state(&self) -> Option<Rc<dyn Any>> {
         self.inner.state.borrow().clone()
+    }
+
+    fn caller_state(&self) -> Option<Rc<dyn Any>> {
+        match &self.caller {
+            Some(ctx) if ctx.as_raw() != self.ctx.as_raw() => {
+                let realm = self.inner.heap.realm_of(ctx)?;
+                realm.state.borrow().clone()
+            }
+            _ => self.state(),
+        }
+    }
+
+    fn stands_in(&self) -> bool {
+        self.stands_in
+    }
+
+    fn own(&self, value: &JsValue) -> Result<JsValue, JsError> {
+        let value = self.export(value).map_err(|e| self.error_from(e))?;
+        Ok(self.import(value))
+    }
+
+    fn is_outermost(&self) -> bool {
+        self.inner.heap.entered.borrow().len() == 1
     }
 
     fn eval(&self, source: &str, filename: &str) -> Result<JsValue, JsError> {
@@ -818,7 +1274,7 @@ impl<'js> JsScope for QuickScope<'js> {
         let payload = HostObject {
             tag,
             data,
-            fin: Rc::clone(&self.inner.fin),
+            fin: Rc::clone(&self.inner.heap.fin),
         };
         let instance = match proto {
             Some(p) => {
@@ -828,7 +1284,10 @@ impl<'js> JsScope for QuickScope<'js> {
             None => rquickjs::Class::instance(self.ctx.clone(), payload),
         }
         .map_err(|e| self.error_from(e))?;
-        self.inner.host_class.set(raw_class_id(instance.as_value()));
+        self.inner
+            .heap
+            .host_class
+            .set(raw_class_id(instance.as_value()));
         Ok(self.import_obj(instance.into_inner()))
     }
 
@@ -908,7 +1367,7 @@ impl<'js> JsScope for QuickScope<'js> {
         let key = rquickjs::String::from_str(self.ctx.clone(), key)
             .map_err(|e| self.error_from(e))?
             .into_value();
-        let define = self.helpers(|h| h.define_property.clone())?;
+        let define = self.inner.helpers.define_property.clone();
         let define = define.restore(&self.ctx).map_err(|e| self.error_from(e))?;
         define
             .call::<_, Value<'js>>((target, key, descriptor))
@@ -1056,10 +1515,7 @@ impl<'js> JsScope for QuickScope<'js> {
     fn strict_equals(&self, a: &JsValue, b: &JsValue) -> bool {
         match (a, b) {
             (JsValue::Object(a), JsValue::Object(b)) => {
-                let Ok(equals) = self.helpers(|h| h.strict_equals.clone()) else {
-                    return false;
-                };
-                let Ok(equals) = equals.restore(&self.ctx) else {
+                let Ok(equals) = self.inner.helpers.strict_equals.clone().restore(&self.ctx) else {
                     return false;
                 };
                 let (Ok(a), Ok(b)) = (self.export_obj(a), self.export_obj(b)) else {
@@ -1173,8 +1629,16 @@ impl<'js> JsScope for QuickScope<'js> {
     }
 }
 
+/// The module source of the realm that is importing.
+fn module_source(heap: &Weak<Heap>, ctx: &Ctx<'_>) -> rquickjs::Result<Rc<dyn ModuleSource>> {
+    heap.upgrade()
+        .and_then(|heap| heap.realm_of(ctx))
+        .and_then(|realm| realm.modules.borrow().clone())
+        .ok_or_else(|| Exception::throw_type(ctx, "this window is gone and loads no modules"))
+}
+
 /// Adapts a neutral [`ModuleSource`] into rquickjs's module `Resolver`.
-struct SourceResolver(Rc<dyn ModuleSource>);
+struct SourceResolver(Weak<Heap>);
 
 impl Resolver for SourceResolver {
     fn resolve<'js>(
@@ -1184,16 +1648,14 @@ impl Resolver for SourceResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        self.0
+        module_source(&self.0, ctx)?
             .resolve(base, name)
             .map_err(|e| Exception::throw_type(ctx, &e))
     }
 }
 
-/// Adapts a neutral [`ModuleSource`] into rquickjs's module `Loader`. Loads
-/// the source text (blocking on the net runtime), declares the module, and
-/// stamps `import.meta.url` before returning it to the engine's linker.
-struct SourceLoader(Rc<dyn ModuleSource>);
+/// Adapts a neutral [`ModuleSource`] into rquickjs's module `Loader`.
+struct SourceLoader(Weak<Heap>);
 
 impl Loader for SourceLoader {
     fn load<'js>(
@@ -1202,8 +1664,7 @@ impl Loader for SourceLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        let text = self
-            .0
+        let text = module_source(&self.0, ctx)?
             .load(name)
             .map_err(|e| Exception::throw_type(ctx, &e))?;
         let module = Module::declare(ctx.clone(), name, text)?;

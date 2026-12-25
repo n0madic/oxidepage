@@ -24,7 +24,7 @@ pub(crate) fn before(cx: &BindCx<'_>, this: NodeId, nodes: Vec<JsValue>) -> Resu
         }
         prev
     };
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     let mut dom = cx.state.dom.borrow_mut();
     let reference = match viable_prev {
         Some(p) => dom.node(p).next_sibling(),
@@ -52,7 +52,7 @@ pub(crate) fn after(cx: &BindCx<'_>, this: NodeId, nodes: Vec<JsValue>) -> Resul
         }
         next
     };
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     cx.state
         .dom
         .borrow_mut()
@@ -82,7 +82,7 @@ pub(crate) fn replace_with(
         }
         next
     };
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     let mut dom = cx.state.dom.borrow_mut();
     if dom.node(this).parent() == Some(parent) {
         dom.replace_child(parent, node, this)

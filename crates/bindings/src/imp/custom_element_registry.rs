@@ -120,10 +120,11 @@ pub(crate) fn define(
 
     // Tell the DOM the name is defined; it enqueues `Upgrade` intents for
     // matching existing `Undefined` elements in tree order.
+    let document = cx.state.frame.document();
     cx.state
         .dom
         .borrow_mut()
-        .define_custom_element(name.clone());
+        .define_custom_element(document, name.clone());
 
     // Resolve a pending `whenDefined(name)`, if any.
     let pending = cx
@@ -203,7 +204,7 @@ pub(crate) fn upgrade(cx: &BindCx<'_>, _this: u64, root: JsValue) -> Result<(), 
                 .and_then(oxidepage_dom::Node::as_element)
                 .map(|el| el.name.local.to_string());
             if let Some(local) = local
-                && dom.is_custom_element_defined(&local)
+                && dom.is_custom_element_defined(id, &local)
             {
                 dom.push_custom_reaction(oxidepage_dom::CustomElementReaction::Upgrade(id));
             }

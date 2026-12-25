@@ -158,7 +158,8 @@ the document URL, which lives in the DOM, and the entry list is
 `PageState::history`. There is nothing to keep in sync because there is no second
 copy. The wrapper itself is realm-stable (`location_js` / `history_js`, the
 `navigator_js` pattern), so `location === location` survives a navigation — the
-realm does.
+realm does. (**Amended by ADR-0053:** only a navigation inside the document. A
+new document has a new realm.)
 
 `window.location = "/x"` is HTML's `[PutForwards=href]`: the window property is
 an **accessor** whose setter calls `assign()`, not a rebinding of the property.

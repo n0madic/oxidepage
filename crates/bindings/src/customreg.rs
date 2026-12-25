@@ -2,8 +2,8 @@
 //!
 //! The DOM crate stores only per-element state and reaction intents (it cannot
 //! depend on JS). The *definitions* — constructors, lifecycle callbacks — live
-//! here, behind `Persistent` [`JsValue`]s. The registry survives a page's
-//! lifetime and is cleared on navigation.
+//! here, behind `Persistent` [`JsValue`]s. The registry is the window's, and
+//! `document.open()`, which keeps the window, empties it.
 
 use std::collections::HashMap;
 use std::rc::Rc;

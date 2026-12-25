@@ -372,20 +372,13 @@ impl PrivateStorageAreas {
     }
 }
 
-/// What one `Storage` wrapper is bound to.
-///
-/// The area sits behind a `RefCell` because the realm outlives a navigation: a
-/// script that did `window.ls = localStorage` on one origin still holds this
-/// handle after the page moves to another. Re-pointing the handle itself —
-/// rather than minting a fresh wrapper and leaving the old one live — is what
-/// stops that captured reference writing the *previous* origin's data from the
-/// new document, which is precisely the bug moving Web Storage into Rust was
-/// meant to close.
+/// What one `Storage` wrapper is bound to: an area of its document's origin,
+/// for as long as the window lives.
 pub(crate) struct StorageHandle {
-    area: RefCell<SharedStorage>,
-    /// The storage key of the area currently bound, stamped onto every
-    /// notification this handle produces.
-    origin: RefCell<String>,
+    area: SharedStorage,
+    /// The storage key of the area, stamped onto every notification this
+    /// handle produces.
+    origin: String,
     /// `(area version, keys)`. The `ownKeys` trap and `key(i)` both want the
     /// key list, and building it is a lock plus an O(n) B-tree walk — so the
     /// documented `for (i = 0; i < length; i++) key(i)` enumeration was O(n²)
@@ -406,36 +399,27 @@ impl StorageHandle {
         subscriber: StorageSubscriber,
     ) -> Self {
         Self {
-            area: RefCell::new(area),
-            origin: RefCell::new(origin),
+            area,
+            origin,
             keys: RefCell::new(None),
             kind,
             subscriber,
         }
     }
 
-    /// The storage key of the area currently bound.
-    pub(crate) fn origin(&self) -> String {
-        self.origin.borrow().clone()
+    /// The storage key of the area.
+    pub(crate) fn origin(&self) -> &str {
+        &self.origin
     }
 
-    /// The area this handle currently names.
-    pub(crate) fn area(&self) -> SharedStorage {
-        Arc::clone(&self.area.borrow())
-    }
-
-    /// Re-points this handle at `area` — the document changed origin.
-    pub(crate) fn retarget(&self, area: SharedStorage, origin: String) {
-        *self.area.borrow_mut() = area;
-        *self.origin.borrow_mut() = origin;
-        self.keys.borrow_mut().take();
+    pub(crate) fn area(&self) -> &SharedStorage {
+        &self.area
     }
 
     /// Every key of the bound area, in `Storage.key(i)` order, cached against the
     /// area's mutation counter.
     pub(crate) fn keys(&self) -> Rc<Vec<String>> {
-        let area = self.area();
-        let area = area.lock().unwrap_or_else(|e| e.into_inner());
+        let area = self.area.lock().unwrap_or_else(|e| e.into_inner());
         let version = area.version();
         if let Some((cached_at, keys)) = self.keys.borrow().as_ref()
             && *cached_at == version

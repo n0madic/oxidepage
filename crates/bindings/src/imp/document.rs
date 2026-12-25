@@ -165,7 +165,7 @@ pub(crate) fn close(cx: &BindCx<'_>, this: NodeId) -> Result<(), JsThrow> {
         return Ok(());
     }
     if let Some(html) = cx.state.take_script_parser() {
-        cx.state.queue_document_replacement(html);
+        cx.state.frame.queue_document_replacement(html);
     }
     Ok(())
 }
@@ -241,7 +241,7 @@ pub(crate) fn ready_state(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThr
     // an embedder polls `iframe.contentDocument.readyState`.
     let ready = match cx.state.frame.global.frame_of_document(this) {
         Some(frame) => frame.ready_state(),
-        None if is_page_document(cx, this) => cx.state.ready_state(),
+        None if is_page_document(cx, this) => cx.state.frame.ready_state(),
         // Nothing is ever loading in a document with no browsing context.
         None => crate::state::ReadyState::Complete,
     };
@@ -628,14 +628,13 @@ pub(crate) fn create_event(
 
 /// The `Window`, but only for the document that *has* a browsing context.
 pub(crate) fn default_view(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
-    if !is_page_document(cx, this) {
-        return Ok(JsValue::Null);
+    if is_page_document(cx, this) {
+        return cx.window_to_js(cx.state.frame.frame());
     }
-    let js = cx.state.js.borrow();
-    Ok(match js.as_ref() {
-        Some(refs) => JsValue::Object(refs.global.clone()),
-        None => JsValue::Null,
-    })
+    match cx.state.frame.global.frame_of_document(this) {
+        Some(frame) => cx.window_to_js(frame.frame()),
+        None => Ok(JsValue::Null),
+    }
 }
 
 pub(crate) fn current_script(cx: &BindCx<'_>, this: NodeId) -> Result<Option<NodeId>, JsThrow> {

@@ -20,9 +20,11 @@ mod engine_scripts;
 pub mod events;
 mod filedata;
 mod generated;
+pub mod group;
 mod handlers;
 pub mod imp;
 mod netdata;
+mod origin;
 pub mod preview;
 pub mod remote;
 mod script;
@@ -47,6 +49,7 @@ pub use events::{
     dispatch_event_with, fire_pop_state, fire_simple_event,
 };
 pub use filedata::FileInput;
+pub use group::RealmGroup;
 pub use imp::geometry_support::fit_frame_viewport;
 pub use imp::input_synth::{
     KeyEventKind, KeyInput, MouseEventKind, MouseInput, WheelInput,
@@ -55,6 +58,7 @@ pub use imp::input_synth::{
 };
 pub use imp::interaction::fire_trusted_event;
 pub use imp::keys::key_for_code;
+pub use origin::DocumentOrigin;
 pub use preview::{
     PREVIEW_MAX_DEPTH, PREVIEW_MAX_ENTRIES, PREVIEW_MAX_NODES, PREVIEW_MAX_STRING, ValuePreview,
     format_message, render as render_preview, render_top as render_preview_top,
@@ -150,7 +154,13 @@ pub fn install_with_profiles<R: JsRealm>(
         navigator,
         screen,
     );
-    install_world(realm, &page, crate::state::MAIN_WORLD, "")
+    install_world(
+        realm,
+        &page,
+        crate::state::MAIN_WORLD,
+        "",
+        RealmGroup::new(),
+    )
 }
 
 /// Creates one browsing context's bindings state (ADR-0033 D3, ADR-0035 D2).
@@ -183,13 +193,17 @@ pub fn install_frame(
 /// omission: `customElements` is **not installed**, because a definition's
 /// constructor is a main-world function that no other world could ever invoke
 /// (D8, and P6 "absent beats fake").
+///
+/// `group` is that of the worlds `realm` shares its runtime with, a new one if
+/// there are none.
 pub fn install_world<R: JsRealm>(
     realm: &R,
     page: &Rc<crate::state::FrameShared>,
     id: crate::state::WorldId,
     name: &str,
+    group: Rc<RealmGroup>,
 ) -> Result<Rc<WorldState>, JsError> {
-    let state = Rc::new(WorldState::new(Rc::clone(page), id, name.to_owned()));
+    let state = WorldState::new(Rc::clone(page), id, name.to_owned(), group);
     install_realm(realm, state, |cx| {
         generated::register_interfaces(cx, GlobalKind::Window)?;
         if cx.state.hooks.worker_host().is_none() {
@@ -240,15 +254,20 @@ fn install_realm<R: JsRealm>(
 fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), JsError> {
     let bootstrap = engine_scripts::BOOTSTRAP.run(scope)?;
     let natives = clone::bootstrap_natives(scope)?;
-    let helpers = scope.call(&bootstrap, &JsValue::Undefined, &[natives])?;
+    // Whoever made it may go first, so each world keeps it by a reference of
+    // its own.
+    let kin = state.group.members().iter().find_map(|member| {
+        let js = member.js.borrow();
+        js.as_ref().map(|js| js.kin.clone())
+    });
+    let kin = kin.map_or(Ok(JsValue::Undefined), |kin| scope.own(&kin))?;
+    let helpers = scope.call(&bootstrap, &JsValue::Undefined, &[natives, kin])?;
     let JsValue::Object(helpers) = helpers else {
         return Err(JsError::Engine(
             "bootstrap script did not return an object".into(),
         ));
     };
     let get = |name: &str| scope.get(&helpers, name);
-    let new_map = get("newWrapperMap")?;
-    let wrapper_map = scope.call(&new_map, &JsValue::Undefined, &[])?;
 
     // Seed the `styleProxy` property map: every supported CSS property name in
     // both its dashed and camelCase (IDL-attribute) forms, mapped to the dashed
@@ -280,7 +299,8 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
 
     *state.js.borrow_mut() = Some(JsRefs {
         global: scope.global(),
-        wrapper_map,
+        kin: get("kin")?,
+        wrapper_map: get("wrapperMap")?,
         cache_get: get("cacheGet")?,
         cache_set: get("cacheSet")?,
         new_weak_ref: get("newWeakRef")?,
@@ -355,12 +375,8 @@ fn install_storage(cx: &BindCx<'_>) -> Result<(), JsThrow> {
             cx.state.hooks.storage(kind, &origin),
             origin.clone(),
             kind,
-            cx.state.storage_subscriber(),
+            cx.state.frame.storage_subscriber(),
         ));
-        cx.state
-            .storage_handles
-            .borrow_mut()
-            .push(Rc::clone(&handle));
         let value = cx.new_storage(handle)?;
         cx.scope
             .define_property(
@@ -382,8 +398,7 @@ fn install_storage(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 /// Gives the storage proxy's `ownKeys` trap a native one-pass key lister.
 ///
 /// A captured function, never a property: the trap needs the whole key list at
-/// once. Called once per realm, from `install_storage`; a navigation
-/// re-points the existing handles rather than reinstalling anything.
+/// once. Called once per realm, from `install_storage`.
 fn install_storage_keys_helper(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     let setter = {
         let js = cx.state.js.borrow();
@@ -409,32 +424,6 @@ fn storage_keys_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
     Ok(JsValue::Object(
         cx.scope.new_array(&values).map_err(JsThrow::from)?,
     ))
-}
-
-/// Re-points `localStorage` / `sessionStorage` at the areas of the document's
-/// *current* origin (ADR-0027 D13).
-///
-/// The realm outlives a navigation, so without this a page that moves to
-/// another origin would keep reading and writing the previous origin's data —
-/// a real bug the JS-`Map` implementation had, and the reason storage moved to
-/// Rust in the first place. Called at every commit.
-/// Takes `&WorldState`, not `&BindCx`, on purpose: nothing here needs a JS
-/// scope, and entering one would not be free. `Page::with_cx` arms the script
-/// budget and runs `sync_named_properties`, which walks the document's id index
-/// and mutates the global object — at a navigation commit that would sync the
-/// *new* URL's realm against the *outgoing* document, which is both wasted work
-/// and the wrong pairing.
-pub fn refresh_storage(state: &WorldState) {
-    let origin = state.frame.storage_key();
-    // Re-point the handles that already exist rather than minting new
-    // wrappers. A script that captured `localStorage` before the navigation
-    // holds one of these, and leaving it aimed at the old area would let a
-    // b-origin document write a-origin data — and notify a-origin siblings
-    // about it. Re-pointing also means the globals and their proxies never
-    // need replacing, so a same-origin navigation costs nothing at all.
-    for handle in state.storage_handles.borrow().iter() {
-        handle.retarget(state.hooks.storage(handle.kind, &origin), origin.clone());
-    }
 }
 
 /// Fires a `storage` event at the `Window` (ADR-0027 D13).
@@ -494,7 +483,7 @@ pub fn dispatch_storage_event(
     data.borrow_mut().is_trusted = true;
     // Local: `Page::drain_storage_events` already calls this once per world,
     // and this event's members live on the wrapper `newStorageEvent` built.
-    events::dispatch_event_in_this_world(cx, EventTargetKey::Window, &data, Some(&event))?;
+    events::dispatch_event_in_this_world(cx, cx.window_key(), &data, Some(&event))?;
     // A Rust-driven dispatch at a task boundary: the JS stack is empty now, so
     // the checkpoint `invoke_listeners` skips per-listener happens here.
     microtask_checkpoint(cx);
@@ -555,12 +544,8 @@ fn install_native_helpers(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     // `__oxide_resourceTimings(after)` feeds the resource timeline the
     // bootstrap's `performance` layer keeps (ADR-0044).
     define_fn(cx, &global, "__oxide_resourceTimings", 1, resource_timings)?;
-    // Which document the timeline belongs to, and the two ways it asks for a
-    // `PerformanceObserver` delivery task (ADR-0048): now, and whenever a
-    // fetch completes.
-    define_fn(cx, &global, "__oxide_documentEpoch", 0, |cx, _| {
-        Ok(JsValue::Number(f64::from(cx.state.performance.epoch.get())))
-    })?;
+    // The two ways the timeline asks for a `PerformanceObserver` delivery task
+    // (ADR-0048): now, and whenever a fetch completes.
     define_fn(cx, &global, "__oxide_queuePerformanceTask", 0, |cx, _| {
         cx.state.performance.due.set(true);
         Ok(JsValue::Undefined)
@@ -682,10 +667,9 @@ fn install_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 
     // **This frame's** document, not the top-level one (ADR-0035 D1). The
     // property is a non-configurable data value, so it cannot be re-pointed
-    // later: a frame's realm is therefore rebuilt at each of its navigations,
-    // which is also what re-runs the driver's init scripts against the fresh
-    // global. The top-level document survives navigation without that because
-    // it is always arena slot `(0, gen 1)`.
+    // later, and need not be: every document gets a window of its own
+    // (ADR-0053). `document.open()` keeps the window *and* the node, because
+    // the top-level document is always arena slot `(0, gen 1)`.
     let document = {
         let id = cx.state.frame.document();
         cx.node_to_js(id)?
@@ -883,20 +867,13 @@ pub fn sync_named_properties(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 /// properties are; names go on the *named properties object*, so an own
 /// property of `Window` still shadows a frame that happens to share its name.
 ///
-/// Cheap to call: the child list plus each name is the change signature, so a
-/// window whose frames did not move costs one `Vec` comparison.
+/// Cheap to call while no frame of the page moves: it compares one number.
 fn sync_frame_properties(cx: &BindCx<'_>) -> Result<(), JsThrow> {
-    let children = cx
-        .live_child_frames(cx.state.frame.frame())
-        .into_iter()
-        .map(|frame| {
-            let name = cx
-                .frame_state(frame)
-                .map(|state| state.name())
-                .unwrap_or_default();
-            (frame, name)
-        })
-        .collect::<Vec<_>>();
+    let version = Some(cx.frames_version());
+    if cx.state.frame_props_version.replace(version) == version {
+        return Ok(());
+    }
+    let children = cx.named_child_frames(cx.state.frame.frame());
     if *cx.state.frame_props.borrow() == children {
         return Ok(());
     }
@@ -972,7 +949,7 @@ fn define_frame_property(
                 // Discarded between the sync and the read: `undefined`, which
                 // is what an index past the end answers with anyway.
                 match cx.frame_state(frame) {
-                    Some(_) => cx.new_frame_proxy(frame),
+                    Some(_) => cx.window_to_js(frame),
                     None => Ok(JsValue::Undefined),
                 }
             }),
@@ -1016,6 +993,9 @@ fn define_named_property(
                     scope,
                     state: cx::world_state(scope)?,
                 };
+                if cx.window_is_gone() {
+                    return Ok(JsValue::Undefined);
+                }
                 let document = cx.state.frame.document();
                 let node = cx.state.dom.borrow().element_by_id(document, &id);
                 match node {
@@ -1122,6 +1102,9 @@ fn install_viewport(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
 }
 
 fn window_inner_width(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Number(0.0));
+    }
     crate::imp::geometry_support::size_frame_to_owner(cx, &cx.state.frame);
     Ok(JsValue::Number(f64::from(
         cx.state.layout.borrow().viewport().width,
@@ -1129,6 +1112,9 @@ fn window_inner_width(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsTh
 }
 
 fn window_inner_height(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Number(0.0));
+    }
     crate::imp::geometry_support::size_frame_to_owner(cx, &cx.state.frame);
     Ok(JsValue::Number(f64::from(
         cx.state.layout.borrow().viewport().height,
@@ -1297,8 +1283,11 @@ fn revoke_object_url(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
 /// `window.parent`: the embedding context's proxy, or this window for the
 /// top-level one (HTML: a context with no parent is its own parent).
 fn window_parent(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Null);
+    }
     match cx.state.frame.parent_frame() {
-        Some(parent) => cx.new_frame_proxy(parent),
+        Some(parent) => cx.window_to_js(parent),
         None => cx.global_value(),
     }
 }
@@ -1306,6 +1295,9 @@ fn window_parent(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> 
 /// `window.top`: the outermost context's proxy. Walks rather than assuming one
 /// hop — a frame nested three deep still reports the page.
 fn window_top(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Null);
+    }
     let mut current = cx.state.frame.parent_frame();
     let mut top = None;
     // Bounded by the frame-depth cap; a cycle is impossible by construction but
@@ -1316,14 +1308,14 @@ fn window_top(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
         current = cx.frame_state(frame).and_then(|state| state.parent_frame());
     }
     match top {
-        Some(frame) => cx.new_frame_proxy(frame),
+        Some(frame) => cx.window_to_js(frame),
         None => cx.global_value(),
     }
 }
 
 /// `window.length`: how many contexts are nested directly in this one.
 fn window_length(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
-    let count = cx.live_child_frames(cx.state.frame.frame()).len();
+    let count = cx.live_child_frames(cx.window_frame()).len();
     Ok(JsValue::Number(count as f64))
 }
 
@@ -1331,6 +1323,9 @@ fn window_length(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> 
 /// the top-level one and for a cross-origin embedder (HTML returns null there
 /// rather than throwing).
 fn window_frame_element(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Null);
+    }
     let Some(parent) = cx.state.frame.parent_frame() else {
         return Ok(JsValue::Null);
     };
@@ -1347,6 +1342,9 @@ fn window_frame_element(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, Js
 }
 
 fn window_scroll_x(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Number(0.0));
+    }
     let x = imp::geometry_support::flush_layout(cx, cx.state.frame.document(), |_, layout| {
         layout.viewport_scroll().x
     });
@@ -1354,6 +1352,9 @@ fn window_scroll_x(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow
 }
 
 fn window_scroll_y(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Number(0.0));
+    }
     let y = imp::geometry_support::flush_layout(cx, cx.state.frame.document(), |_, layout| {
         layout.viewport_scroll().y
     });
@@ -1403,6 +1404,9 @@ fn scroll_args(
 }
 
 fn window_scroll_to(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Undefined);
+    }
     let current =
         imp::geometry_support::flush_layout(cx, cx.state.frame.document(), |_, layout| {
             layout.viewport_scroll()
@@ -1418,6 +1422,9 @@ fn window_scroll_to(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow
 }
 
 fn window_scroll_by(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Undefined);
+    }
     let current =
         imp::geometry_support::flush_layout(cx, cx.state.frame.document(), |_, layout| {
             layout.viewport_scroll()
@@ -1615,6 +1622,11 @@ fn install_fetch(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
 }
 
 fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Err(JsThrow::Type(
+            "fetch: the window it belongs to is gone".into(),
+        ));
+    }
     let input = call.arg(0);
     let init = call.arg(1);
 
@@ -1945,8 +1957,8 @@ fn define_fn(
 ///
 /// Both are real IDL interfaces (`imp::location`, `imp::history`); what is left
 /// here is realm plumbing — minting the one wrapper each (the `navigator_js`
-/// pattern, so object identity survives navigation) and defining the window
-/// properties as **accessors**.
+/// pattern, so each is one object) and defining the window properties as
+/// **accessors**.
 ///
 /// `location` needs its setter because `window.location = "/x"` is a common
 /// idiom and means `location.assign("/x")`, not "replace the Location object".
@@ -1967,9 +1979,9 @@ fn install_location(cx: &BindCx<'_>, global: &oxidepage_js::JsObject) -> Result<
     // Compared against **this realm's** document, not the page's: with nested
     // contexts there are several rendered documents (ADR-0035 D1), and the
     // page-wide comparison made `document.location` null inside every frame.
-    // The Location returned is this realm's, so a *parent* realm reading
-    // `iframe.contentDocument.location` still gets `null` rather than its own —
-    // documented limit, not a silent wrong answer.
+    // A world of another runtime that reads `iframe.contentDocument.location`
+    // gets `null` rather than its own — documented limit, not a silent wrong
+    // answer.
     let doc_proto = {
         let interfaces = cx.state.interfaces.borrow();
         interfaces.get("Document").map(|entry| entry.proto.clone())
@@ -1987,6 +1999,9 @@ fn install_location(cx: &BindCx<'_>, global: &oxidepage_js::JsObject) -> Result<
 }
 
 fn window_location(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return cx.new_location();
+    }
     cx.state
         .location_js
         .borrow()
@@ -1998,11 +2013,22 @@ fn window_location(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow
 /// `assign()`, not a rebinding of the property.
 fn window_set_location(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let url = cx.arg_dom_string(call, 0)?;
-    imp::location::assign(cx, 0, url)?;
+    // The window that it is called on. One that is gone goes nowhere, and has
+    // this run for whoever calls it: the caller must not go in its place.
+    let window = match &call.this {
+        JsValue::Undefined | JsValue::Null => Some(cx.window_frame()),
+        this => cx.frame_of_window(this),
+    };
+    if let Some(frame) = window {
+        imp::location::assign(cx, frame, url)?;
+    }
     Ok(JsValue::Undefined)
 }
 
 fn window_history(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return cx.new_history();
+    }
     cx.state
         .history_js
         .borrow()
@@ -2051,7 +2077,7 @@ fn record_console(cx: &BindCx<'_>, level: ConsoleLevel, message: String, args: V
         // A worker's number would name some other context of the page: the
         // two count separately.
         context_id: match cx.state.global_kind() {
-            GlobalKind::Window => Some(cx.state.context_id.get()),
+            GlobalKind::Window => Some(cx.state.context_id),
             GlobalKind::Worker => None,
         },
     });
@@ -2142,6 +2168,9 @@ fn console_group(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
 }
 
 fn schedule_timer(cx: &BindCx<'_>, call: &HostCall, repeat: bool) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Number(NOT_SCHEDULED));
+    }
     let callback = call.arg(0);
     let delay = match call.arg(1) {
         JsValue::Undefined => 0.0,
@@ -2161,6 +2190,9 @@ fn schedule_timer(cx: &BindCx<'_>, call: &HostCall, repeat: bool) -> Result<JsVa
         .schedule_timer(cx.state.id, callback, args, delay, repeat);
     Ok(JsValue::Number(id))
 }
+
+/// The handle of what a window that is gone asks for: no timer has it.
+const NOT_SCHEDULED: f64 = 0.0;
 
 fn install_timers(cx: &BindCx<'_>, global: &oxidepage_js::JsObject) -> Result<(), JsThrow> {
     define_fn(cx, global, "setTimeout", 1, |cx, call| {
@@ -2190,6 +2222,9 @@ fn install_animation_frames(
     global: &oxidepage_js::JsObject,
 ) -> Result<(), JsThrow> {
     define_fn(cx, global, "requestAnimationFrame", 1, |cx, call| {
+        if cx.window_is_gone() {
+            return Ok(JsValue::Number(NOT_SCHEDULED));
+        }
         let callback = call.arg(0);
         let id = cx
             .state
@@ -2223,7 +2258,14 @@ pub fn fire_raf_callback(cx: &BindCx<'_>, callback: &JsValue, timestamp: f64) {
 /// Spec "perform a microtask checkpoint": drains engine promise jobs, invokes
 /// custom-element reactions, and delivers pending `MutationObserver` records,
 /// looping until all three settle.
+///
+/// Does nothing while script of this runtime is on the stack: jobs run when it
+/// is empty, and the caller of a function that ends in a checkpoint may be the
+/// middle of a statement, of this window or of one it shares the runtime with.
 pub fn microtask_checkpoint(cx: &BindCx<'_>) {
+    if !cx.scope.is_outermost() {
+        return;
+    }
     loop {
         for error in cx.scope.pump_jobs() {
             cx.report_callback_error(&error);
@@ -2241,7 +2283,7 @@ pub fn microtask_checkpoint(cx: &BindCx<'_>) {
         // every world's job queue, a utility world's settling promise was
         // enough to eat them.
         let reacted = cx.state.is_main() && drain_custom_element_reactions(cx);
-        let delivered = deliver_mutation_observers(cx);
+        let delivered = deliver_mutation_observers_of_group(cx);
         if !reacted && !delivered {
             break;
         }
@@ -2333,16 +2375,10 @@ pub fn drain_pinned_connectivity(cx: &BindCx<'_>) -> bool {
     if let Some((last, _, _)) = changes.last() {
         frame.global.set_conn_cursor(cx.state.id, *last);
     }
-    // Trim below the slowest world's cursor. A world that has been torn down
-    // reports no cursor, so a rebuilt world starting at 0 cannot resurrect
-    // entries: `world_ids` only lists live worlds, and a fresh world's caches
-    // name a document whose nodes are all gone anyway.
-    let low = frame
-        .world_ids()
-        .into_iter()
-        .map(|w| frame.global.conn_cursor(w))
-        .min()
-        .unwrap_or_else(|| frame.global.conn_cursor(cx.state.id));
+    // Trim below the slowest world's cursor, in whichever frame it is: they all
+    // read one log. A world that has been torn down has none, and a fresh one
+    // starts at the end of the log.
+    let low = frame.global.lowest_conn_cursor();
     frame
         .global
         .connectivity
@@ -2383,24 +2419,48 @@ pub fn invoke_custom_element_reactions(cx: &BindCx<'_>, mark: usize) -> bool {
         let next = cx.state.dom.borrow_mut().pop_custom_reaction_from(mark);
         let Some(reaction) = next else { break };
         ran = true;
-        match reaction {
-            oxidepage_dom::CustomElementReaction::Upgrade(node) => upgrade_element(cx, node),
-            oxidepage_dom::CustomElementReaction::Connected(node) => {
-                deliver_lifecycle(cx, node, Lifecycle::Connected);
+        match &reaction {
+            // The definition is looked up in the window the element is in.
+            oxidepage_dom::CustomElementReaction::Upgrade(node) => match cx.window_with(*node) {
+                Some(window) => drop(cx.in_member(&window, |cx| react(cx, &reaction))),
+                None => react(cx, &reaction),
+            },
+            // From then on it is the one that made the element, wherever the
+            // element goes.
+            _ => {
+                if let Some(maker) = cx.state.group.maker_of(reaction.node()) {
+                    cx.in_member(&maker, |cx| react(cx, &reaction));
+                }
             }
-            oxidepage_dom::CustomElementReaction::Disconnected(node) => {
-                deliver_lifecycle(cx, node, Lifecycle::Disconnected);
-            }
-            oxidepage_dom::CustomElementReaction::AttributeChanged {
-                node,
-                name,
-                namespace,
-                old,
-                new,
-            } => deliver_attribute_changed(cx, node, &name, namespace.as_deref(), old, new),
         }
     }
     ran
+}
+
+fn react(cx: &BindCx<'_>, reaction: &oxidepage_dom::CustomElementReaction) {
+    match reaction {
+        oxidepage_dom::CustomElementReaction::Upgrade(node) => upgrade_element(cx, *node),
+        oxidepage_dom::CustomElementReaction::Connected(node) => {
+            deliver_lifecycle(cx, *node, Lifecycle::Connected);
+        }
+        oxidepage_dom::CustomElementReaction::Disconnected(node) => {
+            deliver_lifecycle(cx, *node, Lifecycle::Disconnected);
+        }
+        oxidepage_dom::CustomElementReaction::AttributeChanged {
+            node,
+            name,
+            namespace,
+            old,
+            new,
+        } => deliver_attribute_changed(
+            cx,
+            *node,
+            name,
+            namespace.as_deref(),
+            old.clone(),
+            new.clone(),
+        ),
+    }
 }
 
 enum Lifecycle {
@@ -3108,9 +3168,22 @@ fn mutation_notify_glue(
 ) -> Result<JsValue, JsThrow> {
     // Cleared first: a record queued by an observer callback below must be able
     // to queue a *fresh* microtask rather than be folded into this one.
-    cx.state.mutation_microtask_queued.set(false);
-    deliver_mutation_observers(cx);
+    cx.state.group.mutation_microtask_queued.set(false);
+    deliver_mutation_observers_of_group(cx);
     Ok(JsValue::Undefined)
+}
+
+/// Delivers the records of every window that shares this one's job queue: the
+/// microtask is one for all of them.
+fn deliver_mutation_observers_of_group(cx: &BindCx<'_>) -> bool {
+    if !cx.state.group.is_shared() {
+        return deliver_mutation_observers(cx);
+    }
+    let mut delivered = false;
+    for member in cx.state.group.members() {
+        cx.in_member(&member, |cx| delivered |= deliver_mutation_observers(cx));
+    }
+    delivered
 }
 
 /// Delivers this world's `MutationObserver` records.
@@ -3157,7 +3230,8 @@ pub fn deliver_mutation_observers(cx: &BindCx<'_>) -> bool {
     delivered
 }
 
-/// Consumes finalized-wrapper notifications from the engine, decrementing
+/// Consumes the finalized-wrapper notifications of the runtime that `state` is
+/// a world of, whichever of its worlds made the wrappers: decrements
 /// pins and freeing fully-unpinned detached trees (unless the parser holds
 /// tree handles or observers still reference removed nodes).
 pub fn process_finalized(state: &Rc<WorldState>, finalized: Vec<(u32, u64)>) {
@@ -3179,27 +3253,26 @@ pub fn process_finalized(state: &Rc<WorldState>, finalized: Vec<(u32, u64)>) {
                 // wrapper for a still-live node — or a newer node that reused the
                 // slot with a different generation — keeps its cached children.
                 if state.dom.borrow().get(id).is_none() {
-                    state
-                        .same_object
-                        .borrow_mut()
-                        .retain(|(index, generation, _), _| {
-                            !(*index == id.index() && *generation == id.generation().get())
-                        });
+                    state.group.forget_node(id);
                 }
             }
             TAG_SLAB => {
-                state.slab.borrow_mut().remove(data);
+                let object = state.group.slab.borrow_mut().remove(data);
+                // Outside the borrow: an event unpins a node as it goes.
+                drop(object);
                 // A host event target (`new EventTarget()`, `XMLHttpRequest`)
                 // keeps its listeners and `onX` handlers in the shared
                 // registries under its slab key. Nothing else will ever ask for
                 // them once the object is gone, and slab keys are never
                 // recycled, so they would simply accumulate.
                 let key = crate::events::EventTargetKey::Host(data);
-                state.listeners.borrow_mut().remove_target(key);
-                state
-                    .event_handlers
-                    .borrow_mut()
-                    .retain(|(target, _), _| *target != key);
+                for member in state.group.members() {
+                    member.listeners.borrow_mut().remove_target(key);
+                    member
+                        .event_handlers
+                        .borrow_mut()
+                        .retain(|(target, _), _| *target != key);
+                }
             }
             _ => {}
         }

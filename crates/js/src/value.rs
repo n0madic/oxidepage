@@ -122,9 +122,10 @@ impl<T: Into<JsValue>> From<Option<T>> for JsValue {
 
 /// An opaque, cloneable reference to a non-primitive JS value.
 ///
-/// Holding a `JsObject` keeps the underlying JS value alive; it must be
-/// dropped before its realm is torn down (the bindings state, which owns all
-/// long-lived references, is dropped before the engine by construction).
+/// Holding a `JsObject` keeps the underlying JS value alive, and the whole heap
+/// it lives in with it, even after its realm has gone. So whatever a realm's
+/// own state holds is let go of with the realm, and a host function must
+/// capture none: a heap that holds itself is never freed.
 #[derive(Clone)]
 pub struct JsObject(pub(crate) Rc<dyn Any>);
 

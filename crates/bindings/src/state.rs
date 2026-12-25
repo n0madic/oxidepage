@@ -26,10 +26,12 @@ use crate::customreg::CustomElementRegistry;
 use crate::dialog::{DialogRequest, DialogResponse};
 use crate::events::{EventData, ListenerRegistry};
 use crate::filedata::{BlobData, FileReaderData};
+use crate::group::RealmGroup;
 use crate::netdata::{
     FormDataData, HeadersData, PendingNet, RequestData, ResponseData, UrlData, UrlSearchParamsData,
     XhrData,
 };
+use crate::origin::DocumentOrigin;
 use crate::storage::{SharedStorage, StorageAreaKind, StorageHandle};
 use crate::window_open::{OpenWindowRequest, OpenedWindow, WindowProxyData};
 use crate::worker::{WorkerData, WorkerEntry, WorkerHost, WorkerId, WorkerScope};
@@ -80,8 +82,8 @@ pub trait HostHooks {
     /// Drops every value of `world` these hooks hold — its timers' callbacks and
     /// arguments, its animation-frame callbacks.
     ///
-    /// Part of [`WorldState::release_js`]: the world's runtime is freed next, and
-    /// a value that outlives it aborts the process.
+    /// Part of [`WorldState::release_js`]: the world is over, and a value that
+    /// is left behind keeps its whole runtime.
     fn forget_world(&self, world: WorldId);
 
     /// Starts a `fetch`/XHR network request; returns its id. Completion flows
@@ -182,7 +184,7 @@ pub(crate) enum HostData {
     Attr(Rc<AttrData>),
     Navigator(Rc<NavigatorData>),
     WorkerNavigator(Rc<NavigatorData>),
-    /// A worker's `location`: a brand, like [`HostData::Location`].
+    /// A worker's `location`: a brand, as a worker has one address for good.
     WorkerLocation,
     /// The page's end of a worker.
     Worker(Rc<WorkerData>),
@@ -264,12 +266,92 @@ pub(crate) enum HostData {
         element: oxidepage_base::NodeId,
         attr: oxidepage_dom::LocalName,
     },
-    /// `window.location`: a brand with no state of its own — a Location *is*
-    /// the document URL, which lives in the DOM tree.
-    Location,
-    /// `window.history`: a brand; the entry list lives in
-    /// [`WorldState::history`].
-    History,
+    /// `window.location`: no state but the browsing context it is of. A
+    /// Location *is* the URL of the document there, which lives in the DOM tree.
+    Location(FrameId),
+    /// `window.history`: the browsing context it is of. The entry list lives in
+    /// [`FrameShared::history`].
+    History(FrameId),
+}
+
+impl HostData {
+    /// Lets go of the script values this object holds, whose world is ending.
+    /// False if there is nothing left of it without them.
+    pub(crate) fn forget_values(&self) -> bool {
+        match self {
+            // The callback, the value or the object it stands for is the whole
+            // of it.
+            Self::Worker(_)
+            | Self::MediaQueryList(_)
+            | Self::AbortSignal(_)
+            | Self::AbortController(_)
+            | Self::EventTarget(_)
+            | Self::ResizeObserver(_)
+            | Self::ResizeObserverEntry(_)
+            | Self::IntersectionObserver(_)
+            | Self::IntersectionObserverEntry(_)
+            | Self::Observer(_)
+            | Self::Xhr(_)
+            | Self::XhrUpload(_)
+            | Self::FileReader(_) => return false,
+            // Wrappers it would make again.
+            Self::MutationRecord(record) => {
+                record.added_nodes_js.take();
+                record.removed_nodes_js.take();
+            }
+            Self::Url(url) => {
+                url.search_params.take();
+            }
+            Self::CssRule(rule) => {
+                rule.style.take();
+            }
+            Self::CssRuleList(list) => {
+                list.items.take();
+            }
+            Self::StyleSheet(sheet) => {
+                if let SheetData::Constructed { handle, rules } = &**sheet {
+                    *handle.wrapper.borrow_mut() = JsValue::Undefined;
+                    rules.take();
+                }
+            }
+            // An event's are let go of through `owned_event_values`, since
+            // worlds of other runtimes may hold the event too.
+            Self::Event(_)
+            | Self::Collection(_)
+            | Self::NamedNodeMap(_)
+            | Self::Attr(_)
+            | Self::Navigator(_)
+            | Self::WorkerNavigator(_)
+            | Self::WorkerLocation
+            | Self::Screen(_)
+            | Self::Performance
+            | Self::PerformanceTiming
+            | Self::FontFaceSet
+            | Self::CustomElementRegistry
+            | Self::WindowProxy(_)
+            | Self::Storage(_)
+            | Self::PluginArray
+            | Self::MimeTypeArray
+            | Self::UrlSearchParams(_)
+            | Self::FormData(_)
+            | Self::Headers(_)
+            | Self::Request(_)
+            | Self::Response(_)
+            | Self::Blob(_)
+            | Self::FileList(_)
+            | Self::StyleDecl(_)
+            | Self::StyleSheetList(_)
+            | Self::DomImplementation(_)
+            | Self::DomParser
+            | Self::XmlSerializer
+            | Self::DomRect(_)
+            | Self::DomRectList(_)
+            | Self::SvgAnimatedString { .. }
+            | Self::Location(_)
+            | Self::History(_) => {}
+        }
+        true
+    }
 }
 
 /// A navigation script has asked for but the page has not yet performed.
@@ -359,10 +441,9 @@ pub struct HistoryEntry {
     /// `null`.
     ///
     /// **Not a `JsValue`** (ADR-0033 D3). The session history is page-level and
-    /// outlives any one world, so holding a live handle would both pin one
-    /// world's object graph from `FrameShared` — the invariant that keeps
-    /// teardown from aborting in `JS_FreeRuntime` — and make `history.state`
-    /// readable in exactly one world. Serialized, every world materializes its
+    /// outlives any one world, so holding a live handle would both keep that
+    /// world's runtime from `FrameShared` and make `history.state` readable in
+    /// exactly one world. Serialized, every world materializes its
     /// own copy, which is also what the spec's structured clone implies.
     pub state: Option<Arc<SerializedValue>>,
     /// Which loaded document this entry belongs to. Traversing to an entry
@@ -747,6 +828,8 @@ pub(crate) struct RecordView {
 /// JS-side references created by the bootstrap script.
 pub(crate) struct JsRefs {
     pub global: JsObject,
+    /// The bootstrap's `shared`, for the next window of this runtime.
+    pub kin: JsValue,
     pub wrapper_map: JsValue,
     pub cache_get: JsValue,
     pub cache_set: JsValue,
@@ -1012,8 +1095,7 @@ pub struct BindingCall {
 /// `bindings` must not depend on `page`, so the page's world table implements
 /// this and [`FrameShared`] holds a [`Weak`] to it. The `Weak` is load-bearing:
 /// a strong edge would close the `Page` → `WorldTable` → realm → `WorldState`
-/// → `FrameShared` cycle, leak every runtime, and turn a dropped page into the
-/// `JS_FreeRuntime` abort.
+/// → `FrameShared` cycle and leak every runtime.
 pub trait WorldEnter {
     /// Runs `f` with a [`crate::cx::BindCx`] bound to `world`.
     ///
@@ -1056,8 +1138,8 @@ pub trait WorldEnter {
 pub struct PageGlobal {
     /// Scripts run at the start of every new document, in insertion order.
     ///
-    /// Deliberately **not** cleared by `reset_for_navigation`: the whole point
-    /// is that they survive navigation. That is what makes a driver's
+    /// Deliberately **not** cleared by a navigation: the whole point is that
+    /// they survive it. That is what makes a driver's
     /// `exposeFunction` and `evaluateOnNewDocument` still be there on the next
     /// page (CDP `Page.addScriptToEvaluateOnNewDocument`).
     pub init_scripts: RefCell<Vec<InitScript>>,
@@ -1094,6 +1176,11 @@ pub struct PageGlobal {
     /// Which world's object store holds each live `objectId`, so a handle is
     /// always called in the world that owns it (ADR-0033 D10).
     pub(crate) object_worlds: RefCell<HashMap<u64, WorldId>>,
+    /// The worlds that have asked for an event type at a node or a window, by
+    /// type. Only a hint of whom to ask: nothing is taken out before the world
+    /// goes.
+    listening: RefCell<HashMap<String, Vec<WorldId>>>,
+    listening_version: Cell<u64>,
     /// Reaches another world's realm from a host callback. **Weak**: a strong
     /// edge would close the `Page -> WorldTable -> realm -> WorldState ->
     /// FrameShared -> PageGlobal` cycle and leak every runtime (D4).
@@ -1115,6 +1202,8 @@ pub struct PageGlobal {
     /// The same contexts by id, for the members that name a *frame* rather than
     /// a node — `parent`, `top`, `contentWindow`.
     frames_by_id: RefCell<HashMap<FrameId, Weak<FrameShared>>>,
+    /// See [`Self::frames_version`].
+    frames_version: Cell<u64>,
     /// `postMessage` payloads waiting to be delivered.
     ///
     /// A queue rather than a direct call, because delivery must be a **task**:
@@ -1217,10 +1306,13 @@ impl PageGlobal {
             conn_cursors: RefCell::new(HashMap::new()),
             next_object_id: Cell::new(0),
             object_worlds: RefCell::new(HashMap::new()),
+            listening: RefCell::new(HashMap::new()),
+            listening_version: Cell::new(0),
             enter: RefCell::new(Weak::<crate::state::NoWorlds>::new()),
             frame_host: RefCell::new(Weak::<crate::state::NoWorlds>::new()),
             frames: RefCell::new(HashMap::new()),
             frames_by_id: RefCell::new(HashMap::new()),
+            frames_version: Cell::new(0),
             messages: RefCell::new(VecDeque::new()),
         })
     }
@@ -1233,11 +1325,24 @@ impl PageGlobal {
         self.frames_by_id
             .borrow_mut()
             .insert(frame.frame(), Rc::downgrade(frame));
+        self.note_frames_changed();
+    }
+
+    /// Changes whenever a browsing context comes, goes, takes another name or
+    /// shows a document of another origin. What the tree knows of `<iframe>`s
+    /// it counts itself: see [`DomTree::frame_version`].
+    pub(crate) fn frames_version(&self) -> u64 {
+        self.frames_version.get()
+    }
+
+    fn note_frames_changed(&self) {
+        self.frames_version.set(self.frames_version.get() + 1);
     }
 
     /// Forgets a browsing context entirely (not merely a document it left).
     pub fn forget_frame(&self, frame: FrameId) {
         self.frames_by_id.borrow_mut().remove(&frame);
+        self.note_frames_changed();
     }
 
     /// One of this page's browsing contexts by id.
@@ -1396,6 +1501,7 @@ impl PageGlobal {
     /// Forgets a browsing context, or a document it no longer renders.
     pub fn unregister_frame(&self, document: NodeId) {
         self.frames.borrow_mut().remove(&document);
+        self.note_frames_changed();
     }
 
     /// Whether any browsing context has a navigation queued.
@@ -1503,6 +1609,38 @@ impl PageGlobal {
         self.object_worlds.borrow_mut().remove(&object_id);
     }
 
+    pub(crate) fn note_listening(&self, event_type: &str, world: WorldId) {
+        let mut listening = self.listening.borrow_mut();
+        match listening.get_mut(event_type) {
+            Some(worlds) if worlds.contains(&world) => return,
+            Some(worlds) => worlds.push(world),
+            None => {
+                listening.insert(event_type.to_owned(), vec![world]);
+            }
+        }
+        self.listening_version.set(self.listening_version.get() + 1);
+    }
+
+    /// Changes whenever what [`Self::for_each_listening`] says may have.
+    pub(crate) fn listening_version(&self) -> u64 {
+        self.listening_version.get()
+    }
+
+    pub(crate) fn for_each_listening(&self, event_type: &str, f: impl FnMut(WorldId)) {
+        if let Some(worlds) = self.listening.borrow().get(event_type) {
+            worlds.iter().copied().for_each(f);
+        }
+    }
+
+    /// Forgets what a torn-down world listened for: its id is used again.
+    pub fn forget_listening(&self, world: WorldId) {
+        self.listening.borrow_mut().retain(|_, worlds| {
+            worlds.retain(|&w| w != world);
+            !worlds.is_empty()
+        });
+        self.listening_version.set(self.listening_version.get() + 1);
+    }
+
     /// Forgets every handle of one world (a commit, or a world teardown).
     pub fn forget_objects_of(&self, world: WorldId) {
         self.object_worlds.borrow_mut().retain(|_, w| *w != world);
@@ -1540,6 +1678,16 @@ impl PageGlobal {
         self.conn_cursors.borrow_mut().insert(world, seq);
     }
 
+    /// The sequence number up to which every live world has read the log.
+    pub(crate) fn lowest_conn_cursor(&self) -> u64 {
+        self.conn_cursors
+            .borrow()
+            .values()
+            .copied()
+            .min()
+            .unwrap_or(0)
+    }
+
     /// Empties the log and every cursor at a document commit.
     ///
     /// The log is trimmed below the *minimum* live cursor, so without this a
@@ -1574,9 +1722,8 @@ impl PageGlobal {
 /// moves to `PageGlobal`.
 ///
 /// **Holds no `JsValue`.** That is the invariant that makes teardown tractable
-/// with one `Runtime` per world: a `Persistent` outliving its runtime aborts
-/// the process in `JS_FreeRuntime`, and a shared container could otherwise
-/// hold values from several worlds at once. `SessionHistory` was the one
+/// with one `Runtime` per world: a value keeps its runtime alive, and a shared
+/// container could otherwise hold values from several worlds at once. `SessionHistory` was the one
 /// violator and now stores serialized state (D3/D5); the only shared owner
 /// of JS values left is `LoopHooks`, whose timer and rAF callbacks each carry
 /// the world that created them.
@@ -1596,7 +1743,9 @@ pub struct FrameShared {
     parent_frame: Option<FrameId>,
     /// The `sandbox` restrictions this browsing context runs under
     /// (ADR-0035 D11).
-    pub(crate) sandbox: Cell<Sandbox>,
+    sandbox: Cell<Sandbox>,
+    /// The origin this context's document was given when it was loaded.
+    origin: RefCell<DocumentOrigin>,
     /// This frame's **default** world — its `window`, the one a driver sees as
     /// `isDefault`.
     ///
@@ -1614,8 +1763,8 @@ pub struct FrameShared {
     ///
     /// A `Cell` because a commit replaces the document node. For the top-level
     /// context that node is always arena slot `(0, gen 1)`, which is what lets
-    /// the JS `document` wrapper survive navigation; a nested context gets a
-    /// fresh id per commit.
+    /// the JS `document` wrapper survive `document.open()`; a nested context
+    /// gets a fresh id per commit.
     pub(crate) document: Cell<NodeId>,
     /// The style engine (stylo): document stylesheet set + computed values.
     pub style: Rc<RefCell<StyleEngine>>,
@@ -1718,9 +1867,7 @@ pub struct FrameShared {
     ///
     /// Ids only, deliberately: a world's name and `context_id` live on the
     /// world table and on the live [`WorldState::context_id`], and mirroring
-    /// them here bought nothing but drift — `reset_for_navigation` mints a new
-    /// context id on the `Cell` and a copy stored here would keep answering
-    /// with the dead one.
+    /// them here bought nothing but drift.
     pub(crate) worlds: RefCell<Vec<WorldId>>,
     /// Completed fetches this context started, each with its sequence number
     /// (ADR-0044). Shared by the context's worlds; each world's `performance`
@@ -1744,9 +1891,8 @@ pub struct WorldState {
     pub id: WorldId,
     /// `""` for the main world, else the name a driver created it under.
     pub name: String,
-    /// CDP's `Runtime.ExecutionContextId` for this world, re-minted on every
-    /// commit because a commit rebuilds the world against a fresh global.
-    pub context_id: Cell<u64>,
+    /// CDP's `Runtime.ExecutionContextId` for this world.
+    pub context_id: u64,
     /// The document tree, shared with the parser during loads.
     pub dom: Rc<RefCell<DomTree>>,
     /// The style engine (stylo): document stylesheet set + computed values.
@@ -1758,7 +1904,8 @@ pub struct WorldState {
     pub(crate) navigator: Rc<NavigatorData>,
     /// Immutable Screen profile and its realm-stable wrapper.
     pub(crate) screen: Rc<ScreenData>,
-    pub(crate) slab: RefCell<Slab>,
+    /// What it has in common with the worlds it shares a runtime with.
+    pub group: Rc<RealmGroup>,
     pub(crate) js: RefCell<Option<JsRefs>>,
     pub(crate) listeners: RefCell<ListenerRegistry>,
     /// Event handlers (`onload`, `onerror`, ...) installed on an event target,
@@ -1775,23 +1922,12 @@ pub struct WorldState {
     pub(crate) interfaces: RefCell<HashMap<String, InterfaceEntry>>,
     /// Constants collected between `begin_interface` and `finish_interface`.
     pub(crate) pending_consts: RefCell<Vec<(String, f64)>>,
-    /// `[SameObject]` wrapper cache: (node slot index, generation, member) →
-    /// wrapper. The generation guards against a freed node's index being reused
-    /// by a different node inheriting a stale cached wrapper.
-    pub(crate) same_object: RefCell<HashMap<(u32, u32, &'static str), JsValue>>,
-    /// Every `Storage` handle installed in this realm, so a navigation can
-    /// re-point them all at the new origin's areas (see `refresh_storage`).
-    pub(crate) storage_handles: RefCell<Vec<Rc<StorageHandle>>>,
     /// In-flight `fetch`/XHR requests awaiting completion, keyed by id.
     pub(crate) pending_net: RefCell<HashMap<RequestId, PendingNet>>,
     /// Realm-stable `location` / `history` wrappers (the `navigator_js`
-    /// pattern: one object per realm, surviving navigation).
+    /// pattern).
     pub(crate) location_js: RefCell<Option<JsValue>>,
     pub(crate) history_js: RefCell<Option<JsValue>>,
-    /// The DOM spec's "mutation observer microtask queued" flag. Set when a
-    /// record is queued and the compound microtask is enqueued; cleared when
-    /// that microtask runs, so at most one is outstanding.
-    pub(crate) mutation_microtask_queued: Cell<bool>,
     /// The realm's associated Navigator wrapper (`navigator` and
     /// `clientInformation` both return this exact object).
     pub(crate) navigator_js: RefCell<Option<JsValue>>,
@@ -1853,11 +1989,13 @@ pub struct WorldState {
     /// The indices are own accessors on the global (HTML's *indexed* window
     /// properties, `window[0]` / `window.frames[0]`); the names are accessors
     /// on `named_props`, where they take precedence over an element id, as HTML
-    /// orders them. Doubles as the change signature: syncing costs one `Vec`
-    /// comparison for a window whose frames did not move.
+    /// orders them.
     pub(crate) frame_props: RefCell<Vec<(FrameId, String)>>,
+    /// The `BindCx::frames_version` that `frame_props` is of; `None` before the
+    /// first sync.
+    pub(crate) frame_props_version: Cell<Option<u64>>,
     /// This realm's `WindowProxy` per browsing context, so the object has the
-    /// identity HTML gives it. See `BindCx::new_frame_proxy`.
+    /// identity HTML gives it. See `BindCx::window_to_js`.
     pub(crate) frame_proxies: RefCell<HashMap<FrameId, JsObject>>,
     /// The realm's custom-element registry (`window.customElements`).
     /// Definitions and `whenDefined` promises live here; the DOM mirrors only
@@ -1915,12 +2053,10 @@ pub struct WorldState {
     /// Events whose subinterface payload holds a `JsValue` **of this world**,
     /// held weakly (ADR-0033 D5).
     ///
-    /// An `EventData` is shared by every world that wraps it, and a world's
-    /// slab is not cleared on navigation — so a main-world wrapper can keep a
-    /// utility world's `CustomEvent.detail` alive past that world's teardown,
-    /// and freeing the runtime under it aborts the process in
-    /// `JS_FreeRuntime`. `release_js` walks this and clears the values it owns
-    /// while the runtime is still alive. Weak, so an event nobody holds is
+    /// An `EventData` is shared by every world that wraps it, so a main-world
+    /// wrapper can keep a utility world's `CustomEvent.detail`, and with it that
+    /// world's runtime, past that world's teardown. `release_js` walks this and
+    /// clears the values it owns. Weak, so an event nobody holds is
     /// collected normally and this never keeps one alive.
     pub(crate) owned_event_values: RefCell<Vec<std::rc::Weak<RefCell<crate::events::EventData>>>>,
     /// This world's materialized `history.state` and the serialized value it
@@ -2016,6 +2152,7 @@ impl FrameShared {
         style_engine.set_font_metrics_provider(layout.borrow().font_metrics_factory());
         let style = Rc::new(RefCell::new(style_engine));
         let initial_url = dom.borrow().document_url_of(document).to_owned();
+        let origin = DocumentOrigin::of_url(&initial_url);
         let start = std::time::Instant::now();
         let time_origin_epoch_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2027,6 +2164,7 @@ impl FrameShared {
             frame,
             parent_frame,
             sandbox: Cell::new(Sandbox::unrestricted()),
+            origin: RefCell::new(origin),
             default_world: Cell::new(MAIN_WORLD),
             dom,
             document: Cell::new(document),
@@ -2113,13 +2251,32 @@ impl FrameShared {
         self.sandbox.get()
     }
 
-    /// Applies the `sandbox` content attribute of this context's `<iframe>`.
+    /// Gives this context's new document its restrictions and its origin, which
+    /// it keeps: HTML applies a `sandbox` attribute **at load**, and moving the
+    /// address (`pushState`, a fragment) changes nothing about who it is.
     ///
-    /// Called at each of the frame's navigations: HTML applies the attribute's
-    /// value **at load**, so changing it afterwards affects the next document
-    /// rather than the current one.
-    pub fn set_sandbox(&self, sandbox: Sandbox) {
+    /// `origin` is what the document would act with outside a sandbox.
+    pub fn set_document_origin(&self, sandbox: Sandbox, origin: DocumentOrigin) {
         self.sandbox.set(sandbox);
+        *self.origin.borrow_mut() = if sandbox.same_origin {
+            origin
+        } else {
+            DocumentOrigin::opaque()
+        };
+        self.global.note_frames_changed();
+    }
+
+    /// The origin of this context's document. Two contexts may reach into each
+    /// other iff these are equal.
+    #[must_use]
+    pub fn document_origin(&self) -> DocumentOrigin {
+        self.origin.borrow().clone()
+    }
+
+    /// Whether this context's document and `other`'s have one origin.
+    #[must_use]
+    pub fn is_same_origin(&self, other: &Self) -> bool {
+        *self.origin.borrow() == *other.origin.borrow()
     }
 
     /// The embedding browsing context, or `None` for the top-level one.
@@ -2175,7 +2332,7 @@ impl FrameShared {
 
     /// A monotonic Unix-epoch timestamp in milliseconds; see
     /// [`WorldState::epoch_now_ms`].
-    fn epoch_now_ms(&self) -> f64 {
+    pub fn epoch_now_ms(&self) -> f64 {
         self.time_origin_epoch_ms + self.start.elapsed().as_secs_f64() * 1000.0
     }
 
@@ -2260,18 +2417,14 @@ impl FrameShared {
 
     /// This context's document as the one a request is made for.
     ///
-    /// **The one place a document's origin is derived** (ADR-0047). The URL
-    /// alone does not give it: a `sandbox` without `allow-same-origin` makes it
-    /// opaque at whatever address the document has, `srcdoc` ones at their
-    /// embedder's. Anything that decides by origin — a request, a cookie, a
-    /// storage area, the origin a message is stamped with — asks here.
+    /// The URL alone does not give the origin ([`Self::document_origin`]).
+    /// Anything that decides by it — a request, a cookie, a storage area, the
+    /// origin a message is stamped with — asks here (ADR-0047).
     #[must_use]
     pub fn initiator(&self) -> oxidepage_net::Initiator {
-        let url = self.document_url();
-        if self.sandbox().same_origin {
-            oxidepage_net::Initiator::new(url)
-        } else {
-            oxidepage_net::Initiator::opaque(url)
+        oxidepage_net::Initiator {
+            url: self.document_url(),
+            origin: self.origin.borrow().for_requests(),
         }
     }
 
@@ -2318,13 +2471,12 @@ impl FrameShared {
     /// simplification: the boundary that matters is between pages.
     #[must_use]
     pub fn storage_key(&self) -> String {
-        let own = self.initiator();
-        if own.origin.is_tuple() {
-            return own.origin.ascii_serialization();
+        let own = self.origin.borrow().for_requests();
+        if own.is_tuple() {
+            return own.ascii_serialization();
         }
-        if self.sandbox().same_origin
-            && let Some(embedder) = self.parent_frame.and_then(|id| self.global.frame_state(id))
-            && crate::imp::htmli_frame_element::same_origin(&embedder.document_url(), &own.url)
+        if let Some(embedder) = self.parent_frame.and_then(|id| self.global.frame_state(id))
+            && self.is_same_origin(&embedder)
         {
             return embedder.storage_key();
         }
@@ -2350,6 +2502,7 @@ impl FrameShared {
 
     pub fn set_name(&self, name: &str) {
         *self.name.borrow_mut() = name.to_owned();
+        self.global.note_frames_changed();
     }
 
     /// Queues a navigation for this browsing context.
@@ -2372,7 +2525,15 @@ impl FrameShared {
         if queue.len() >= MAX_PENDING_NAVIGATIONS {
             return;
         }
-        queue.push_back(navigation);
+        // A `javascript:` URL is for the document there is now. A browser runs
+        // it while a load is still under way, so here it goes first.
+        let loads = |queued: &PendingNavigation| matches!(queued, PendingNavigation::Load { .. });
+        let at = match navigation {
+            PendingNavigation::JavaScriptUrl { .. } => queue.iter().position(loads),
+            _ => None,
+        };
+        let at = at.unwrap_or(queue.len());
+        queue.insert(at, navigation);
     }
 
     /// Takes the next navigation this browsing context has queued for itself.
@@ -2430,28 +2591,210 @@ impl FrameShared {
         std::mem::take(&mut self.pending_scroll_targets.borrow_mut())
     }
 
-    /// Drops every isolated world from the registry.
-    ///
-    /// The page calls this at a commit, *before* rebuilding them: the rebuild
-    /// goes through `install_world`, which re-appends, and an entry left behind
+    /// Drops every world from the registry. The page calls this at a commit,
+    /// *before* the new document's worlds are installed: an entry left behind
     /// would keep a torn-down world in `world_ids`' no-table fallback.
-    pub fn forget_isolated_worlds(&self) {
-        // *This frame's* default world, not the `MAIN_WORLD` constant: a child
-        // frame's is a fresh id, and comparing against the constant would drop
-        // the world it is trying to keep (ADR-0035 D3).
-        let default = self.default_world.get();
-        self.worlds.borrow_mut().retain(|id| *id == default);
-    }
-
-    /// Drops **every** world from the registry, the default one included.
-    ///
-    /// What a *nested* frame's commit needs, where
-    /// [`Self::forget_isolated_worlds`] is not enough: the frame's realm is
-    /// rebuilt whole, so its default world gets a fresh id too, and retaining
-    /// the outgoing default would keep a torn-down world in `world_ids`'
-    /// no-table fallback for the life of the page.
     pub fn forget_worlds(&self) {
         self.worlds.borrow_mut().clear();
+    }
+
+    /// Drops what is waiting for the window that ends here. None of it may be
+    /// run in, or delivered to, the one that takes its place, which can be
+    /// another site's (ADR-0053 D5).
+    ///
+    /// A queued load or traversal stays. It names a place to go and not a
+    /// window, and the commit path takes the request before it starts loading:
+    /// one that is still here was asked for later, and is still to be made.
+    pub fn end_window(&self) {
+        self.global
+            .messages
+            .borrow_mut()
+            .retain(|message| message.target != self.frame);
+        self.pending_navigation
+            .borrow_mut()
+            .retain(|navigation| match navigation {
+                PendingNavigation::Load { .. } | PendingNavigation::Traverse { .. } => true,
+                PendingNavigation::JavaScriptUrl { .. } => false,
+                // The embedder's own markup is addressed to the page.
+                PendingNavigation::ReplaceDocument {
+                    preserve_contexts, ..
+                } => !preserve_contexts,
+            });
+        // A script-created parser belongs to the document that opened it.
+        self.script_parser_buffer.borrow_mut().take();
+        self.script_parser_flushed.set(0);
+        self.resource_timings.borrow_mut().clear();
+    }
+
+    /// Forgets what the outgoing top-level document left with its browsing
+    /// context. `new_window` is `false` for the `document.open()` replacement,
+    /// which destroys no window (ADR-0034 D2).
+    ///
+    /// The worlds are not its concern: they are replaced whole, or reset by
+    /// [`WorldState::reset_for_replacement`].
+    pub fn start_document(&self, new_window: bool) {
+        // Targets of the tree being replaced.
+        self.pending_scroll_targets.borrow_mut().clear();
+        // Page-level, like the arena: the log and every cursor name nodes of
+        // the document being replaced.
+        self.global.reset_connectivity();
+        self.dom.borrow_mut().clear_custom_elements();
+        self.current_script.set(None);
+        self.parser_script_active.set(false);
+        self.pending_parser_write.borrow_mut().clear();
+        self.parser_write_calls.set(0);
+        self.parser_write_bytes.set(0);
+        // A group the outgoing document opened must not indent the next one.
+        self.console_group_depth.set(0);
+        if new_window {
+            // A payload the outgoing document queued belongs to a window that
+            // is gone; reporting it would name an execution context a driver
+            // has just been told to forget.
+            //
+            // A replacement destroys none, so the payload is still owed to the
+            // driver — and dropping it is the `exposeBinding` deadlock ADR-0034
+            // D1 exists to remove: the driver is never told the binding was
+            // called, so it never resolves the promise the page is waiting on.
+            // Reachable whenever a `document.close()` lands before the loop
+            // reaches `drain_binding_events`.
+            self.global.binding_calls.borrow_mut().clear();
+            // Its script-created parser ends too, which a *replacement* must
+            // not do: the commit it is reacting to is the one this very parser
+            // produced, and script keeps the document open until `close()`.
+            // Clearing it there would close the parser as a side effect of its
+            // own first flush, and every later write would land nowhere.
+            self.end_window();
+        }
+    }
+
+    /// Marks the parser as owning handles into the tree (suspends freeing).
+    pub fn set_parsing(&self, parsing: bool) {
+        self.parsing.set(parsing);
+    }
+
+    /// True while the parser holds handles into the tree.
+    #[must_use]
+    pub fn parsing(&self) -> bool {
+        self.parsing.get()
+    }
+
+    /// See [`WorldState::whole_document_visible`]. Set by the embedder before
+    /// the page runs, so the observers script installs at startup see it.
+    pub fn set_whole_document_visible(&self, whole: bool) {
+        self.whole_document_visible.set(whole);
+    }
+
+    /// The time origin behind [`WorldState::epoch_now_ms`]: the monotonic base
+    /// and the wall-clock reading paired with it.
+    ///
+    /// Exposed so the embedder's own event loop can stamp its payloads off the
+    /// *same* clock — a second, independently-seeded origin would put console
+    /// lines and loop-emitted events on timescales that cannot be merged.
+    #[must_use]
+    pub fn time_origin(&self) -> (std::time::Instant, f64) {
+        (self.start, self.time_origin_epoch_ms)
+    }
+
+    /// Marks entry/exit of the parser-inserted classic script task.
+    pub fn set_parser_script_active(&self, active: bool) {
+        self.parser_script_active.set(active);
+    }
+
+    pub fn take_parser_write(&self) -> String {
+        std::mem::take(&mut *self.pending_parser_write.borrow_mut())
+    }
+
+    /// Replaces `navigator.languages` for every world at once.
+    ///
+    /// The data is page-level (one `Rc<NavigatorData>` shared by all worlds),
+    /// so this is one write; the per-world frozen arrays are dropped by
+    /// [`WorldState::forget_navigator_caches`].
+    pub fn set_navigator_languages(&self, languages: Vec<String>) {
+        *self.navigator.languages.borrow_mut() = languages;
+    }
+
+    /// The markup an **unclosed** script-created parser has accumulated, if it
+    /// has grown since the last time this asked.
+    ///
+    /// The parser stays *open*: `document.open()` opens a document until
+    /// `close()` or a navigation, so a `write` from a later task must still
+    /// land. Taking the buffer here — which is what closing it means — made
+    /// `document.open(); write(a);` followed by `setTimeout(() => write(b))`
+    /// drop `b` on the floor, warn-and-noop, with no parser left to receive it.
+    ///
+    /// `None` when nothing is open, when nothing has been written, or when
+    /// nothing has been written *since the last flush* — the last being what
+    /// keeps the task boundary from re-committing the same markup every turn of
+    /// the loop.
+    #[must_use]
+    pub fn unflushed_script_parser(&self) -> Option<String> {
+        let buffer = self.script_parser_buffer.borrow();
+        let buffer = buffer.as_ref()?;
+        if buffer.is_empty() || buffer.len() == self.script_parser_flushed.get() {
+            return None;
+        }
+        self.script_parser_flushed.set(buffer.len());
+        Some(buffer.clone())
+    }
+
+    /// Queues a `scroll` event for `target` (`None` = the viewport) on the
+    /// page's event loop — the same path a script scroll takes, so an
+    /// embedder-driven scroll has no event path of its own.
+    pub fn queue_scroll_event(&self, target: Option<oxidepage_base::NodeId>) {
+        self.pending_scroll_targets.borrow_mut().push(target);
+    }
+
+    /// [`Self::queue_scroll_event`] for the viewport.
+    pub fn queue_viewport_scroll_event(&self) {
+        self.queue_scroll_event(None);
+    }
+
+    /// Drops every queued navigation, returning how many were dropped.
+    ///
+    /// This is CDP's `Page.stopLoading` reaching in. It cancels what has been
+    /// *asked for* and not yet performed; a document fetch already in flight is
+    /// beyond it, because the page thread is inside that fetch and services no
+    /// ordinary job until it returns (ADR-0027 D3).
+    pub fn clear_pending_navigations(&self) -> usize {
+        let mut queue = self.pending_navigation.borrow_mut();
+        let dropped = queue.len();
+        queue.clear();
+        dropped
+    }
+
+    /// Queues the replacement document a script-created parser collected
+    /// (ADR-0034 D2).
+    pub fn queue_document_replacement(&self, html: String) {
+        self.request_navigation(PendingNavigation::ReplaceDocument {
+            html,
+            preserve_contexts: true,
+        });
+    }
+
+    /// Queues an embedder's whole-document replacement (`Page::load_html`),
+    /// which does **not** keep its realms.
+    pub fn queue_embedder_document(&self, html: String) {
+        self.request_navigation(PendingNavigation::ReplaceDocument {
+            html,
+            preserve_contexts: false,
+        });
+    }
+
+    /// The session history, for the page's navigation driver.
+    #[must_use]
+    pub fn history(&self) -> std::cell::RefMut<'_, SessionHistory> {
+        self.history.borrow_mut()
+    }
+
+    /// Sets `document.referrer` (the page, at commit time).
+    pub fn set_referrer(&self, referrer: String) {
+        *self.referrer.borrow_mut() = referrer;
+    }
+
+    /// This document's identity among the subscribers of its storage areas.
+    #[must_use]
+    pub fn storage_subscriber(&self) -> crate::storage::StorageSubscriber {
+        self.storage_subscriber
     }
 }
 
@@ -2504,9 +2847,6 @@ impl WorldEnter for NoWorlds {
 /// without entering JavaScript to ask.
 #[derive(Default)]
 pub(crate) struct PerformanceTasks {
-    /// Changes with every document: the realm outlives a navigation, the
-    /// timeline and its observers do not.
-    pub(crate) epoch: Cell<u32>,
     /// An observer has entries waiting.
     pub(crate) due: Cell<bool>,
     /// Some observer wants `resource` entries, which appear as fetches
@@ -2516,18 +2856,27 @@ pub(crate) struct PerformanceTasks {
     seen_resource: Cell<u64>,
 }
 
-impl PerformanceTasks {
-    fn start_document(&self) {
-        self.epoch.set(self.epoch.get().wrapping_add(1));
-        self.due.set(false);
-        self.watches_resources.set(false);
-    }
-}
-
 impl WorldState {
     /// Builds one world over the shared state of a browsing context.
     #[must_use]
-    pub fn new(frame: Rc<FrameShared>, id: WorldId, name: String) -> Self {
+    pub fn new(
+        frame: Rc<FrameShared>,
+        id: WorldId,
+        name: String,
+        group: Rc<RealmGroup>,
+    ) -> Rc<Self> {
+        let world = Rc::new(Self::build(frame, id, name, group, None));
+        world.group.join(&world);
+        world
+    }
+
+    fn build(
+        frame: Rc<FrameShared>,
+        id: WorldId,
+        name: String,
+        group: Rc<RealmGroup>,
+        worker_scope: Option<WorkerScope>,
+    ) -> Self {
         let context_id = frame.global.next_context_id();
         Self {
             dom: Rc::clone(&frame.dom),
@@ -2539,8 +2888,8 @@ impl WorldState {
             frame,
             id,
             name,
-            context_id: Cell::new(context_id),
-            slab: RefCell::new(Slab::default()),
+            context_id,
+            group,
             js: RefCell::new(None),
             listeners: RefCell::new(ListenerRegistry::default()),
             event_handlers: RefCell::new(HashMap::new()),
@@ -2548,12 +2897,9 @@ impl WorldState {
             observers: RefCell::new(Vec::new()),
             interfaces: RefCell::new(HashMap::new()),
             pending_consts: RefCell::new(Vec::new()),
-            same_object: RefCell::new(HashMap::new()),
-            storage_handles: RefCell::new(Vec::new()),
             pending_net: RefCell::new(HashMap::new()),
             location_js: RefCell::new(None),
             history_js: RefCell::new(None),
-            mutation_microtask_queued: Cell::new(false),
             navigator_js: RefCell::new(None),
             screen_js: RefCell::new(None),
             performance_js: RefCell::new(None),
@@ -2571,6 +2917,7 @@ impl WorldState {
             named_prop_keys: RefCell::new(HashSet::new()),
             named_props_version: Cell::new(None),
             frame_props: RefCell::new(Vec::new()),
+            frame_props_version: Cell::new(None),
             frame_proxies: RefCell::new(HashMap::new()),
             custom_elements: RefCell::new(CustomElementRegistry::default()),
             custom_wrappers: RefCell::new(HashMap::new()),
@@ -2584,18 +2931,18 @@ impl WorldState {
             plugins_js: RefCell::new(None),
             mime_types_js: RefCell::new(None),
             workers: RefCell::new(HashMap::new()),
-            worker_scope: None,
+            worker_scope,
             reporting_exception: Cell::new(false),
         }
     }
 
     /// Builds the one world of a dedicated worker.
     #[must_use]
-    pub(crate) fn new_worker(frame: Rc<FrameShared>, id: WorldId, scope: WorkerScope) -> Self {
-        Self {
-            worker_scope: Some(scope),
-            ..Self::new(frame, id, String::new())
-        }
+    pub(crate) fn new_worker(frame: Rc<FrameShared>, id: WorldId, scope: WorkerScope) -> Rc<Self> {
+        let group = RealmGroup::new();
+        let world = Rc::new(Self::build(frame, id, String::new(), group, Some(scope)));
+        world.group.join(&world);
+        world
     }
 
     /// `isSecureContext`: a worker is what the document that started it is.
@@ -2614,12 +2961,6 @@ impl WorldState {
         } else {
             GlobalKind::Window
         }
-    }
-
-    /// This document's identity among the subscribers of its storage areas.
-    #[must_use]
-    pub fn storage_subscriber(&self) -> crate::storage::StorageSubscriber {
-        self.frame.storage_subscriber
     }
 
     /// True for **this frame's** default world — its `window`. Custom elements,
@@ -2665,18 +3006,15 @@ impl WorldState {
 
     /// Drops every JavaScript value this world holds.
     ///
-    /// Called by the page's teardown **while this world's runtime is still
-    /// alive** (ADR-0033 D4). A `Persistent` freed after `JS_FreeRuntime`
-    /// aborts the process on a non-empty `gc_obj_list`, so the values must go
-    /// first — and *releasing the values* is the mechanism rather than
-    /// *counting the owners*, because `Page` deliberately keeps its own
-    /// `Rc<WorldState>` for the main world and the realm holds a third as
-    /// `Rc<dyn Any>`. Dropping one strong reference proves nothing; emptying
-    /// the containers does.
+    /// Called when the world ends, **while its runtime is still alive**
+    /// (ADR-0033 D4). A value holds its runtime (ADR-0053 D4), and this state is
+    /// itself held by the realm and by whatever scope is on the stack, so
+    /// emptying the containers is the mechanism and *counting the owners* is
+    /// not: dropping one strong reference proves nothing.
     ///
     /// A new `JsValue`-holding field on `WorldState` must be cleared here. The
-    /// cost of forgetting is a process abort at page teardown, which is what
-    /// `dropping_a_page_with_live_worlds_is_clean` is for.
+    /// cost of forgetting can be the whole heap of a document that is gone,
+    /// which is what `dropping_a_page_with_live_worlds_is_clean` is for.
     pub fn release_js(&self) {
         // First: any event payload holding a value of *this* world. These live
         // in shared `EventData`s that other worlds' wrappers may still hold, so
@@ -2693,13 +3031,11 @@ impl WorldState {
         // everything else points at, so they go last among the big ones; order
         // is not load-bearing within this function, only that it runs before
         // the runtime dies.
-        self.slab.borrow_mut().clear();
+        self.group.leave(self.id);
         self.listeners.borrow_mut().clear();
         self.event_handlers.borrow_mut().clear();
         self.handler_attr_seen.borrow_mut().clear();
         self.observers.borrow_mut().clear();
-        self.same_object.borrow_mut().clear();
-        self.storage_handles.borrow_mut().clear();
         self.pending_net.borrow_mut().clear();
         self.frame_proxies.borrow_mut().clear();
         self.font_ready_resolvers.borrow_mut().clear();
@@ -2737,57 +3073,12 @@ impl WorldState {
         *self.js.borrow_mut() = None;
     }
 
-    /// Marks the parser as owning handles into the tree (suspends freeing).
-    pub fn set_parsing(&self, parsing: bool) {
-        self.frame.parsing.set(parsing);
-    }
-
-    /// True while the parser holds handles into the tree.
-    #[must_use]
-    pub fn parsing(&self) -> bool {
-        self.frame.parsing.get()
-    }
-
-    /// See [`WorldState::whole_document_visible`]. Set by the embedder before
-    /// the page runs, so the observers script installs at startup see it.
-    pub fn set_whole_document_visible(&self, whole: bool) {
-        self.frame.whole_document_visible.set(whole);
-    }
-
-    /// The time origin behind [`WorldState::epoch_now_ms`]: the monotonic base
-    /// and the wall-clock reading paired with it.
-    ///
-    /// Exposed so the embedder's own event loop can stamp its payloads off the
-    /// *same* clock — a second, independently-seeded origin would put console
-    /// lines and loop-emitted events on timescales that cannot be merged.
-    #[must_use]
-    pub fn time_origin(&self) -> (std::time::Instant, f64) {
-        (self.frame.start, self.frame.time_origin_epoch_ms)
-    }
-
     /// A monotonic Unix-epoch timestamp in milliseconds (time origin plus the
     /// monotonic clock elapsed since — never a fresh `SystemTime`, so timing
     /// milestones stay ordered even if the wall clock steps).
     #[must_use]
     pub fn epoch_now_ms(&self) -> f64 {
         self.frame.epoch_now_ms()
-    }
-
-    /// `document.readyState` of this world's document.
-    #[must_use]
-    pub fn ready_state(&self) -> ReadyState {
-        self.frame.ready_state()
-    }
-
-    /// Records a lifecycle milestone of this world's document; see
-    /// [`FrameShared::mark_timing`].
-    pub fn mark_timing(&self, milestone: crate::state::TimingMilestone) {
-        self.frame.mark_timing(milestone);
-    }
-
-    /// Marks entry/exit of the parser-inserted classic script task.
-    pub fn set_parser_script_active(&self, active: bool) {
-        self.frame.parser_script_active.set(active);
     }
 
     /// Queues markup for the suspended HTML parser. `Ok(false)` means the
@@ -2813,20 +3104,7 @@ impl WorldState {
         Ok(true)
     }
 
-    pub fn take_parser_write(&self) -> String {
-        std::mem::take(&mut *self.frame.pending_parser_write.borrow_mut())
-    }
-
     // === the navigator profile (ADR-0034 D6) ===
-
-    /// Replaces `navigator.languages` for every world at once.
-    ///
-    /// The data is page-level (one `Rc<NavigatorData>` shared by all worlds),
-    /// so this is one write; the per-world frozen arrays are dropped by
-    /// [`Self::forget_navigator_caches`].
-    pub fn set_navigator_languages(&self, languages: Vec<String>) {
-        *self.frame.navigator.languages.borrow_mut() = languages;
-    }
 
     /// Drops the frozen `navigator.languages`/`plugins`/`mimeTypes` values
     /// this world handed out.
@@ -2864,30 +3142,6 @@ impl WorldState {
     #[must_use]
     pub fn script_parser_is_open(&self) -> bool {
         self.frame.script_parser_buffer.borrow().is_some()
-    }
-
-    /// The markup an **unclosed** script-created parser has accumulated, if it
-    /// has grown since the last time this asked.
-    ///
-    /// The parser stays *open*: `document.open()` opens a document until
-    /// `close()` or a navigation, so a `write` from a later task must still
-    /// land. Taking the buffer here — which is what closing it means — made
-    /// `document.open(); write(a);` followed by `setTimeout(() => write(b))`
-    /// drop `b` on the floor, warn-and-noop, with no parser left to receive it.
-    ///
-    /// `None` when nothing is open, when nothing has been written, or when
-    /// nothing has been written *since the last flush* — the last being what
-    /// keeps the task boundary from re-committing the same markup every turn of
-    /// the loop.
-    #[must_use]
-    pub fn unflushed_script_parser(&self) -> Option<String> {
-        let buffer = self.frame.script_parser_buffer.borrow();
-        let buffer = buffer.as_ref()?;
-        if buffer.is_empty() || buffer.len() == self.frame.script_parser_flushed.get() {
-            return None;
-        }
-        self.frame.script_parser_flushed.set(buffer.len());
-        Some(buffer.clone())
     }
 
     /// Appends to the script-created parser, if one is open.
@@ -2932,18 +3186,6 @@ impl WorldState {
         self.pending_net.borrow().len()
     }
 
-    /// Discards the previous document's script-visible pending work on
-    /// navigation, returning the request ids the caller must abort.
-    ///
-    /// The realm survives a navigation, so without this the old document's
-    /// `fetch`/XHR completions would resolve their promises — running doc-1
-    /// script against doc-2 — and its queued `scroll` targets would dispatch
-    /// events at node ids belonging to the replaced tree.
-    #[must_use]
-    pub fn reset_for_navigation(&self) -> Vec<RequestId> {
-        self.reset_for_navigation_with(/* new_context */ true)
-    }
-
     /// Whether this world's performance timeline has a task to run.
     #[must_use]
     pub fn performance_task_due(&self) -> bool {
@@ -2962,17 +3204,17 @@ impl WorldState {
             .set(self.frame.last_resource_timing());
     }
 
-    /// [`Self::reset_for_navigation`], with the option to keep the execution
-    /// context alive.
+    /// Forgets what this world knew about the document that `document.open()`
+    /// is replacing, and returns the requests its scripts had in flight, for
+    /// the caller to abort.
     ///
-    /// `new_context == false` is the `document.open()` replacement (ADR-0034
-    /// D2): HTML keeps the same `Window` and environment settings object, so
-    /// renumbering would tell a driver its context died when it did not — and
-    /// the driver would drop every later event naming the id it still holds.
+    /// For that replacement only (ADR-0034 D2): HTML keeps the `Window` and its
+    /// environment, so the global object, the performance timeline and a
+    /// driver's handles all stay. Every other new document gets a new window,
+    /// and what the old one knew goes with it (ADR-0053).
     #[must_use]
-    pub fn reset_for_navigation_with(&self, new_context: bool) -> Vec<RequestId> {
+    pub fn reset_for_replacement(&self) -> Vec<RequestId> {
         let aborted = self.take_pending_net();
-        self.frame.pending_scroll_targets.borrow_mut().clear();
         self.event_handlers.borrow_mut().clear();
         // Observers hold stale NodeIds from the previous document; drop the
         // registries (and the delivery gate) so nothing is delivered against
@@ -2981,13 +3223,7 @@ impl WorldState {
         self.intersection_observers.borrow_mut().clear();
         self.obs_gate.set(None);
         self.obs_dirty.set(false);
-        // `document.open()` keeps the `Window`, and with it the timeline.
-        if new_context {
-            self.performance.start_document();
-        }
-        // Reset the custom-element registry and its DOM-side mirror; the realm
-        // survives navigation, so stale definitions/promises would otherwise
-        // leak into the new document.
+        // The definitions' DOM-side mirror went with the tree.
         self.custom_elements.borrow_mut().clear();
         self.custom_wrappers.borrow_mut().clear();
         self.connected_wrappers.borrow_mut().clear();
@@ -2997,6 +3233,7 @@ impl WorldState {
         // proxies with them.
         self.frame_proxies.borrow_mut().clear();
         *self.frame_props.borrow_mut() = Vec::new();
+        self.frame_props_version.set(None);
         // Provisional retentions name the outgoing document too, and each holds
         // a *strong* wrapper — leaving them would pin one detached subtree per
         // entry for the life of the world.
@@ -3005,176 +3242,13 @@ impl WorldState {
         // materializes its own.
         *self.history_state_cache.borrow_mut() = None;
         self.adopted_sheets.borrow_mut().clear();
-        // Page-level, and only the main world's reset runs at a commit: the log
-        // and every cursor name nodes of the document being replaced.
-        if self.is_main() {
-            self.frame.global.reset_connectivity();
-        }
-        // Every `objectId` named a value of the outgoing document. Keeping them
-        // would pin that document's whole object graph for the life of the
-        // realm, and would let a driver read a stale handle as if it were live.
-        // The bumped context id is how the driver learns they all died at once.
-        //
-        // A replacement that keeps its context keeps them too (ADR-0034 D2):
-        // the realm is the same one, so the values are genuinely still live,
-        // and there is no bumped id to have told the driver otherwise. A handle
-        // naming a *node* of the replaced tree is safe regardless — node ids
-        // are generation-checked, so a stale one is a clean error rather than a
-        // hit on whatever now occupies the slot.
-        if new_context {
-            self.remote_objects.borrow_mut().clear();
-        }
-        // A payload the outgoing document queued belongs to a world that is
-        // gone; reporting it against the new document would attribute it to the
-        // wrong execution context.
-        //
-        // A replacement destroys no world, so the payload is still owed to the
-        // driver — and dropping it is the `exposeBinding` deadlock D1 exists to
-        // remove: the driver is never told the binding was called, so it never
-        // resolves the promise the page is waiting on. Reachable whenever a
-        // `document.close()` lands before the loop reaches
-        // `drain_binding_events`.
-        if new_context {
-            self.frame.global.binding_calls.borrow_mut().clear();
-        }
-        // Minted from the page's counter rather than bumped locally: ids must
-        // be unique across documents *and* worlds, so a driver holding one from
-        // the outgoing document gets a clean "no such context" (ADR-0033 D10).
-        if new_context {
-            self.context_id.set(self.frame.global.next_context_id());
-        }
-        self.dom.borrow_mut().clear_custom_elements();
-        self.frame.current_script.set(None);
-        self.frame.parser_script_active.set(false);
-        self.mutation_microtask_queued.set(false);
-        self.frame.pending_parser_write.borrow_mut().clear();
-        self.frame.parser_write_calls.set(0);
-        self.frame.parser_write_bytes.set(0);
-        // A script-created parser belongs to the document that opened it, and a
-        // real navigation ends it. A *replacement* does not: the commit it is
-        // reacting to is the one this very parser produced, and script keeps
-        // the document open until `close()`. Clearing it there would close the
-        // parser as a side effect of its own first flush, and every later write
-        // would land nowhere.
-        if new_context {
-            self.frame.script_parser_buffer.borrow_mut().take();
-            self.frame.script_parser_flushed.set(0);
-        }
-        // A group the outgoing document opened must not indent the next one.
-        self.frame.console_group_depth.set(0);
-        // `pending_navigation` is deliberately *not* cleared. The commit path
-        // takes the request before it starts loading, so nothing stale is left
-        // here for the incoming document — and a navigation the outgoing
-        // document's unload-time script queued must survive into the next turn
-        // of the loop rather than be dropped by the load it is chained off.
+        self.group.mutation_microtask_queued.set(false);
         aborted
-    }
-
-    /// Queues a `scroll` event for `target` (`None` = the viewport) on the
-    /// page's event loop — the same path a script scroll takes, so an
-    /// embedder-driven scroll has no event path of its own.
-    pub fn queue_scroll_event(&self, target: Option<oxidepage_base::NodeId>) {
-        self.frame.pending_scroll_targets.borrow_mut().push(target);
-    }
-
-    /// [`Self::queue_scroll_event`] for the viewport.
-    pub fn queue_viewport_scroll_event(&self) {
-        self.queue_scroll_event(None);
-    }
-
-    /// Drops every queued navigation, returning how many were dropped.
-    ///
-    /// This is CDP's `Page.stopLoading` reaching in. It cancels what has been
-    /// *asked for* and not yet performed; a document fetch already in flight is
-    /// beyond it, because the page thread is inside that fetch and services no
-    /// ordinary job until it returns (ADR-0027 D3).
-    pub fn clear_pending_navigations(&self) -> usize {
-        let mut queue = self.frame.pending_navigation.borrow_mut();
-        let dropped = queue.len();
-        queue.clear();
-        dropped
-    }
-
-    /// Queues the replacement document a script-created parser collected
-    /// (ADR-0034 D2).
-    pub fn queue_document_replacement(&self, html: String) {
-        self.request_navigation(PendingNavigation::ReplaceDocument {
-            html,
-            preserve_contexts: true,
-        });
-    }
-
-    /// Queues an embedder's whole-document replacement (`Page::load_html`),
-    /// which does **not** keep its realms.
-    pub fn queue_embedder_document(&self, html: String) {
-        self.request_navigation(PendingNavigation::ReplaceDocument {
-            html,
-            preserve_contexts: false,
-        });
-    }
-
-    /// Queues a navigation for the page's event loop (see
-    /// [`WorldState::pending_navigation`] for what does and does not collapse).
-    pub fn request_navigation(&self, navigation: PendingNavigation) {
-        self.frame.request_navigation(navigation);
-    }
-
-    /// Takes the next queued navigation, if any.
-    #[must_use]
-    pub fn take_pending_navigation(&self) -> Option<PendingNavigation> {
-        self.frame.pending_navigation.borrow_mut().pop_front()
-    }
-
-    /// True when script has queued a navigation the page has not run yet.
-    #[must_use]
-    pub fn has_pending_navigation(&self) -> bool {
-        !self.frame.pending_navigation.borrow().is_empty()
-    }
-
-    /// The session history, for the page's navigation driver.
-    #[must_use]
-    pub fn history(&self) -> std::cell::RefMut<'_, SessionHistory> {
-        self.frame.history.borrow_mut()
     }
 
     /// `document.referrer` — the URL the current document was navigated from.
     #[must_use]
     pub fn referrer(&self) -> String {
         self.frame.referrer.borrow().clone()
-    }
-
-    /// Sets `document.referrer` (the page, at commit time).
-    pub fn set_referrer(&self, referrer: String) {
-        *self.frame.referrer.borrow_mut() = referrer;
-    }
-}
-
-/// Key-addressed storage for non-node host data.
-#[derive(Default)]
-pub(crate) struct Slab {
-    next: u64,
-    entries: HashMap<u64, HostData>,
-}
-
-impl Slab {
-    /// Drops every host object. Called only by [`WorldState::release_js`], at
-    /// page teardown, while this world's runtime is still alive.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    pub fn insert(&mut self, data: HostData) -> u64 {
-        let key = self.next;
-        self.next += 1;
-        self.entries.insert(key, data);
-        key
-    }
-
-    pub fn get(&self, key: u64) -> Option<&HostData> {
-        self.entries.get(&key)
-    }
-
-    pub fn remove(&mut self, key: u64) -> Option<HostData> {
-        self.entries.remove(&key)
     }
 }

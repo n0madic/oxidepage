@@ -99,7 +99,7 @@ pub(crate) fn reflect_url(cx: &BindCx<'_>, this: NodeId, name: &str) -> String {
         // `page::resolve_url_for` actually fetched (ADR-0035 D1).
         let doc = dom
             .containing_document(this)
-            .unwrap_or_else(|| dom.document());
+            .unwrap_or_else(|| cx.state.frame.document());
         (raw, dom.base_url_of(doc))
     };
     url::Url::parse(&base)

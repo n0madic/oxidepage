@@ -1008,3 +1008,22 @@ fn an_inline_element_covers_the_box_it_generates() {
     let hit = "document.elementFromPoint(20, 5).id";
     assert_eq!(page.eval_to_string(hit).unwrap(), "a");
 }
+
+/// An `<iframe>` is a replaced element: it has its size as an inline box too.
+#[test]
+fn an_inline_iframe_has_a_box() {
+    let page = load_html_page(
+        "<!doctype html><body style='margin: 0; font: 20px/20px Ahem'>\
+         ab<iframe style='display: inline; border: 0; width: 100px; height: 50px'></iframe>cd",
+        PageOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        page.eval_to_string(
+            "const f = document.querySelector('iframe'), r = f.getBoundingClientRect();\
+             [f.offsetWidth, f.offsetHeight, r.left, r.width, f.contentWindow.innerWidth].join()",
+        )
+        .unwrap(),
+        "100,50,40,100,100"
+    );
+}

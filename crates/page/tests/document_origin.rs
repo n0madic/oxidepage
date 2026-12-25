@@ -10,7 +10,9 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oxidepage_page::{Page, PageOptions, ResourcePolicy, WaitUntil, load_html_page};
+use oxidepage_page::{
+    EvaluateOptions, Page, PageOptions, ResourcePolicy, WaitUntil, load_html_page,
+};
 
 /// A loopback server and the heads of the requests it answered.
 struct Server {
@@ -528,4 +530,133 @@ fn an_opaque_documents_storage_goes_with_it() {
             "[null] stored".to_owned(),
         ],
     );
+}
+
+/// Each load of a `data:` URL is an origin of its own, the same markup or not.
+#[test]
+fn two_data_frames_with_one_address_are_two_origins() {
+    // Both leave a mark on themselves, then try each other. The one that is
+    // this window is told apart by its own mark: only it has this document.
+    let frame = data_frame(&probe(
+        "frame",
+        "['reach', async () => {
+            document.title = 'mine';
+            await new Promise((done) => setTimeout(done, 100));
+            const seen = [];
+            for (const i of [0, 1]) {
+                try { seen.push(parent.frames[i].document === document ? 'self' : 'other'); }
+                catch (error) { seen.push(error.name); }
+            }
+            return seen.sort().join();
+        }],",
+    ));
+    let page = blank(&format!("{COLLECT}{frame}{frame}"));
+    page.settle(Duration::from_secs(5));
+    let expected = "[null] frame reach=SecurityError,self".to_owned();
+    assert_log(&page, &[expected.clone(), expected]);
+}
+
+/// An origin is the document's for good: neither it nor what inherited it from
+/// it loses the other by changing its address.
+#[test]
+fn a_document_keeps_its_origin_when_its_address_changes() {
+    let inner = srcdoc(
+        "",
+        &probe(
+            "inner",
+            "['reach', async () => {
+                await new Promise((done) => setTimeout(done, 100));
+                return parent.document.title;
+            }],",
+        ),
+    );
+    let outer = data_frame(&format!(
+        "<title>outer</title>{inner}<script>history.replaceState(null, '', '#moved')</script>"
+    ));
+    let page = blank(&format!("{COLLECT}{outer}"));
+    page.settle(Duration::from_secs(5));
+    assert_log(&page, &["[null] inner reach=outer".to_owned()]);
+}
+
+/// `document.open()` writes into the document there is: it keeps its origin, and
+/// a `sandbox` attribute set since then waits for the next load.
+#[test]
+fn a_reopened_document_keeps_its_origin_and_its_sandbox() {
+    let first = "<title>first</title><script>onmessage = () => {
+        document.open(); document.write('<title>second</title>'); document.close();
+    }</script>";
+    let page = blank(&format!("{COLLECT}{}", srcdoc("id=f", first)));
+    page.settle(Duration::from_secs(5));
+    page.eval_to_string(
+        "f.setAttribute('sandbox', 'allow-scripts');
+         f.contentWindow.postMessage('', '*');",
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string("f.contentDocument && f.contentDocument.title")
+            .unwrap(),
+        "second"
+    );
+    page.eval_to_string("f.srcdoc = '<title>third</title>'")
+        .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string("String(f.contentDocument)").unwrap(),
+        "null",
+        "the sandbox applies from the next load"
+    );
+}
+
+/// Every node of a page lives in one arena, its frames' included, so a node
+/// that a frame makes, or hears of, could lead to the page around it.
+#[test]
+fn a_frame_of_another_origin_is_given_no_node_of_its_embedder() {
+    let frame = srcdoc(
+        "id=f name=frame sandbox=allow-scripts",
+        "<title>frame</title><input id=i><x-made></x-made><script>
+            class Made extends HTMLElement {}
+            customElements.define('x-made', Made);
+            const p = document.createElement('p');
+            p.append('a', 'b'); p.insertAdjacentText('beforeend', 'c');
+            const made = {
+                text: new Text(''), comment: new Comment(''), fragment: new DocumentFragment(),
+                custom: new Made(), string: p.firstChild, adjacent: p.lastChild,
+                option: new Option(), image: new Image(),
+            };
+            for (const [name, node] of Object.entries(made)) {
+                parent.postMessage(name + ' ' + (node.ownerDocument === document), '*');
+            }
+            i.addEventListener('blur', (e) => parent.postMessage('blur ' + e.relatedTarget, '*'));
+            i.addEventListener('focus', (e) => parent.postMessage('focus ' + e.relatedTarget, '*'));
+        </script>",
+    );
+    let page = blank(&format!("{COLLECT}<input id=mine>{frame}"));
+    page.settle(Duration::from_secs(5));
+    let frame = page.frame_tree()[1].context_id;
+    let in_frame = |source: &str| {
+        let result = page
+            .evaluate_in(frame, source, &EvaluateOptions::default())
+            .unwrap()
+            .expect_done();
+        assert!(result.exception.is_none(), "{:?}", result.exception);
+        page.settle(Duration::from_secs(5));
+    };
+    page.eval_to_string("mine.focus()").unwrap();
+    in_frame("i.focus()");
+    page.eval_to_string("mine.focus()").unwrap();
+    page.settle(Duration::from_secs(5));
+    let expected = [
+        "text true",
+        "comment true",
+        "fragment true",
+        "custom true",
+        "string true",
+        "adjacent true",
+        "option true",
+        "image true",
+        "focus null",
+        "blur null",
+    ];
+    assert_log(&page, &expected.map(|line| format!("[null] {line}")));
 }

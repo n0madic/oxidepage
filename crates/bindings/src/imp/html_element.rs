@@ -46,7 +46,10 @@ pub(crate) fn constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, J
 
     // Author `new X()`: create a fresh, disconnected, already-custom element.
     let name = html_name(LocalName::from(def.name.as_str()));
-    let node = cx.state.dom.borrow_mut().create_element(name, Vec::new());
+    let document = cx.state.frame.document();
+    let mut dom = cx.state.dom.borrow_mut();
+    let node = dom.create_element_in(document, name, Vec::new());
+    drop(dom);
     // `create_element` may have enqueued an `Upgrade(node)` intent (the name is
     // defined); marking the node `Custom` here makes that intent a no-op when
     // the queue later drains (the upgrade handler skips non-`Undefined` nodes).

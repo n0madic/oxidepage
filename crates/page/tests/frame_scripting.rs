@@ -304,26 +304,23 @@ fn message_event_is_constructible() {
     );
 }
 
-/// `contentWindow` is a `WindowProxy` of the *accessing* realm, so it is not
-/// the child's global and the child's own variables stay unreachable — the
-/// documented divergence that lets each frame keep its own runtime.
+/// `contentWindow` answers as the child's own window does: its variables, its
+/// interfaces and its document, which is what it is there.
 #[test]
-fn a_childs_globals_are_unreachable() {
+fn a_childs_globals_are_reachable() {
     let page = page(
         "<!DOCTYPE html><body>\
-         <iframe id='f' srcdoc='<script>window.secret = 42;</script>'></iframe></body>",
+         <iframe id='f' srcdoc='<script>window.secret = 42; var declared = 1;</script>'></iframe></body>",
     );
-    assert_eq!(
-        s(&page, "document.getElementById('f').contentWindow.secret"),
-        "undefined"
-    );
-    // The document, though, is genuinely reachable — one arena.
     assert_eq!(
         s(
             &page,
-            "document.getElementById('f').contentDocument instanceof Document"
+            "const w = document.getElementById('f').contentWindow;\
+             const d = document.getElementById('f').contentDocument;\
+             [w.secret, w.declared, w.document === d, d.nodeType, String(d), d instanceof Document,\
+              d instanceof w.Document, d.querySelector('script') === d.querySelector('script')].join()"
         ),
-        "true"
+        "42,1,true,9,[object Document],false,true,true"
     );
 }
 
@@ -1184,26 +1181,46 @@ fn a_frames_window_finds_its_children_by_name() {
         "window.read = (get) => { try { return String(get()); } catch (e) { return e.name; } };\
          window.w = f.contentWindow; window.x = g.contentWindow; 0",
     );
-    // The window's own members win, and a child of another origin is not named.
+    // The window's own members win.
     assert_eq!(
         s(
             &page,
             "[() => w.kid === w[0], () => w.frames.kid === w.document.getElementById('inner').contentWindow,\
-              () => 'kid' in w, () => w.closed, () => w.length, () => w.far, () => 'far' in w,\
+              () => 'kid' in w, () => w.closed, () => w.length, () => w.far === w[2], () => 'far' in w,\
               () => w.nosuch, () => w['']].map(read).join()"
         ),
-        "true,true,true,false,3,undefined,false,undefined,undefined"
+        "true,true,true,false,3,true,true,undefined,undefined"
     );
     assert_eq!(
         s(
             &page,
             "[() => x.length, () => x.kid === x[0], () => x.frames.kid === x[0], () => 'kid' in x,\
-              () => x.then === x[1], () => x.far, () => 'far' in x, () => x.nosuch,\
+              () => x.then === x[1], () => x.far === x[2], () => 'far' in x, () => x.nosuch,\
               () => { x.kid = 1; }].map(read).join()"
         ),
-        "3,true,true,true,true,SecurityError,SecurityError,SecurityError,SecurityError"
+        "3,true,true,true,true,true,true,SecurityError,SecurityError"
     );
     assert_eq!(s(&page, "g.remove(); read(() => x.kid)"), "undefined");
+}
+
+/// A frame of another origin that renames itself is not found by the new name:
+/// it could be the one that the page is about to look up.
+#[test]
+fn a_frame_does_not_choose_the_name_its_embedder_finds_it_by() {
+    let page = page(
+        "<!doctype html><iframe id=f src=\"data:text/html,<script>name = 'wanted'</script>\"></iframe>\
+         <iframe id=g name=given src=\"data:text/html,x\"></iframe>\
+         <iframe id=own srcdoc=\"<script>name = 'chosen'</script>\"></iframe>",
+    );
+    page.settle(Duration::from_millis(500));
+    assert_eq!(
+        s(
+            &page,
+            "[typeof window.wanted, 'wanted' in window, window.given === g.contentWindow,\
+              window.chosen === own.contentWindow, frames.chosen === frames[2]].join()"
+        ),
+        "undefined,false,true,true,true"
+    );
 }
 
 /// Removing an `<iframe>` discards its window there and then, though the page

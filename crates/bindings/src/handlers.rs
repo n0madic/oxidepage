@@ -42,7 +42,7 @@ const HANDLER_EVENT_TYPES: &[&str] = crate::generated::EVENT_HANDLER_TYPES;
 /// `scroll`) plus every `WindowEventHandlers` member.
 ///
 /// This is what makes `<body onload="…">` work: the `load` event is fired at the
-/// window ([`crate::events::EventTargetKey::Window`]), never at the body, so a
+/// window ([`EventTargetKey::Window`]), never at the body, so a
 /// handler filed under the body element would never run.
 const WINDOW_REFLECTED: &[&str] = &[
     "afterprint",
@@ -98,7 +98,11 @@ pub(crate) fn handler_key(
         .get(id)
         .and_then(|node| node.as_element())
         .is_some_and(|el| el.is_html_element() && matches!(&*el.name.local, "body" | "frameset"));
-    if is_body { EventTargetKey::Window } else { key }
+    if is_body {
+        EventTargetKey::Window(cx.frame_for(id).frame())
+    } else {
+        key
+    }
 }
 
 /// The handler installed for `key`/`event_type`, compiling the content
@@ -127,6 +131,10 @@ pub(crate) fn resolve(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) ->
         return installed;
     };
     let source = attribute_source(cx, element, event_type);
+    // Page script again, but another window's: that one compiles it.
+    if source.is_some() && cx.frame_for(element).frame() != cx.state.frame.frame() {
+        return installed;
+    }
     let reflected = cx.state.handler_attr_seen.borrow().get(&slot).cloned();
     if source == reflected {
         // The slot is already in sync with the attribute (including "both
@@ -134,6 +142,22 @@ pub(crate) fn resolve(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) ->
         return installed;
     }
     install_from_attribute(cx, key, element, event_type, source)
+}
+
+/// Whether `world` has yet to compile a content attribute that handles
+/// `event_type` at `key`: a handler nobody has asked for so far, which no
+/// registry knows of.
+pub(crate) fn awaits_compilation(
+    cx: &BindCx<'_>,
+    world: crate::state::WorldId,
+    key: EventTargetKey,
+    event_type: &str,
+) -> bool {
+    HANDLER_EVENT_TYPES.contains(&event_type)
+        && source_element(cx, key, event_type).is_some_and(|element| {
+            attribute_source(cx, element, event_type).is_some()
+                && cx.frame_for(element).default_world() == world
+        })
 }
 
 /// Records that the slot's handler now reflects the element's *current* content
@@ -174,6 +198,7 @@ fn install_from_attribute(
         .as_deref()
         .and_then(|src| compile(cx, element, event_type, src));
     let slot = (key, event_type.to_owned());
+    cx.note_listening(&cx.state, key, event_type);
     {
         let mut handlers = cx.state.event_handlers.borrow_mut();
         match &compiled {
@@ -202,23 +227,24 @@ fn source_element(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) -> Opt
             let dom = cx.state.dom.borrow();
             dom.get(id)?.as_element().map(|_| id)
         }
-        EventTargetKey::Window if WINDOW_REFLECTED.contains(&event_type) => {
+        EventTargetKey::Window(frame) if WINDOW_REFLECTED.contains(&event_type) => {
             // The Window reflects **its own** browsing context's document body.
             // `dom.document()` is the top-level document, so a frame's
             // `<body onload>` would be looked for in the embedder's tree
             // (ADR-0035 D1).
-            crate::imp::document::html_child_of_root(
-                cx,
-                cx.state.frame.document(),
-                &["body", "frameset"],
-            )
+            let document = cx.frame_state(frame)?.document();
+            crate::imp::document::html_child_of_root(cx, document, &["body", "frameset"])
         }
         _ => None,
     }
 }
 
-/// The element's `on<type>` attribute value, if present.
+/// The element's `on<type>` attribute value, if present and if script may run
+/// in the element's document.
 fn attribute_source(cx: &BindCx<'_>, element: NodeId, event_type: &str) -> Option<String> {
+    if !cx.frame_for(element).sandbox().scripts {
+        return None;
+    }
     let name = attr_name(LocalName::from(format!("on{event_type}")));
     let dom = cx.state.dom.borrow();
     dom.get(element)?

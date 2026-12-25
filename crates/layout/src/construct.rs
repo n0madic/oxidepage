@@ -1217,7 +1217,7 @@ fn is_atomic_inline_tag(dom: &DomTree, node: NodeId) -> bool {
     dom.node(node).as_element().is_some_and(|el| {
         matches!(
             &*el.name.local,
-            "img" | "svg" | "canvas" | "input" | "textarea" | "button"
+            "img" | "svg" | "canvas" | "iframe" | "input" | "textarea" | "button"
         )
     })
 }

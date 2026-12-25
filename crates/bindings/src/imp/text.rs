@@ -12,7 +12,10 @@ pub(crate) fn constructor(
     _call: &HostCall,
     data: String,
 ) -> Result<JsValue, JsThrow> {
-    let node = cx.state.dom.borrow_mut().create_text(data.into());
+    let document = cx.state.frame.document();
+    let mut dom = cx.state.dom.borrow_mut();
+    let node = dom.create_text_in(document, data.into());
+    drop(dom);
     cx.node_to_js(node)
 }
 

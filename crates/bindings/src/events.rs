@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use oxidepage_base::{DomExceptionKind, NodeId};
+use oxidepage_base::{DomExceptionKind, FrameId, NodeId};
 use oxidepage_js::{JsThrow, JsValue};
 
 use crate::clone::SerializedValue;
@@ -25,11 +25,12 @@ pub const PHASE_CAPTURING: u16 = 1;
 pub const PHASE_AT_TARGET: u16 = 2;
 pub const PHASE_BUBBLING: u16 = 3;
 
-/// An event target: a DOM node, the window, or a standalone host EventTarget.
+/// An event target: a DOM node, a window, or a standalone host EventTarget.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum EventTargetKey {
     Node(NodeId),
-    Window,
+    /// The window of a browsing context, not necessarily the listener's own.
+    Window(FrameId),
     MediaQueryList(u64),
     AbortSignal(u64),
     /// A standalone `new EventTarget()`: it is in no tree, so it is its own
@@ -93,8 +94,8 @@ pub struct MouseFields {
     ///
     /// A wrapper belongs to **one world** (ADR-0033 D5), and `EventData` is
     /// shared by every world that wraps the event — so storing the wrapper here
-    /// kept a foreign `Persistent` alive past that world's teardown and aborted
-    /// the process in `JS_FreeRuntime`. The wrapper was only ever a way to pin
+    /// kept a foreign value, and its whole runtime, alive past that world's
+    /// teardown. The wrapper was only ever a way to pin
     /// the node; [`PinnedNode`] says that directly, survives across worlds, and
     /// lets each world resolve its own wrapper through `node_to_js` — a cache
     /// lookup, so `e.relatedTarget === node` still holds *within* a world.
@@ -163,7 +164,7 @@ pub enum UiKind {
     /// `Event`. It reuses this slot anyway, because the slot is what gives an
     /// event interface its brand: a `ProgressEvent` getter called on a plain
     /// `Event` fails on the payload shape rather than needing a tag of its own
-    /// (ADR-0024). The other [`UiPayload`] fields (`detail`, `has_view`,
+    /// (ADR-0024). The other [`UiPayload`] fields (`detail`, `view`,
     /// `modifiers`) stay at their defaults and are never read for it.
     ///
     /// `loaded`/`total` are `unsigned long long` in the IDL and JS numbers are
@@ -181,8 +182,8 @@ pub struct UiPayload {
     /// `UIEvent.detail` — a *different* member from [`EventData::detail`],
     /// which is `CustomEvent`'s `any`. Same name, different interfaces.
     pub detail: i32,
-    /// Whether `view` is the Window (it is that or null; there is one Window).
-    pub has_view: bool,
+    /// The browsing context whose window `view` is, or `None` for null.
+    pub view: Option<FrameId>,
     pub modifiers: Modifiers,
     pub kind: UiKind,
 }
@@ -192,7 +193,7 @@ impl UiPayload {
     pub fn new(kind: UiKind) -> Self {
         Self {
             detail: 0,
-            has_view: false,
+            view: None,
             modifiers: Modifiers::default(),
             kind,
         }
@@ -310,10 +311,11 @@ impl SharedValue {
         }
     }
 
-    fn live_in(&self, world: WorldId) -> Option<JsValue> {
+    /// What this world got, or one that it shares objects with.
+    fn live_in(&self, cx: &BindCx<'_>) -> Option<JsValue> {
         self.live
             .iter()
-            .find(|(owner, _)| *owner == world)
+            .find(|(owner, _)| cx.state.group.has(*owner))
             .map(|(_, value)| value.clone())
     }
 }
@@ -326,7 +328,7 @@ pub(crate) fn shared_value(
 ) -> Result<JsValue, JsThrow> {
     let copy = match &event.borrow().detail {
         EventDetail::Shared(shared) => {
-            if let Some(value) = shared.live_in(cx.state.id) {
+            if let Some(value) = shared.live_in(cx) {
                 return Ok(value);
             }
             match &shared.copy {
@@ -348,7 +350,7 @@ pub(crate) fn shared_value(
 fn copy_for_other_worlds(cx: &BindCx<'_>, event: &Rc<RefCell<EventData>>) {
     let value = match &event.borrow().detail {
         EventDetail::Shared(shared) if matches!(shared.copy, WorldCopy::OnDemand) => {
-            shared.live_in(cx.state.id)
+            shared.live_in(cx)
         }
         _ => None,
     };
@@ -364,14 +366,14 @@ fn copy_for_other_worlds(cx: &BindCx<'_>, event: &Rc<RefCell<EventData>>) {
 }
 
 impl EventDetail {
-    /// The value as `world` may see it: `null` when it belongs to another one.
+    /// The value as this world may see it: `null` when it is of another runtime.
     #[must_use]
-    pub fn value_in(&self, world: WorldId) -> JsValue {
+    pub fn value_in(&self, cx: &BindCx<'_>) -> JsValue {
         match self {
             Self::Value {
                 world: owner,
                 value,
-            } if *owner == world => value.clone(),
+            } if cx.state.group.has(*owner) => value.clone(),
             _ => JsValue::Null,
         }
     }
@@ -633,16 +635,10 @@ impl ListenerRegistry {
 pub(crate) fn target_to_js(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsValue, JsThrow> {
     match key {
         EventTargetKey::Node(id) => cx.node_to_js(id),
-        EventTargetKey::Window => {
-            let js = cx.state.js.borrow();
-            let refs = js
-                .as_ref()
-                .ok_or_else(|| JsThrow::Type("bootstrap not installed".into()))?;
-            Ok(JsValue::Object(refs.global.clone()))
-        }
+        EventTargetKey::Window(frame) => cx.window_to_js(frame),
         EventTargetKey::MediaQueryList(key) => {
             let data = {
-                let slab = cx.state.slab.borrow();
+                let slab = cx.state.group.slab.borrow();
                 match slab.get(key) {
                     Some(crate::state::HostData::MediaQueryList(data)) => Rc::clone(data),
                     _ => return Err(JsThrow::Type("stale MediaQueryList target".into())),
@@ -655,7 +651,7 @@ pub(crate) fn target_to_js(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsVal
         }
         EventTargetKey::AbortSignal(key) => {
             let data = {
-                let slab = cx.state.slab.borrow();
+                let slab = cx.state.group.slab.borrow();
                 match slab.get(key) {
                     Some(crate::state::HostData::AbortSignal(data)) => Rc::clone(data),
                     _ => return Err(JsThrow::Type("stale AbortSignal target".into())),
@@ -670,7 +666,7 @@ pub(crate) fn target_to_js(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsVal
             // Both host event targets keep their own wrapper so `event.target`
             // hands back the very object the script holds.
             let wrapper = {
-                let slab = cx.state.slab.borrow();
+                let slab = cx.state.group.slab.borrow();
                 match slab.get(key) {
                     Some(crate::state::HostData::EventTarget(data)) => {
                         data.wrapper.borrow().clone()
@@ -840,8 +836,9 @@ pub fn dispatch_event_in_this_world(
 enum DispatchScope {
     /// The default: every world, main first (ADR-0033 D6).
     EveryWorld,
-    /// Only the initiating world: the caller fans out itself, or the event is
-    /// no other world's business.
+    /// The worlds that may hold the target, which is an object of theirs.
+    ThisRuntime,
+    /// Only the initiating world: the caller fans out itself.
     ThisWorld,
 }
 
@@ -852,14 +849,21 @@ fn dispatch_inner(
     seed: Option<&JsValue>,
     scope: DispatchScope,
 ) -> Result<bool, JsThrow> {
-    // The document and its window are shared by every world; the rest are
-    // objects of one. Their keys are numbers each world counts from zero, so
+    // Which window the event is about: the one of the target's document, which
+    // need not be the one dispatching (`iframe.contentDocument`).
+    let home = match target {
+        EventTargetKey::Node(node) => cx.frame_for(node).frame(),
+        EventTargetKey::Window(frame) => frame,
+        _ => cx.state.frame.frame(),
+    };
+    // Documents and their windows are shared by every world; the rest are
+    // objects of one runtime. Their keys are numbers each counts from zero, so
     // elsewhere the same key is an unrelated object, or none.
     let scope = match target {
-        EventTargetKey::Node(_) | EventTargetKey::Window => scope,
+        EventTargetKey::Node(_) | EventTargetKey::Window(_) => scope,
         EventTargetKey::MediaQueryList(_)
         | EventTargetKey::AbortSignal(_)
-        | EventTargetKey::Host(_) => DispatchScope::ThisWorld,
+        | EventTargetKey::Host(_) => DispatchScope::ThisRuntime,
     };
     // Per-dispatch scratch: each world's wrapper over the one shared
     // `EventData`, minted only when that world turns out to have a listener on
@@ -925,7 +929,7 @@ fn dispatch_inner(
     // the target lives in the document tree (HTML event loop integration).
     let mut path: Vec<EventTargetKey> = Vec::new();
     match target {
-        EventTargetKey::Window
+        EventTargetKey::Window(_)
         | EventTargetKey::MediaQueryList(_)
         | EventTargetKey::AbortSignal(_)
         | EventTargetKey::Host(_) => path.push(target),
@@ -939,7 +943,7 @@ fn dispatch_inner(
             }
             let reaches_document = composed || dom.containing_shadow_root(node).is_none();
             if dom.node(node).is_connected() && reaches_document {
-                path.push(EventTargetKey::Window);
+                path.push(EventTargetKey::Window(home));
             }
         }
     }
@@ -969,16 +973,37 @@ fn dispatch_inner(
         ev.path = path.clone();
     }
 
+    let global = &cx.state.frame.global;
+    let hearing = || match scope {
+        DispatchScope::EveryWorld => cx.worlds_hearing(home, &event.borrow().event_type),
+        DispatchScope::ThisRuntime if cx.state.group.is_shared() => {
+            let others = cx.state.group.members().into_iter().map(|member| member.id);
+            let others = others.filter(|&id| id != cx.state.id);
+            std::iter::once(cx.state.id).chain(others).collect()
+        }
+        DispatchScope::ThisRuntime | DispatchScope::ThisWorld => vec![cx.state.id],
+    };
+    let mut asked = global.listening_version();
+    let mut worlds = hearing();
+    let mut step = |key, phase| {
+        // A listener may bring in a world that had none until now.
+        if global.listening_version() != asked {
+            asked = global.listening_version();
+            worlds = hearing();
+        }
+        invoke_listeners_in_worlds(cx, &worlds, key, event, phase, &wrappers)
+    };
+
     // Capture phase: root towards the target's parent.
     for &key in path[1..].iter().rev() {
         if event.borrow().stop_propagation {
             break;
         }
-        invoke_listeners_in_every_world(cx, key, event, PHASE_CAPTURING, &wrappers, scope)?;
+        step(key, PHASE_CAPTURING)?;
     }
     // Target phase.
     if !event.borrow().stop_propagation {
-        invoke_listeners_in_every_world(cx, path[0], event, PHASE_AT_TARGET, &wrappers, scope)?;
+        step(path[0], PHASE_AT_TARGET)?;
     }
     // Bubble phase.
     if event.borrow().bubbles {
@@ -986,7 +1011,7 @@ fn dispatch_inner(
             if event.borrow().stop_propagation {
                 break;
             }
-            invoke_listeners_in_every_world(cx, key, event, PHASE_BUBBLING, &wrappers, scope)?;
+            step(key, PHASE_BUBBLING)?;
         }
     }
 
@@ -1032,7 +1057,9 @@ pub(crate) fn ui_related_target(cx: &BindCx<'_>, payload: &UiPayload) -> Option<
     // The pin keeps the node alive, so this can only miss after a navigation
     // replaced the arena — where "no related target" is the honest answer, and
     // is what keeps a stale id away from the panicking `DomTree::node` family.
-    cx.state.dom.borrow().get(id).is_some().then_some(id)
+    // So it is for a node of another origin's document, which focus may have
+    // come from or gone to.
+    (cx.state.dom.borrow().get(id).is_some() && cx.may_have(id)).then_some(id)
 }
 
 /// The pinned `relatedTarget` node id, unvalidated.
@@ -1083,8 +1110,9 @@ impl Drop for PassiveListenerGuard<'_> {
     }
 }
 
-/// Runs one propagation step in **every** world, main world first then
-/// creation order (ADR-0033 D6).
+/// Runs one propagation step in each of `worlds`, in that order (ADR-0033 D6):
+/// those of the target's own browsing context, main world first, then those of
+/// others that reached into it.
 ///
 /// Ordering rationale, because it is a deliberate divergence: registration
 /// order *within* a world is the only order the spec and Chrome guarantee, and
@@ -1096,24 +1124,21 @@ impl Drop for PassiveListenerGuard<'_> {
 /// The hop must not straddle a `RefCell` borrow on dom/style/layout ("reflow
 /// must never re-enter JS"); the path is built and cloned before any listener
 /// runs, and the debug assertion below says so.
-fn invoke_listeners_in_every_world(
+fn invoke_listeners_in_worlds(
     cx: &BindCx<'_>,
+    worlds: &[WorldId],
     key: EventTargetKey,
     event: &Rc<RefCell<EventData>>,
     phase: u16,
     wrappers: &RefCell<Vec<(WorldId, JsValue)>>,
-    scope: DispatchScope,
 ) -> Result<(), JsThrow> {
     debug_assert!(
         cx.state.dom.try_borrow_mut().is_ok(),
         "cross-world event delivery must not run under a DOM borrow",
     );
     let event_type = event.borrow().event_type.clone();
-    let worlds = match scope {
-        DispatchScope::EveryWorld => cx.state.frame.world_ids(),
-        DispatchScope::ThisWorld => vec![cx.state.id],
-    };
-    for world in worlds {
+    let global = &cx.state.frame.global;
+    for &world in worlds {
         if event.borrow().stop_immediate_propagation {
             break;
         }
@@ -1124,19 +1149,18 @@ fn invoke_listeners_in_every_world(
         }
         // A cheap probe before entering: nothing is minted, no scope is
         // entered, and a page whose utility worlds are idle pays only this.
-        if !cx
-            .state
-            .frame
-            .global
-            .world_has_listener(world, key, &event_type)
+        if !global.world_has_listener(world, key, &event_type)
+            && !crate::handlers::awaits_compilation(cx, world, key, &event_type)
         {
             continue;
         }
-        copy_for_other_worlds(cx, event);
+        if !cx.state.group.has(world) {
+            copy_for_other_worlds(cx, event);
+        }
         // Another world's listener throwing is that world's script error, and
         // is reported there by `invoke_listeners`. It must not abort the
         // dispatch for the world that started it.
-        cx.state.frame.global.in_world(world, |wcx| {
+        global.in_world(world, |wcx| {
             if let Ok(value) = world_event_wrapper(wcx, event, wrappers) {
                 let _ = invoke_listeners(wcx, key, &value, event, phase);
             }
@@ -1145,13 +1169,18 @@ fn invoke_listeners_in_every_world(
     Ok(())
 }
 
-/// This world's wrapper for the shared payload, minted on first need.
+/// The shared payload as this world sees it, wrapped on first need: one object
+/// for all the windows of its runtime.
 fn world_event_wrapper(
     cx: &BindCx<'_>,
     event: &Rc<RefCell<EventData>>,
     wrappers: &RefCell<Vec<(WorldId, JsValue)>>,
 ) -> Result<JsValue, JsThrow> {
-    if let Some((_, value)) = wrappers.borrow().iter().find(|(w, _)| *w == cx.state.id) {
+    if let Some((_, value)) = wrappers
+        .borrow()
+        .iter()
+        .find(|(w, _)| cx.state.group.has(*w))
+    {
         return Ok(value.clone());
     }
     let value = cx.wrap_event(event)?;
@@ -1309,7 +1338,7 @@ fn error_handler_arguments(
     event: &Rc<RefCell<EventData>>,
 ) -> Option<[JsValue; 5]> {
     let event = event.borrow();
-    if key != EventTargetKey::Window || event.event_type != "error" {
+    if !matches!(key, EventTargetKey::Window(_)) || event.event_type != "error" {
         return None;
     }
     let error = event.error.as_deref()?;
@@ -1318,7 +1347,7 @@ fn error_handler_arguments(
         JsValue::String(error.filename.clone()),
         JsValue::Number(f64::from(error.lineno)),
         JsValue::Number(f64::from(error.colno)),
-        event.detail.value_in(cx.state.id),
+        event.detail.value_in(cx),
     ])
 }
 
@@ -1345,7 +1374,7 @@ pub fn fire_pop_state(
     let data = cx.new_event_data("PopStateEvent", data);
     cx.own_event_value(&data);
     // The page calls this once per world, so this dispatch stays local.
-    dispatch_event_in_this_world(cx, EventTargetKey::Window, &data, None)?;
+    dispatch_event_in_this_world(cx, cx.window_key(), &data, None)?;
     crate::microtask_checkpoint(cx);
     Ok(())
 }
@@ -1357,13 +1386,9 @@ pub fn fire_pop_state(
 /// another realm (ADR-0035 D4). The body is deserialized here, in the
 /// receiver's realm, so no `JsValue` ever crossed a runtime.
 pub fn deliver_message(cx: &BindCx<'_>, message: &crate::state::PendingMessage) {
-    // `Window` needs no frame in the key: the listener registry is per *world*
-    // and a frame has its own worlds, so entering the target's world already
-    // disambiguates. ADR-0035 D8 predicted a `Window(FrameId)` variant; the
-    // per-world registry made it unnecessary.
     fire_message(
         cx,
-        EventTargetKey::Window,
+        cx.window_key(),
         &message.data,
         message.origin.clone(),
         Some(message.source),

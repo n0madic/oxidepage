@@ -117,7 +117,7 @@ impl Page {
     /// goes stale.
     #[must_use]
     pub fn document_node(&self) -> NodeId {
-        self.state.dom.borrow().document()
+        self.shared.dom.borrow().document()
     }
 
     /// Resolves either naming of a node to a live [`NodeId`].
@@ -131,7 +131,7 @@ impl Page {
                     .ok_or(RemoteError::NoSuchObject(handle))?;
                 // The store does not pin, so the handle may name a node that has
                 // since been freed. `Arena::get` is the generation check.
-                if self.state.dom.borrow().get(id).is_none() {
+                if self.shared.dom.borrow().get(id).is_none() {
                     return Err(RemoteError::NoSuchObject(handle));
                 }
                 Ok(id)
@@ -152,7 +152,7 @@ impl Page {
             return Ok(handle);
         }
         {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             store.retain(|id| dom.get(id).is_some());
         }
         store.intern(node).ok_or(RemoteError::OutOfHandles)
@@ -264,7 +264,7 @@ impl Page {
         pierce: bool,
     ) -> Result<NodeDescription, RemoteError> {
         {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             if dom.get(node).is_none() {
                 return Err(RemoteError::NoSuchObject(0));
             }
@@ -284,7 +284,7 @@ impl Page {
     #[must_use]
     pub fn box_quads(&self, node: NodeId) -> Option<BoxQuads> {
         self.flush_layout();
-        self.state.layout.borrow().box_quads(node)
+        self.shared.layout.borrow().box_quads(node)
     }
 
     /// The document's scroll position, viewport size and content size.
@@ -292,7 +292,7 @@ impl Page {
     pub fn layout_metrics(&self) -> LayoutMetrics {
         self.flush_layout();
         let viewport = self.viewport();
-        let layout = self.state.layout.borrow();
+        let layout = self.shared.layout.borrow();
         // The *document* scroll, which lives on the viewport and not on the
         // document node's box — `scroll_offset` would report the element scroll
         // of a node that has none, i.e. always zero.
@@ -314,7 +314,7 @@ impl Page {
     /// carrying the reason, never a panic — the string comes off the wire.
     pub fn query_selector(&self, root: NodeId, selector: &str) -> Result<Option<NodeId>, String> {
         let list = parse_selector_list(selector).map_err(|e| e.message.to_string())?;
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         if dom.get(root).is_none() {
             return Ok(None);
         }
@@ -324,7 +324,7 @@ impl Page {
     /// `querySelectorAll` rooted at `node`.
     pub fn query_selector_all(&self, root: NodeId, selector: &str) -> Result<Vec<NodeId>, String> {
         let list = parse_selector_list(selector).map_err(|e| e.message.to_string())?;
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         if dom.get(root).is_none() {
             return Ok(Vec::new());
         }
@@ -400,7 +400,7 @@ impl Page {
         // exhausted table would otherwise emit descriptions that look valid and
         // can never be addressed, with no error anywhere.
         let handle = self.node_handle(node)?;
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         let parent = dom.node(node).parent();
         let node_name = oxidepage_dom::node_name(&dom, node);
         let kind = dom.node(node).data().kind();

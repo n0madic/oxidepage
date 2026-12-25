@@ -2,6 +2,7 @@
 //! What a script sees is in `tests/workers.rs`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::link::{Flow, FromWorker, PageLink, stop_signal};
@@ -52,9 +53,16 @@ fn assert_all_ended(flow: &Arc<Flow>, ours: usize) {
     }
 }
 
-/// Every state a thread can be stopped in, on a page that is just dropped. The
-/// failure mode of the first four is a process abort: a value that outlives
-/// its runtime.
+/// Runtimes that a worker's thread left behind when it ended, over all tests.
+static RUNTIMES_LEFT: AtomicUsize = AtomicUsize::new(0);
+
+/// Called on a worker's thread as its last act.
+pub(super) fn note_runtimes_left() {
+    RUNTIMES_LEFT.fetch_add(oxidepage_js::live_runtimes(), Ordering::Relaxed);
+}
+
+/// Every state a thread can be stopped in, on a page that is just dropped. Four
+/// of them hold values of the worker's runtime outside it.
 #[test]
 fn dropping_a_page_ends_its_workers_cleanly() {
     for script in [
@@ -80,6 +88,7 @@ fn dropping_a_page_ends_its_workers_cleanly() {
         assert!(started.elapsed() < CLOSE_JOIN_BUDGET, "{script}");
         // Joined, not merely told: the page waited for them.
         assert_eq!(Arc::strong_count(&flow), 1, "{script}");
+        assert_eq!(RUNTIMES_LEFT.load(Ordering::Relaxed), 0, "{script}");
     }
 }
 
@@ -106,8 +115,7 @@ fn navigation_ends_the_workers_of_the_old_document() {
     let flow = Arc::clone(&page.hooks.workers.to_page);
     page.eval(
         "var got = 0;
-         globalThis.weak = new WeakRef(new Worker(blob('postMessage(1); while (true) {}')));
-         weak.deref().onmessage = () => { got++; };",
+         new Worker(blob('postMessage(1); while (true) {}')).onmessage = () => { got++; };",
     )
     .expect("evaluates");
     wait_for(&page, "got > 0");
@@ -119,7 +127,26 @@ fn navigation_ends_the_workers_of_the_old_document() {
     page.settle(Duration::from_secs(5));
     let ours = 2;
     assert_all_ended(&flow, ours);
-    // The main world outlives its document; the `Worker` must not.
+}
+
+/// The window outlives `document.open()`; the `Worker` objects, which it holds
+/// on to for as long as they work, must not.
+#[test]
+fn a_worker_that_document_open_ended_can_be_collected() {
+    let page = page();
+    let flow = Arc::clone(&page.hooks.workers.to_page);
+    page.eval(
+        "var got = 0;
+         globalThis.weak = new WeakRef(new Worker(blob('postMessage(1); while (true) {}')));
+         weak.deref().onmessage = () => { got++; };",
+    )
+    .expect("evaluates");
+    wait_for(&page, "got > 0");
+    page.eval("document.open(); document.write('<title>next</title>'); document.close()")
+        .expect("evaluates");
+    page.settle(Duration::from_secs(5));
+    assert!(page.hooks.workers.entries.borrow().is_empty());
+    assert_all_ended(&flow, 2);
     page.collect_garbage();
     assert_eq!(
         page.eval_to_string("typeof weak.deref()")

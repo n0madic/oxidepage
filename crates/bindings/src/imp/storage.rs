@@ -96,9 +96,15 @@ pub(crate) fn set_item(
     value: String,
 ) -> Result<(), JsThrow> {
     let url = writer_url(cx);
-    let origin = this.origin();
     let outcome = with_area(&this, |area| {
-        area.set(&key, &value, this.kind, &url, &origin, this.subscriber)
+        area.set(
+            &key,
+            &value,
+            this.kind,
+            &url,
+            this.origin(),
+            this.subscriber,
+        )
     });
     match outcome {
         Ok(notification) => {
@@ -119,9 +125,8 @@ pub(crate) fn remove_item(
     key: String,
 ) -> Result<(), JsThrow> {
     let url = writer_url(cx);
-    let origin = this.origin();
     let notification = with_area(&this, |area| {
-        area.remove(&key, this.kind, &url, &origin, this.subscriber)
+        area.remove(&key, this.kind, &url, this.origin(), this.subscriber)
     });
     notify(&this, notification);
     Ok(())
@@ -129,9 +134,8 @@ pub(crate) fn remove_item(
 
 pub(crate) fn clear(cx: &BindCx<'_>, this: Rc<StorageHandle>) -> Result<(), JsThrow> {
     let url = writer_url(cx);
-    let origin = this.origin();
     let notification = with_area(&this, |area| {
-        area.clear(this.kind, &url, &origin, this.subscriber)
+        area.clear(this.kind, &url, this.origin(), this.subscriber)
     });
     notify(&this, notification);
     Ok(())

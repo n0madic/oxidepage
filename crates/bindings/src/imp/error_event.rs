@@ -59,5 +59,5 @@ pub(crate) fn colno(_cx: &BindCx<'_>, this: EventRef) -> Result<f64, JsThrow> {
 /// The thrown value itself; `null` in a world it does not belong to.
 pub(crate) fn error(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
     field(&this, |_| ())?;
-    Ok(this.borrow().detail.value_in(cx.state.id))
+    Ok(this.borrow().detail.value_in(cx))
 }

@@ -1,9 +1,15 @@
 //! `Location`: the document URL, readable component-wise and writable as a
 //! navigation.
 //!
-//! A Location holds no state of its own — `this` is a brand token, and every
-//! getter reads `DomTree::document_url()`. That is deliberate: the document URL
-//! is one value with one owner, and a `<base href>` never moves it.
+//! A Location holds no state but the browsing context it is of, and every
+//! getter reads the URL of the document that is there now. That is deliberate:
+//! the document URL is one value with one owner, and a `<base href>` never moves
+//! it.
+//!
+//! The document need not be the one the Location was made with. Script of
+//! another window can keep it while the frame moves on, so each member asks
+//! whether the document is of the reader's origin, as HTML says. Once the frame
+//! is gone it is at `about:blank` and goes nowhere.
 //!
 //! Every setter *navigates*. It cannot navigate inline — the call runs under
 //! live `RefCell` borrows on the DOM/style/layout engines, and committing a
@@ -16,49 +22,54 @@
 //! what a Location is *for*; the same-origin restriction belongs to
 //! `History.pushState`, which changes the URL without loading.
 
-use oxidepage_base::DomExceptionKind;
+use std::rc::Rc;
+
+use oxidepage_base::{DomExceptionKind, FrameId};
 use oxidepage_js::JsThrow;
 use url::Url;
 
 use crate::cx::BindCx;
 use crate::imp::url_parts as parts;
-use crate::state::PendingNavigation;
+use crate::state::{FrameShared, PendingNavigation};
 
-/// The document URL as a string. Also `toString`, via the IDL stringifier.
+/// What `this` is the location of, or `None` once it is gone.
 ///
-/// **This realm's** document, not the page's: a `Location` belongs to one
-/// browsing context, and reading `dom.document_url()` gave a script inside a
-/// frame its embedder's URL — and, through `resolve`, resolved every
-/// navigation it asked for against the wrong base (ADR-0035 D1).
-fn current_href(cx: &BindCx<'_>) -> String {
-    cx.state
-        .dom
-        .borrow()
-        .document_url_of(cx.state.frame.document())
-        .to_owned()
+/// The page itself is never gone while its script runs, and is asked no
+/// further: there may be no table of frames to find it in.
+fn place(cx: &BindCx<'_>, this: FrameId) -> Result<Option<Rc<FrameShared>>, JsThrow> {
+    let own = &cx.state.frame;
+    let place = if this == own.frame() && own.parent_frame().is_none() {
+        Some(Rc::clone(own))
+    } else {
+        cx.live_frame(this)
+    };
+    match place {
+        Some(place) if !cx.asking().frame.is_same_origin(&place) => Err(cx.dom_throw(
+            DomExceptionKind::SecurityError,
+            "Location: blocked a frame from accessing the address of a cross-origin frame",
+        )),
+        place => Ok(place),
+    }
 }
 
-/// The document URL, parsed. `None` for an opaque or unparseable document URL
-/// (`about:blank` predecessors, embedder-supplied strings), which the whole
+/// The URL of the document there, parsed. `None` for an opaque or unparseable
+/// one (`about:blank` predecessors, embedder-supplied strings), which the whole
 /// decomposition surface reports as `""` — a browser's opaque-origin Location.
-fn current(cx: &BindCx<'_>) -> Option<Url> {
-    Url::parse(&current_href(cx)).ok()
+fn part(cx: &BindCx<'_>, this: FrameId, f: impl FnOnce(&Url) -> String) -> Result<String, JsThrow> {
+    let url = Url::parse(&href(cx, this)?).ok();
+    Ok(url.map(|url| f(&url)).unwrap_or_default())
 }
 
-fn part(cx: &BindCx<'_>, f: impl FnOnce(&Url) -> String) -> Result<String, JsThrow> {
-    Ok(current(cx).map(|url| f(&url)).unwrap_or_default())
-}
-
-/// Queues a navigation to `url`. `replace` overwrites the current session
-/// history entry instead of pushing one.
-fn navigate_to(cx: &BindCx<'_>, url: String, replace: bool) {
-    cx.state.request_navigation(PendingNavigation::Load {
+/// Queues a navigation of `place` to `url`. `replace` overwrites the current
+/// session history entry instead of pushing one.
+fn navigate_to(cx: &BindCx<'_>, place: &FrameShared, url: String, replace: bool, reload: bool) {
+    place.request_navigation(PendingNavigation::Load {
         url,
         replace,
         body: None,
-        reload: false,
+        reload,
         download: None,
-        initiator: Some(cx.state.frame.initiator()),
+        initiator: Some(cx.asking().frame.initiator()),
     });
 }
 
@@ -66,78 +77,81 @@ fn navigate_to(cx: &BindCx<'_>, url: String, replace: bool) {
 /// unparseable document URL leaves nothing to modify, so the setter is a
 /// silent no-op — the same "on failure, do nothing" the URL standard gives the
 /// decomposition setters.
-fn update(cx: &BindCx<'_>, f: impl FnOnce(&mut Url)) -> Result<(), JsThrow> {
-    if let Some(mut url) = current(cx) {
+fn update(cx: &BindCx<'_>, this: FrameId, f: impl FnOnce(&mut Url)) -> Result<(), JsThrow> {
+    if let Some(place) = place(cx, this)?
+        && let Ok(mut url) = Url::parse(&place.document_url())
+    {
         f(&mut url);
-        navigate_to(cx, url.to_string(), false);
+        navigate_to(cx, &place, url.to_string(), false, false);
     }
     Ok(())
 }
 
-pub(crate) fn href(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    Ok(current_href(cx))
+/// The document URL as a string. Also `toString`, via the IDL stringifier.
+pub(crate) fn href(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    Ok(place(cx, this)?.map_or_else(|| String::from("about:blank"), |place| place.document_url()))
 }
 
 /// `location.href = "..."` — resolved against the document URL, exactly like
 /// `assign()`.
-pub(crate) fn set_href(cx: &BindCx<'_>, this: u64, value: String) -> Result<(), JsThrow> {
+pub(crate) fn set_href(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
     assign(cx, this, value)
 }
 
-pub(crate) fn origin(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::origin)
+pub(crate) fn origin(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::origin)
 }
 
-pub(crate) fn protocol(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::protocol)
+pub(crate) fn protocol(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::protocol)
 }
 
-pub(crate) fn set_protocol(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_protocol(url, &value))
+pub(crate) fn set_protocol(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_protocol(url, &value))
 }
 
-pub(crate) fn host(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::host)
+pub(crate) fn host(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::host)
 }
 
-pub(crate) fn set_host(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_host(url, &value))
+pub(crate) fn set_host(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_host(url, &value))
 }
 
-pub(crate) fn hostname(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::hostname)
+pub(crate) fn hostname(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::hostname)
 }
 
-pub(crate) fn set_hostname(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_hostname(url, &value))
+pub(crate) fn set_hostname(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_hostname(url, &value))
 }
 
-pub(crate) fn port(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::port)
+pub(crate) fn port(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::port)
 }
 
-pub(crate) fn set_port(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_port(url, &value))
+pub(crate) fn set_port(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_port(url, &value))
 }
 
-pub(crate) fn pathname(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::pathname)
+pub(crate) fn pathname(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::pathname)
 }
 
-pub(crate) fn set_pathname(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_pathname(url, &value))
+pub(crate) fn set_pathname(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_pathname(url, &value))
 }
 
-pub(crate) fn search(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::search)
+pub(crate) fn search(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::search)
 }
 
-pub(crate) fn set_search(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    update(cx, |url| parts::set_search(url, &value))
+pub(crate) fn set_search(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    update(cx, this, |url| parts::set_search(url, &value))
 }
 
-pub(crate) fn hash(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    part(cx, parts::hash)
+pub(crate) fn hash(cx: &BindCx<'_>, this: FrameId) -> Result<String, JsThrow> {
+    part(cx, this, parts::hash)
 }
 
 /// `location.hash = "#x"`. Queued as an ordinary load whose URL differs from
@@ -153,8 +167,11 @@ pub(crate) fn hash(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
 /// It also returns early when the fragment is unchanged, so re-assigning the
 /// same hash is not a navigation at all (and grows neither the history nor the
 /// `hashchange` stream).
-pub(crate) fn set_hash(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(), JsThrow> {
-    let Some(mut url) = current(cx) else {
+pub(crate) fn set_hash(cx: &BindCx<'_>, this: FrameId, value: String) -> Result<(), JsThrow> {
+    let Some(place) = place(cx, this)? else {
+        return Ok(());
+    };
+    let Ok(mut url) = Url::parse(&place.document_url()) else {
         return Ok(());
     };
     let fragment = value.strip_prefix('#').unwrap_or(&value);
@@ -162,42 +179,41 @@ pub(crate) fn set_hash(cx: &BindCx<'_>, _this: u64, value: String) -> Result<(),
         return Ok(());
     }
     url.set_fragment(Some(fragment));
-    navigate_to(cx, url.to_string(), false);
+    navigate_to(cx, &place, url.to_string(), false, false);
     Ok(())
 }
 
 /// `location.assign(url)`: navigate, pushing a session-history entry.
-pub(crate) fn assign(cx: &BindCx<'_>, _this: u64, url: String) -> Result<(), JsThrow> {
-    let resolved = resolve(cx, &url)?;
-    navigate_to(cx, resolved, false);
-    Ok(())
+pub(crate) fn assign(cx: &BindCx<'_>, this: FrameId, url: String) -> Result<(), JsThrow> {
+    go(cx, this, &url, false)
 }
 
 /// `location.replace(url)`: navigate *without* growing the session history.
-pub(crate) fn replace(cx: &BindCx<'_>, _this: u64, url: String) -> Result<(), JsThrow> {
-    let resolved = resolve(cx, &url)?;
-    navigate_to(cx, resolved, true);
-    Ok(())
+pub(crate) fn replace(cx: &BindCx<'_>, this: FrameId, url: String) -> Result<(), JsThrow> {
+    go(cx, this, &url, true)
 }
 
 /// `location.reload()`: re-fetch the current URL, bypassing the HTTP cache and
 /// replacing the current entry rather than pushing a duplicate.
-pub(crate) fn reload(cx: &BindCx<'_>, _this: u64) -> Result<(), JsThrow> {
-    cx.state.request_navigation(PendingNavigation::Load {
-        url: current_href(cx),
-        replace: true,
-        body: None,
-        reload: true,
-        download: None,
-        initiator: Some(cx.state.frame.initiator()),
-    });
+pub(crate) fn reload(cx: &BindCx<'_>, this: FrameId) -> Result<(), JsThrow> {
+    if let Some(place) = place(cx, this)? {
+        navigate_to(cx, &place, place.document_url(), true, true);
+    }
     Ok(())
 }
 
-/// Resolves `url` against the document URL. A value that will not parse is a
-/// `SyntaxError`, as HTML's "location-object navigate" specifies.
+fn go(cx: &BindCx<'_>, this: FrameId, url: &str, replace: bool) -> Result<(), JsThrow> {
+    if let Some(place) = place(cx, this)? {
+        navigate_to(cx, &place, resolve(cx, url)?, replace, false);
+    }
+    Ok(())
+}
+
+/// Resolves `url` against the URL of the document whose script navigates, which
+/// may be another window's. A value that will not parse is a `SyntaxError`, as
+/// HTML's "location-object navigate" specifies.
 fn resolve(cx: &BindCx<'_>, url: &str) -> Result<String, JsThrow> {
-    let base = current_href(cx);
+    let base = cx.asking().frame.document_url();
     let joined = Url::parse(&base)
         .and_then(|base| base.join(url))
         .or_else(|_| Url::parse(url));

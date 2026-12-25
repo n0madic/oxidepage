@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use oxidepage_js::{
     CompiledScript, HostFn, JsEngine, JsRealm, JsThrow, JsValue, PropertyDef, QuickJsEngine,
-    QuickJsRealm, RealmOptions, ValueKind,
+    QuickJsRealm, RealmOptions, ValueKind, live_runtimes,
 };
 
 fn realm() -> impl JsRealm {
@@ -168,6 +168,40 @@ fn values_persist_across_scopes() {
             .unwrap()
     });
     assert!(matches!(result, JsValue::Number(n) if n == 42.0));
+}
+
+#[test]
+fn a_value_may_outlive_its_realm() {
+    let before = live_runtimes();
+    let first = realm();
+    assert_eq!(live_runtimes(), before + 1);
+    let (object, function, error) = first.with_scope(|scope| {
+        let host = scope.new_host_object(None, 1, 2).unwrap();
+        scope
+            .set(&scope.global(), "host", &JsValue::Object(host))
+            .unwrap();
+        (
+            scope.eval("({ host, self: globalThis })", "t").unwrap(),
+            scope.eval("() => host", "t").unwrap(),
+            scope.eval("throw { host }", "t").unwrap_err(),
+        )
+    });
+    drop(first);
+    assert_eq!(live_runtimes(), before + 1, "the values hold it");
+
+    // Another realm refuses them, as it did while theirs was alive.
+    let second = realm();
+    second.with_scope(|scope| {
+        assert!(scope.call(&function, &JsValue::Undefined, &[]).is_err());
+        assert!(!scope.strict_equals(&object, &function));
+    });
+    drop(second);
+
+    drop(object);
+    drop(function);
+    assert_eq!(live_runtimes(), before + 1, "the error holds it");
+    drop(error);
+    assert_eq!(live_runtimes(), before);
 }
 
 #[test]

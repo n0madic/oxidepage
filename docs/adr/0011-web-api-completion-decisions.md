@@ -63,7 +63,8 @@ before deferred scripts run (their runtime counts toward
 `navigationStart`…`responseStart` into one stamp (synchronous HTML injection has
 no distinct network phases; real per-phase URL-navigation timing is a refinement).
 The pure-JS user-timing buffers reset per document (keyed on a `navigationStart`
-change, since the realm survives navigation), and `measure()` throws
+change, since the realm survives navigation; **amended by ADR-0053**: it no
+longer does, and the buffers go with it), and `measure()` throws
 `SyntaxError` for an unknown start/end mark (resolving `PerformanceTiming`
 attribute names against `performance.timing`). `unload*`/`redirect*`/
 `secureConnectionStart` are hardcoded `0`. `PerformanceTiming` is a real

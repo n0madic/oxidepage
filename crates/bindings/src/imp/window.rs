@@ -10,6 +10,9 @@ use crate::window_open::OpenWindowRequest;
 
 /// `window.name`: this browsing context's name (ADR-0035 D10).
 pub(crate) fn name(cx: &BindCx<'_>, _this: EventTargetKey) -> Result<String, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(String::new());
+    }
     Ok(cx.state.frame.name())
 }
 
@@ -18,13 +21,15 @@ pub(crate) fn set_name(
     _this: EventTargetKey,
     value: String,
 ) -> Result<(), JsThrow> {
-    cx.state.frame.set_name(&value);
+    if !cx.window_is_gone() {
+        cx.state.frame.set_name(&value);
+    }
     Ok(())
 }
 
-/// A window that is running its own script is, definitionally, open.
-pub(crate) fn closed(_cx: &BindCx<'_>, _this: EventTargetKey) -> Result<bool, JsThrow> {
-    Ok(false)
+/// A window that is running its own script is open, unless its frame is gone.
+pub(crate) fn closed(cx: &BindCx<'_>, _this: EventTargetKey) -> Result<bool, JsThrow> {
+    Ok(cx.window_is_gone())
 }
 
 /// HTML's "close steps", which begin by checking that the browsing context was
@@ -75,6 +80,9 @@ pub(crate) fn open(
     target: String,
     features: String,
 ) -> Result<JsValue, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(JsValue::Null);
+    }
     // The opener is **this realm's** document, not the page's: a frame calling
     // `window.open('/x')` opens its own origin's URL (ADR-0035 D1).
     // `document_url` takes the `dom` borrow and drops it, which is what the hook
@@ -124,7 +132,7 @@ pub(crate) fn open(
         // The calling window *is* its own `WindowProxy`, which is what a
         // browser returns for `_self`; for another context of this page the
         // proxy of that context is the honest answer.
-        return cx.new_frame_proxy(context.frame());
+        return cx.window_to_js(context.frame());
     }
 
     let request = OpenWindowRequest {
@@ -152,6 +160,9 @@ fn open_dialog(
     message: String,
     default_value: String,
 ) -> DialogResponse {
+    if cx.window_is_gone() {
+        return DialogResponse::Dismiss;
+    }
     // The dialog names the document that raised it — this realm's, so an
     // `alert()` from inside a frame is attributed to the frame (ADR-0035 D1).
     let url = cx.state.frame.document_url();
@@ -209,5 +220,5 @@ pub(crate) fn post_message(
     options: JsValue,
     transfer: JsValue,
 ) -> Result<(), JsThrow> {
-    crate::imp::window_proxy::post_to_frame(cx, cx.state.frame.frame(), message, options, transfer)
+    crate::imp::window_proxy::post_to_frame(cx, cx.window_frame(), message, options, transfer)
 }

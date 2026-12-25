@@ -800,7 +800,6 @@ css/cssom-view/elementsFromPoint-table.html	elementsFromPoint for points inside 
 css/cssom-view/elementsFromPoint-table.html	elementsFromPoint for points inside cells in a right-to-left table	FAIL
 css/cssom-view/elementsFromPoint-table.html	elementsFromPoint for points inside table cells	FAIL
 css/cssom-view/elementsFromPoint.html	__harness__	OK
-css/cssom-view/elementsFromPoint.html	no hit target at x,y	FAIL
 css/cssom-view/elementsFromPoint.html	transformed element at x,y	FAIL
 css/cssom-view/getBoundingClientRect-content-visibility-hidden.html	__harness__	TIMEOUT
 css/cssom-view/getBoundingClientRect-empty-inline-002.html	__harness__	OK
@@ -868,7 +867,6 @@ css/cssom-view/inheritance.html	Property scroll-behavior has initial value auto	
 css/cssom-view/inheritance.html	__harness__	OK
 css/cssom-view/matchMedia-display-none-iframe.html	__harness__	OK
 css/cssom-view/matchMedia-display-none-iframe.html	matchMedia should assume a 0x0 viewport in display: none iframes	FAIL
-css/cssom-view/matchMedia-display-none-iframe.html	matchMedia should work in display: none iframes	FAIL
 css/cssom-view/matchMedia.html	__harness__	OK
 css/cssom-view/matchMedia.html	iframe.matchMedia("(max-height: 50px)") matches	FAIL
 css/cssom-view/matchMedia.html	iframe.matchMedia("(max-width: 199px), all and (min-width: 200px)") is serialized w/o "all"	FAIL
@@ -1014,31 +1012,17 @@ css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-be
 css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollTo() with default behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-root.html	Subframe with smooth scroll-behavior ; scrollTo() with smooth behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-root.html	__harness__	OK
-css/cssom-view/scroll-behavior-subframe-window.html	Aborting an ongoing smooth scrolling on the main frame with an instant scrolling	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Aborting an ongoing smooth scrolling on the main frame with another smooth scrolling	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with auto behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scroll() with smooth behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with auto behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollBy() with smooth behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with auto behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with auto scroll-behavior ; scrollTo() with smooth behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with auto behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scroll() with smooth behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with auto behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollBy() with smooth behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with auto behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with default behavior	FAIL
-css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with instant behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Main frame with smooth scroll-behavior ; scrollTo() with smooth behavior	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	Make sure the page is ready for animation.	FAIL
 css/cssom-view/scroll-behavior-subframe-window.html	__harness__	OK
@@ -1070,7 +1054,6 @@ css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html	
 css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html	scrollIntoView({"block":"start","inline":"start"})	FAIL
 css/cssom-view/scrollIntoView-horizontal-tb-writing-mode.html	__harness__	OK
 css/cssom-view/scrollIntoView-iframes.html	__harness__	OK
-css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in same-origin iframe can scroll in inner window	FAIL
 css/cssom-view/scrollIntoView-iframes.html	scrollIntoView in same-origin iframe can scroll in parent window	FAIL
 css/cssom-view/scrollIntoView-inline-image.html	__harness__	OK
 css/cssom-view/scrollIntoView-multiple-nested.html	Simultaneous instant scrollIntoViews run to completion	FAIL
@@ -1328,7 +1311,6 @@ css/cssom/CSSStyleSheet-constructable-replace-on-regular-sheet.html	CSSStyleShee
 css/cssom/CSSStyleSheet-constructable-replace-on-regular-sheet.html	CSSStyleSheet.replaceSync throws NotAllowedError for non-constructed sheets	FAIL
 css/cssom/CSSStyleSheet-constructable-replace-on-regular-sheet.html	__harness__	OK
 css/cssom/CSSStyleSheet-constructable-replace-thenable.html	__harness__	OK
-css/cssom/CSSStyleSheet-constructable.html	Adding non-constructed stylesheet to AdoptedStyleSheets is not allowed when the owner document of the stylesheet and the AdoptedStyleSheets are in different document trees	FAIL
 css/cssom/CSSStyleSheet-constructable.html	Adopting a shadow host will empty adoptedStyleSheets if adopting to a different document	FAIL
 css/cssom/CSSStyleSheet-constructable.html	Adopting a shadow host's ancestor will empty adoptedStyleSheets if adopting to a different document	FAIL
 css/cssom/CSSStyleSheet-constructable.html	CSSStyleSheet.replace produces Promise<CSSStyleSheet>	FAIL
@@ -1336,8 +1318,6 @@ css/cssom/CSSStyleSheet-constructable.html	Stylesheet constructed on iframe cann
 css/cssom/CSSStyleSheet-constructable.html	Stylesheets constructed on the main Document cannot be used in iframes	FAIL
 css/cssom/CSSStyleSheet-constructable.html	__harness__	OK
 css/cssom/CSSStyleSheet-constructable.html	new CSSStyleSheet produces empty CSSStyleSheet	FAIL
-css/cssom/CSSStyleSheet-modify-after-removal.html	Modify constructed sheet from removed iframe	FAIL
-css/cssom/CSSStyleSheet-modify-after-removal.html	Modify sheet from removed iframe	FAIL
 css/cssom/CSSStyleSheet-modify-after-removal.html	__harness__	OK
 css/cssom/CSSStyleSheet-template-adoption.html	__harness__	OK
 css/cssom/CSSStyleSheet-template-adoption.html	adoptedStyleSheets won't be cleared when adopting into/from <template>s	FAIL
@@ -1408,7 +1388,8 @@ css/cssom/caretPositionFromPoint.html	document.caretPositionFromPoint() throws w
 css/cssom/computed-style-001.html	__harness__	OK
 css/cssom/computed-style-002.html	Check that a percent width in an iframe is resolved against iframe width for getComputedStyle.	FAIL
 css/cssom/computed-style-002.html	__harness__	OK
-css/cssom/computed-style-003.html	__harness__	TIMEOUT
+css/cssom/computed-style-003.html	Check that a percent width in an iframe is the resolved width when the iframe is displayed.	FAIL
+css/cssom/computed-style-003.html	__harness__	OK
 css/cssom/computed-style-004.html	__harness__	TIMEOUT
 css/cssom/computed-style-005.html	__harness__	OK
 css/cssom/computed-style-set-property.html	__harness__	OK
@@ -2597,12 +2578,8 @@ custom-elements/element-internals-shadowroot.html	ElementInternals.shadowRoot al
 custom-elements/element-internals-shadowroot.html	ElementInternals.shadowRoot doesn't reveal pre-attached closed shadowRoot	FAIL
 custom-elements/element-internals-shadowroot.html	__harness__	OK
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Adopting an element with adoptingCallback while it has a connectedCallback in its custom element reaction queue must result in connectedCallback getting invoked before the adoption completes	FAIL
-custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Adopting an element without adoptingCallback while it has a connectedCallback in its custom element reaction queue must not result in connectedCallback getting invoked before the adoption completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Connecting a element with connectedCallback while it has a disconnectedCallback in its custom element reaction queue must result in disconnectedCallback getting invoked before the insertion completes	FAIL
-custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Connecting an element without connectedCallback while it has a disconnectedCallback in its custom element reaction queue must not result in disconnectedCallback getting invoked before the insertion completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Disconnecting an element with disconnectedCallback while it has a connectedCallback in its custom element reaction queue must result in connectedCallback getting invoked before the removal completes	FAIL
-custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Disconnecting an element without disconnectedCallback while it has a connectedCallback in its custom element reaction queue must not result in connectedCallback getting invoked before the removal completes	FAIL
-custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Setting an observed attribute on an element with attributeChangedCallback while it has a connectedCallback in its custom element reaction queue must not result in connectedCallback getting invoked before the attribute change completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Setting an observed attribute on an element with attributeChangedCallback while it has a connectedCallback in its custom element reaction queue must result in connectedCallback getting invoked before the attribute change completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	__harness__	OK
 custom-elements/historical.html	__harness__	OK
@@ -2612,17 +2589,32 @@ custom-elements/overwritten-customElements-global.html	__harness__	OK
 custom-elements/perform-microtask-checkpoint-before-construction.html	HTML parser must perform a microtask checkpoint before constructing a custom element	FAIL
 custom-elements/perform-microtask-checkpoint-before-construction.html	HTML parser must perform a microtask checkpoint before constructing a custom element during the adoption agency algorithm	FAIL
 custom-elements/perform-microtask-checkpoint-before-construction.html	__harness__	OK
-custom-elements/pseudo-class-defined-customized-builtins.html	__harness__	TIMEOUT
+custom-elements/pseudo-class-defined-customized-builtins.html	Upgraded createElement("abbr", is:"my-abbr") should be :defined	FAIL
+custom-elements/pseudo-class-defined-customized-builtins.html	Upgraded createElementNS("http://www.w3.org/1999/xhtml", "abbr", is:"my-abbr") should be :defined	FAIL
+custom-elements/pseudo-class-defined-customized-builtins.html	Without browsing context: createElementNS("http://www.w3.org/2000/svg", "abbr", is:"my-abbr") should be :defined	FAIL
+custom-elements/pseudo-class-defined-customized-builtins.html	Without browsing context: createElementNS("http://www.w3.org/2000/svg", "p", is:"") should be :defined	FAIL
+custom-elements/pseudo-class-defined-customized-builtins.html	__harness__	OK
 custom-elements/pseudo-class-defined-customized-builtins.html	createElementNS("http://www.w3.org/2000/svg", "abbr", is:"my-abbr") should be :defined	FAIL
+custom-elements/pseudo-class-defined-customized-builtins.html	createElementNS("http://www.w3.org/2000/svg", "p", is:"") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	<div> should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	<font-face> should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	Upgraded createElement("a-a") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	Upgraded createElementNS("http://www.w3.org/1999/xhtml", "a-a") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	Without browsing context: createElement("div") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	Without browsing context: createElement("font-face") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	Without browsing context: createElementNS("http://www.w3.org/1999/xhtml", "div") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	Without browsing context: createElementNS("http://www.w3.org/1999/xhtml", "font-face") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	Without browsing context: createElementNS("http://www.w3.org/2000/svg", "a-a") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	Without browsing context: createElementNS("http://www.w3.org/2000/svg", "div") should be :defined	FAIL
-custom-elements/pseudo-class-defined.html	__harness__	TIMEOUT
+custom-elements/pseudo-class-defined.html	Without browsing context: createElementNS("http://www.w3.org/2000/svg", "font-face") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	__harness__	OK
 custom-elements/pseudo-class-defined.html	createElement("div") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	createElement("font-face") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	createElementNS("http://www.w3.org/1999/xhtml", "div") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	createElementNS("http://www.w3.org/1999/xhtml", "font-face") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	createElementNS("http://www.w3.org/2000/svg", "a-a") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	createElementNS("http://www.w3.org/2000/svg", "div") should be :defined	FAIL
+custom-elements/pseudo-class-defined.html	createElementNS("http://www.w3.org/2000/svg", "font-face") should be :defined	FAIL
 custom-elements/pseudo-class-defined.html	this.matches(:defined) should not match during an upgrade	FAIL
 custom-elements/range-and-constructors.html	Range.cloneContents should invoke constructor in tree order	FAIL
 custom-elements/range-and-constructors.html	Range.extractContents should invoke constructor in tree order	FAIL
@@ -2652,20 +2644,14 @@ custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	documen
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	document.write of another document must not throw an InvalidStateError when processing custom element reactions for a synchronous constructed custom element	FAIL
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	document.writeln must throw an InvalidStateError when processing custom element reactions for a synchronous constructed custom element	FAIL
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	document.writeln of another document must not throw an InvalidStateError when processing custom element reactions for a synchronous constructed custom element	FAIL
-custom-elements/upgrading.html	"define" in the document of an iframe must enqueue a custom element upgrade reaction on a connected unresolved custom element	FAIL
-custom-elements/upgrading.html	"define" in the document of an iframe must not enqueue a custom element upgrade reaction on a disconnected unresolved custom element	FAIL
-custom-elements/upgrading.html	Adopting (and leaving disconnceted) an unresolved custom element into the document of an iframe must not enqueue a custom element upgrade reaction	FAIL
-custom-elements/upgrading.html	Adopting and inserting an unresolved custom element into the document of an iframe must enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	Creating an element in a cloned document and adopting back to a document with browsing context must enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	Creating an element in a cloned document and inserting into the document must not enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	Creating an element in a cloned document must not enqueue a custom element upgrade reaction because the document does not have a browsing context	FAIL
-custom-elements/upgrading.html	Creating an element in the document of an iframe must enqueue a custom element upgrade reaction if there is a matching definition	FAIL
 custom-elements/upgrading.html	Creating an element in the document of the template elements and inserting into the document must not enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	Creating an element in the document of the template elements must not enqueue a custom element upgrade reaction because the document does not have a browsing context	FAIL
 custom-elements/upgrading.html	If definition's disable shadow is true and element's shadow root is non-null, then throw a "NotSupportedError" DOMException.	FAIL
 custom-elements/upgrading.html	Infinite constructor recursion with appendChild should not be possible	FAIL
 custom-elements/upgrading.html	Infinite constructor recursion with upgrade(this) should not be possible	FAIL
-custom-elements/upgrading.html	Inserting an unresolved custom element into the document of an iframe must enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	__harness__	OK
 dom/events/AddEventListenerOptions-once.any.js	__harness__	OK
 dom/events/AddEventListenerOptions-once.any.worker.html	__harness__	OK
@@ -2767,9 +2753,9 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <F
 dom/events/Event-dispatch-single-activation-behavior.html	__harness__	OK
 dom/events/Event-dispatch-target-moved.html	__harness__	OK
 dom/events/Event-dispatch-target-removed.html	__harness__	OK
-dom/events/Event-dispatch-throwing-multiple-globals.html	__harness__	OK
-dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	FAIL
-dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	FAIL
+dom/events/Event-dispatch-throwing-multiple-globals.html	__harness__	TIMEOUT
+dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	TIMEOUT
+dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	NOTRUN
 dom/events/Event-dispatch-throwing.html	Throwing in event listener with a single listeners	FAIL
 dom/events/Event-dispatch-throwing.html	Throwing in event listener with multiple listeners	FAIL
 dom/events/Event-dispatch-throwing.html	__harness__	OK
@@ -2786,7 +2772,6 @@ dom/events/Event-stopPropagation-cancel-bubbling.html	Event-stopPropagation-canc
 dom/events/Event-stopPropagation-cancel-bubbling.html	__harness__	OK
 dom/events/Event-subclasses-constructors.html	__harness__	OK
 dom/events/Event-timestamp-cross-realm-getter.html	__harness__	OK
-dom/events/Event-timestamp-cross-realm-getter.html	event.timeStamp is initialized using event's relevant global object	FAIL
 dom/events/Event-timestamp-high-resolution.html	__harness__	OK
 dom/events/Event-timestamp-high-resolution.https.html	Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now()	FAIL
 dom/events/Event-timestamp-high-resolution.https.html	__harness__	OK
@@ -2934,7 +2919,6 @@ dom/nodes/ChildNode-after.html	__harness__	OK
 dom/nodes/ChildNode-before.html	__harness__	OK
 dom/nodes/ChildNode-replaceWith.html	__harness__	OK
 dom/nodes/Comment-constructor.html	__harness__	OK
-dom/nodes/Comment-constructor.html	new Comment() should get the correct ownerDocument across globals	FAIL
 dom/nodes/DOMImplementation-createDocument.html	__harness__	OK
 dom/nodes/DOMImplementation-createDocument.html	createDocument test: null,undefined,null,null	FAIL
 dom/nodes/DOMImplementation-createDocument.html	createDocument test: undefined,undefined,null,null	FAIL
@@ -4305,76 +4289,7 @@ dom/nodes/Element-insertAdjacentElement.html	__harness__	OK
 dom/nodes/Element-insertAdjacentText.html	__harness__	OK
 dom/nodes/Element-lastElementChild.html	__harness__	OK
 dom/nodes/Element-matches-namespaced-elements.html	__harness__	OK
-dom/nodes/Element-matches.html	DIV Element.matches no parameter	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Empty String: 	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid ID: #	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: (	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: )	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: <	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: >	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: [	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: ]	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: {	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid character: }	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid class: .	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid class: ..test	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid class: .5cm	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid class: .bar.	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid class: .foo..quux	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid combinator: div % address, p	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid group of selectors: div,	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid namespace: $|div	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid namespace: ^|div	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid pseudo-element: :: before	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Invalid pseudo-element: :::before	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Relative selector: >*	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Undeclared namespace: ns|div	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Unknown pseudo-class: :example	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Unknown pseudo-class: div:example	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Unknown pseudo-element: ::example	FAIL
-dom/nodes/Element-matches.html	Detached Element.matches: Unknown pseudo-element: div::example	FAIL
 dom/nodes/Element-matches.html	In-document Element.matches: :target pseudo-class selector, matching the element referenced by the URL fragment identifier (with no refNodes): :target	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Empty String: 	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid ID: #	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: (	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: )	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: <	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: >	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: [	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: ]	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: {	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid character: }	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid class: .	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid class: ..test	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid class: .5cm	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid class: .bar.	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid class: .foo..quux	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid combinator: div % address, p	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid group of selectors: div,	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid namespace: $|div	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid namespace: ^|div	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid pseudo-element: :: before	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Invalid pseudo-element: :::before	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Relative selector: >*	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Undeclared namespace: ns|div	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Unknown pseudo-class: :example	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Unknown pseudo-class: div:example	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Unknown pseudo-element: ::example	FAIL
-dom/nodes/Element-matches.html	In-document Element.matches: Unknown pseudo-element: div::example	FAIL
 dom/nodes/Element-matches.html	__harness__	OK
 dom/nodes/Element-nextElementSibling.html	__harness__	OK
 dom/nodes/Element-previousElementSibling.html	__harness__	OK
@@ -4389,76 +4304,7 @@ dom/nodes/Element-tagName.html	__harness__	OK
 dom/nodes/Element-tagName.html	tagName should be updated when changing ownerDocument	FAIL
 dom/nodes/Element-tagName.html	tagName should be updated when changing ownerDocument (createDocument with prefix)	FAIL
 dom/nodes/Element-tagName.html	tagName should be updated when changing ownerDocument (createDocument without prefix)	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	DIV Element.webkitMatchesSelector no parameter	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Empty String: 	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid ID: #	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: (	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: )	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: <	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: >	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: [	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: ]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: {	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid character: }	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid class: .	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid class: ..test	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid class: .5cm	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid class: .bar.	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid class: .foo..quux	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid group of selectors: div,	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid namespace: $|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid namespace: ^|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Relative selector: >*	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	Detached Element.webkitMatchesSelector: Unknown pseudo-element: div::example	FAIL
 dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: :target pseudo-class selector, matching the element referenced by the URL fragment identifier (with no refNodes): :target	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Empty String: 	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid ID: #	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: (	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: )	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: <	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: >	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: [	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: ]	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: {	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid character: }	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid class: .	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid class: ..test	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid class: .5cm	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid class: .bar.	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid class: .foo..quux	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid group of selectors: div,	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid namespace: $|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid namespace: ^|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Relative selector: >*	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/Element-webkitMatchesSelector.html	In-document Element.webkitMatchesSelector: Unknown pseudo-element: div::example	FAIL
 dom/nodes/Element-webkitMatchesSelector.html	__harness__	OK
 dom/nodes/MutationObserver-attributes.html	__harness__	OK
 dom/nodes/MutationObserver-callback-arguments.html	__harness__	OK
@@ -4560,310 +4406,26 @@ dom/nodes/NodeList-live-mutations.window.js	__harness__	OK
 dom/nodes/ParentNode-append.html	__harness__	OK
 dom/nodes/ParentNode-children.html	__harness__	OK
 dom/nodes/ParentNode-prepend.html	__harness__	OK
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector no parameter	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelector: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll no parameter	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll returns NodeList instance	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Detached Element.querySelectorAll: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector no parameter	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: :target pseudo-class selector, matching the element referenced by the URL fragment identifier: :target	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelector: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll no parameter	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll returns NodeList instance	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: :target pseudo-class selector, matching the element referenced by the URL fragment identifier: :target	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Document.querySelectorAll: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector no parameter	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelector: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll no parameter	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll returns NodeList instance	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	Fragment.querySelectorAll: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector no parameter	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: :target pseudo-class selector, matching the element referenced by the URL fragment identifier: :target	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelector: Unknown pseudo-element: div::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll no parameter	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll returns NodeList instance	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line	FAIL
 dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: :target pseudo-class selector, matching the element referenced by the URL fragment identifier: :target	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Empty String: 	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid ID: #	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid [att=value] selector: [*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: (	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: )	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: <	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: >	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: [	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: ]	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: {	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid character: }	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid class: .	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid class: ..test	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid class: .5cm	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid class: .bar.	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid class: .foo..quux	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid combinator: div % address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid combinator: div ++ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid combinator: div ~~ address, p	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid group of selectors: div,	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid namespace: $|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid namespace: ^|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid pseudo-element: :: before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Invalid pseudo-element: :::before	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Relative selector: >*	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Undeclared namespace: :not(ns|div)	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Undeclared namespace: ns|div	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Unknown pseudo-class: :example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Unknown pseudo-class: div:example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Unknown pseudo-class: div:linkexample	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Unknown pseudo-element: ::example	FAIL
-dom/nodes/ParentNode-querySelector-All.html	In-document Element.querySelectorAll: Unknown pseudo-element: div::example	FAIL
 dom/nodes/ParentNode-querySelector-All.html	__harness__	OK
 dom/nodes/ParentNode-querySelector-case-insensitive.html	__harness__	OK
 dom/nodes/ParentNode-querySelector-escapes.html	"\ud83dsurrogateFirst" should never match with "#\\d83d surrogateFirst"	FAIL
@@ -4886,7 +4448,6 @@ dom/nodes/ParentNode-replaceChildren.html	There should be MutationRecords for th
 dom/nodes/ParentNode-replaceChildren.html	There should be a MutationRecord for the node removed from another parent node.	TIMEOUT
 dom/nodes/ParentNode-replaceChildren.html	__harness__	TIMEOUT
 dom/nodes/Text-constructor.html	__harness__	OK
-dom/nodes/Text-constructor.html	new Text() should get the correct ownerDocument across globals	FAIL
 dom/nodes/Text-splitText.html	__harness__	OK
 dom/nodes/Text-wholeText.html	__harness__	OK
 dom/nodes/adoption.window.js	__harness__	OK
@@ -5117,7 +4678,6 @@ performance-timeline/po-takeRecords.any.worker.html	__harness__	OK
 performance-timeline/supportedEntryTypes-cross-realm-access.html	__harness__	OK
 performance-timeline/supportedEntryTypes.any.js	__harness__	OK
 performance-timeline/supportedEntryTypes.any.worker.html	__harness__	OK
-performance-timeline/timing-removed-iframe.html	Test that a removed iframe which timing is accessed does not crash the renderer.	FAIL
 performance-timeline/timing-removed-iframe.html	__harness__	OK
 performance-timeline/webtiming-resolution.any.js	Verifies the resolution of performance.now() is at least 5 microseconds.	FAIL
 performance-timeline/webtiming-resolution.any.js	__harness__	OK
@@ -5167,8 +4727,6 @@ streams/piping/transform-streams.any.js	Piping through an identity transform str
 streams/piping/transform-streams.any.js	__harness__	OK
 streams/piping/transform-streams.any.worker.html	Piping through an identity transform stream should close the destination when the source closes	FAIL
 streams/piping/transform-streams.any.worker.html	__harness__	OK
-streams/queuing-strategies-size-function-per-global.window.js	ByteLengthQueuingStrategy size should be different for objects in different realms	FAIL
-streams/queuing-strategies-size-function-per-global.window.js	CountQueuingStrategy size should be different for objects in different realms	FAIL
 streams/queuing-strategies-size-function-per-global.window.js	__harness__	OK
 streams/queuing-strategies.any.js	__harness__	OK
 streams/queuing-strategies.any.worker.html	__harness__	OK
@@ -5355,8 +4913,6 @@ streams/readable-streams/general.any.worker.html	__harness__	OK
 streams/readable-streams/global.html	Can enqueue chunks from multiple globals	FAIL
 streams/readable-streams/global.html	Cancel promise is created in same global as stream	FAIL
 streams/readable-streams/global.html	Closed Promise in correct global	FAIL
-streams/readable-streams/global.html	Closing errored stream throws object in appropriate global	FAIL
-streams/readable-streams/global.html	Correct errors and globals for closed streams	FAIL
 streams/readable-streams/global.html	Desired size can be grafted from one prototype to another	FAIL
 streams/readable-streams/global.html	Reader objects in correct global	FAIL
 streams/readable-streams/global.html	Stream objects created in expected globals	FAIL
@@ -6496,8 +6052,7 @@ workers/semantics/multiple-workers/exposure.any.worker.html	Worker exposure	FAIL
 workers/semantics/multiple-workers/exposure.any.worker.html	__harness__	OK
 workers/semantics/navigation/001.html	__harness__	TIMEOUT
 workers/semantics/navigation/001.html	navigating	NOTRUN
-workers/semantics/navigation/002.html	__harness__	TIMEOUT
-workers/semantics/navigation/002.html	navigating 2	TIMEOUT
+workers/semantics/navigation/002.html	__harness__	OK
 workers/semantics/reporting-errors/001.html	__harness__	OK
 workers/semantics/reporting-errors/001.html	shared worker, not handled	FAIL
 workers/semantics/reporting-errors/002.html	__harness__	OK

@@ -1,13 +1,14 @@
 //! The page's execution worlds (ADR-0033).
 //!
-//! A world is a whole [`QuickJsRealm`] — its own `rquickjs::Runtime` *and*
-//! `Context` — not a second context on a shared runtime. Two properties of
-//! rquickjs decided that, and both are load-bearing enough to repeat here:
+//! A world is a [`QuickJsRealm`]. The main worlds of frames that are of one
+//! origin share an `rquickjs::Runtime` (ADR-0054); every other world, a driver's
+//! isolated ones above all, has its own. Two properties of rquickjs decided the
+//! latter, and both are load-bearing enough to repeat here:
 //!
 //! - `Context::with` takes `RefCell::borrow_mut` on the runtime, so on a shared
 //!   runtime entering world B from inside world A's scope is a `BorrowMutError`
 //!   — and that nesting is exactly what synchronous cross-world event delivery
-//!   is.
+//!   is. Windows that do share one go through `crates/js`, which enters it once.
 //! - `Persistent::restore` compares only the **runtime** pointer, so on a
 //!   shared runtime a world-A value would silently restore into world B. One
 //!   runtime per world turns the cross-world wrapper leak into a typed error at
@@ -58,13 +59,10 @@ pub(crate) struct World {
     pub(crate) frame: FrameId,
     /// `""` for the main world. A world's name is its only identity over CDP.
     pub(crate) name: RefCell<String>,
-    /// True while this world is on the stack. Entering a `Context` that is
-    /// already entered is a `BorrowMutError` inside rquickjs, so the delivery
-    /// is refused here instead (ADR-0033 D4).
-    entered: Cell<bool>,
-    /// Drop order within a world: `state` owns this world's `Persistent`s and
-    /// must drop **before** `realm` frees the runtime, or `JS_FreeRuntime`
-    /// aborts the process on a non-empty `gc_obj_list`.
+    /// How many times this world is on the stack.
+    entered: Cell<u32>,
+    /// Taken, and emptied of this world's values, by [`WorldTable::destroy`].
+    /// Any that is left keeps the whole runtime (ADR-0053 D4).
     state: RefCell<Option<Rc<WorldState>>>,
     realm: QuickJsRealm,
 }
@@ -78,6 +76,14 @@ impl World {
     pub(crate) fn realm(&self) -> &QuickJsRealm {
         &self.realm
     }
+
+    /// Whether the two are realms of one runtime.
+    fn shares_runtime_with(&self, other: &World) -> bool {
+        match (&*self.state.borrow(), &*other.state.borrow()) {
+            (Some(own), Some(theirs)) => Rc::ptr_eq(&own.group, &theirs.group),
+            _ => false,
+        }
+    }
 }
 
 /// Every world of one page, main world at index 0.
@@ -87,6 +93,9 @@ impl World {
 /// realm alive past the page's own drop.
 pub(crate) struct WorldTable {
     slots: RefCell<Vec<Rc<World>>>,
+    /// The worlds on the stack, innermost last.
+    stack: RefCell<Vec<Rc<World>>>,
+    /// How many times the stack goes from one runtime to another.
     depth: Cell<u32>,
 }
 
@@ -94,6 +103,7 @@ impl WorldTable {
     pub(crate) fn new() -> Self {
         Self {
             slots: RefCell::new(Vec::new()),
+            stack: RefCell::new(Vec::new()),
             depth: Cell::new(0),
         }
     }
@@ -112,7 +122,7 @@ impl WorldTable {
             id,
             frame,
             name: RefCell::new(name.to_owned()),
-            entered: Cell::new(false),
+            entered: Cell::new(0),
             state: RefCell::new(Some(state)),
             realm,
         }));
@@ -146,12 +156,24 @@ impl WorldTable {
 
     /// Whether `world` is currently on the stack.
     pub(crate) fn is_entered(&self, world: WorldId) -> bool {
-        self.get(world).is_some_and(|w| w.entered.get())
+        self.get(world).is_some_and(|w| w.entered.get() > 0)
     }
 
     /// Every live world, main first then creation order.
     pub(crate) fn all(&self) -> Vec<Rc<World>> {
         self.slots.borrow().clone()
+    }
+
+    /// One world of every runtime, the oldest of each: whom to ask about what
+    /// the worlds of a runtime have in common.
+    pub(crate) fn one_per_runtime(&self) -> Vec<Rc<World>> {
+        let mut found: Vec<Rc<World>> = Vec::new();
+        for world in self.slots.borrow().iter() {
+            if !found.iter().any(|seen| seen.shares_runtime_with(world)) {
+                found.push(Rc::clone(world));
+            }
+        }
+        found
     }
 
     /// Whether any live world satisfies `test`, walked in place.
@@ -176,35 +198,15 @@ impl WorldTable {
             .unwrap_or(0)
     }
 
-    /// Tears down every isolated world, leaving the main world alone.
-    ///
-    /// Called at each commit: a `worldName` init script must run against a
-    /// fresh global, and a rebuilt world's wrapper cache, slab, listeners and
-    /// object store would otherwise all name the dead document. Returns the
-    /// names to rebuild, in creation order.
-    pub(crate) fn take_isolated(&self) -> Vec<(FrameId, String)> {
-        let mut names = Vec::new();
-        let drained: Vec<Rc<World>> = {
-            let mut slots = self.slots.borrow_mut();
-            // Every frame's *default* world is kept, not just `MAIN_WORLD`:
-            // that constant is only the top-level frame's (ADR-0035 D3), and
-            // dropping a nested frame's default world here would leave it with
-            // no `window` at all.
-            let (keep, go): (Vec<_>, Vec<_>) =
-                slots.drain(..).partition(|w| w.name.borrow().is_empty());
-            *slots = keep;
-            go
-        };
-        for world in &drained {
-            // The frame it belonged to, so the rebuild puts it back there
-            // rather than on the main frame.
-            names.push((world.frame, world.name.borrow().clone()));
-        }
-        for world in drained.iter().rev() {
-            Self::destroy(world);
-        }
-        drop(drained);
-        names
+    /// The names of `frame`'s isolated worlds, in creation order.
+    pub(crate) fn isolated_names(&self, frame: FrameId) -> Vec<String> {
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|w| w.frame == frame)
+            .map(|w| w.name.borrow().clone())
+            .filter(|name| !name.is_empty())
+            .collect()
     }
 
     /// Releases one world's JS values while its runtime is still alive, then
@@ -224,6 +226,7 @@ impl WorldTable {
             // Its handles are gone with its store; the page index must not keep
             // routing an `objectId` at a world that no longer exists.
             state.frame.global.forget_objects_of(world.id);
+            state.frame.global.forget_listening(world.id);
         }
     }
 
@@ -231,9 +234,9 @@ impl WorldTable {
     /// alive, for the caller to drop.
     ///
     /// The realms come back rather than being dropped here because a page
-    /// detaching a subtree of frames must release **all** their values before
+    /// detaching a subtree of frames releases **all** their values before
     /// freeing **any** runtime — the same two-pass rule [`Self::teardown`]
-    /// documents, and the same process abort if it is collapsed into one.
+    /// documents.
     #[must_use]
     pub(crate) fn release_frame(&self, frame: FrameId) -> Vec<Rc<World>> {
         let doomed: Vec<Rc<World>> = {
@@ -251,26 +254,20 @@ impl WorldTable {
 
     /// Destroys every world.
     ///
-    /// **Two passes, and the split is load-bearing.** Every world's JS values
-    /// are released first, and only then may any realm be freed: a value can
-    /// legitimately be filed in another world's container mid-teardown (a
-    /// remote handle, a shared event payload), and freeing runtime A while
-    /// world B still holds one of A's `Persistent`s is the `JS_FreeRuntime`
-    /// abort. Releasing world-by-world and dropping each realm as it goes —
-    /// which is what a single `for` over the drained `Rc<World>`s does, since
-    /// the binding drops at the end of each iteration — reintroduces exactly
-    /// that. `dropping_a_page_with_live_worlds_is_clean` catches it.
-    ///
-    /// Explicit rather than left to field order because the ordering is spread
-    /// across `Page`, `WorldTable` and `World`, and getting it wrong is a
-    /// process abort rather than a test failure.
+    /// **Two passes.** Every world's JS values are released first, and only then
+    /// is any realm freed: a value can legitimately be filed in another world's
+    /// container mid-teardown (a remote handle, a shared event payload), and
+    /// it holds its runtime (ADR-0053 D4). Once everything is let go of, every
+    /// runtime is freed where the realms are dropped, and not at some later
+    /// point nobody chose. `dropping_a_page_with_live_worlds_is_clean` counts
+    /// them.
     pub(crate) fn teardown(&self) {
         let drained: Vec<Rc<World>> = self.slots.borrow_mut().drain(..).collect();
         // Pass 1: every world's values, newest world first, every runtime alive.
         for world in drained.iter().rev() {
             Self::destroy(world);
         }
-        // Pass 2: the realms, once nothing holds a `Persistent` any more.
+        // Pass 2: the realms, once nothing holds a value any more.
         drop(drained);
     }
 }
@@ -285,15 +282,18 @@ impl Drop for WorldTable {
 /// does not wedge a world shut for the rest of the page's life.
 pub(crate) struct EnterGuard<'a> {
     world: Rc<World>,
+    /// Whether this entry went from one runtime to another.
+    crossed: bool,
     table: &'a WorldTable,
 }
 
 impl Drop for EnterGuard<'_> {
     fn drop(&mut self) {
-        self.world.entered.set(false);
-        self.table
-            .depth
-            .set(self.table.depth.get().saturating_sub(1));
+        self.world.entered.set(self.world.entered.get() - 1);
+        self.table.stack.borrow_mut().pop();
+        if self.crossed {
+            self.table.depth.set(self.table.depth.get() - 1);
+        }
     }
 }
 
@@ -312,12 +312,24 @@ impl WorldTable {
     /// thread, and is reachable from ordinary page script.
     pub(crate) fn mark_entered(&self, world: WorldId) -> Option<EnterGuard<'_>> {
         let world = self.get(world)?;
-        if world.entered.get() || self.depth.get() >= MAX_WORLD_DEPTH {
-            return None;
+        let crossed = !self
+            .stack
+            .borrow()
+            .last()
+            .is_some_and(|top| top.shares_runtime_with(&world));
+        if crossed {
+            if world.entered.get() > 0 || self.depth.get() >= MAX_WORLD_DEPTH {
+                return None;
+            }
+            self.depth.set(self.depth.get() + 1);
         }
-        world.entered.set(true);
-        self.depth.set(self.depth.get() + 1);
-        Some(EnterGuard { world, table: self })
+        world.entered.set(world.entered.get() + 1);
+        self.stack.borrow_mut().push(Rc::clone(&world));
+        Some(EnterGuard {
+            world,
+            crossed,
+            table: self,
+        })
     }
 }
 

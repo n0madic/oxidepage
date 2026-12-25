@@ -88,6 +88,13 @@ define_id! {
     FrameId
 }
 
+/// No browsing context: what a window that is gone belongs to. Never handed out,
+/// as a page has nowhere near this many.
+pub const NO_FRAME: FrameId = FrameId {
+    index: u32::MAX,
+    generation: FIRST_GENERATION,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

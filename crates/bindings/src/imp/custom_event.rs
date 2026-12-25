@@ -42,7 +42,7 @@ pub(crate) fn constructor(
 /// live object of the world that made it, and no value can cross (ADR-0033
 /// D5). Chrome behaves the same way.
 pub(crate) fn detail(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
-    Ok(this.borrow().detail.value_in(cx.state.id))
+    Ok(this.borrow().detail.value_in(cx))
 }
 
 pub(crate) fn init_custom_event(

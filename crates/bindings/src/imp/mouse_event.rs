@@ -183,7 +183,7 @@ pub(crate) fn related_target(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue,
     let related = fields(&this, "MouseEvent", |m| {
         m.related.as_ref().map(crate::events::PinnedNode::id)
     })?;
-    cx.opt_node_to_js(related)
+    cx.opt_node_to_js(related.filter(|&node| cx.may_have(node)))
 }
 
 pub(crate) fn ctrl_key(_cx: &BindCx<'_>, this: EventRef) -> Result<bool, JsThrow> {

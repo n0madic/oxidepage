@@ -22,7 +22,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 pub use error::{JsError, JsThrow, StackFrame, parse_first_frame, parse_stack};
-pub use quickjs::{CompiledScript, QuickJsEngine, QuickJsRealm};
+pub use quickjs::{CompiledScript, QuickJsEngine, QuickJsRealm, live_realms, live_runtimes};
 pub use value::{JsObject, JsValue};
 
 /// A neutral ES module source the engine's module loader delegates to.
@@ -138,6 +138,30 @@ pub trait JsScope {
     /// per-page state; callbacks retrieve it from the scope instead of
     /// capturing it, which keeps JS→Rust reference cycles impossible).
     fn state(&self) -> Option<Rc<dyn Any>>;
+
+    /// The state of the realm whose code called the host function that this
+    /// scope is for: another realm's when a window uses what it got from one
+    /// it shares a runtime with. Called by a built-in function (`Reflect.apply`,
+    /// `f.call`) it is the realm that one is of, which script can choose. So
+    /// this may decide which of two objects to answer with, and never whether
+    /// to answer.
+    ///
+    /// The same as [`JsScope::state`] in a scope that Rust entered, and `None`
+    /// when the caller's realm is gone.
+    fn caller_state(&self) -> Option<Rc<dyn Any>>;
+
+    /// Whether the realm that the host function was made in is gone, and this
+    /// scope is another's that stands in for it. What the function then does to
+    /// its own realm, it would do to that other one.
+    fn stands_in(&self) -> bool;
+
+    /// `value` by a reference of this realm. Every reference keeps alive the
+    /// realm it was made in, so one that is kept should be of its keeper's.
+    fn own(&self, value: &JsValue) -> Result<JsValue, JsError>;
+
+    /// Whether nothing of this runtime is running but what this scope does: no
+    /// script, and no other scope.
+    fn is_outermost(&self) -> bool;
 
     fn eval(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
 
@@ -309,8 +333,8 @@ pub trait JsScope {
 pub trait JsRealm: 'static {
     /// Enters the realm, providing scoped access to JS values.
     ///
-    /// Must not be called re-entrantly from inside a host callback; use the
-    /// scope the callback received instead.
+    /// Scopes nest, those of realms that share a runtime included. The
+    /// innermost one is the only one to use while it is open.
     fn with_scope<T>(&self, f: impl FnOnce(&dyn JsScope) -> T) -> T;
 
     /// Installs the host state returned by [`JsScope::state`].
@@ -328,7 +352,16 @@ pub trait JsRealm: 'static {
 
     /// Runs a full garbage collection cycle. Host-object finalizations it
     /// causes become visible through [`JsRealm::take_finalized`].
+    ///
+    /// This is also what frees the global objects of realms that are gone, once
+    /// no script refers to them. It does so only when no scope of the runtime
+    /// is open and no job is pending.
     fn run_gc(&self);
+
+    /// How many realms of this runtime have gone since [`JsRealm::run_gc`]
+    /// last looked which of them script still refers to. The rest are memory
+    /// that nothing gives back by itself.
+    fn unexamined_realms(&self) -> usize;
 
     /// Takes the `(tag, data)` payloads of host objects finalized since the
     /// last call (the bindings' pin bookkeeping consumes this).

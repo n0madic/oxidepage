@@ -90,10 +90,14 @@ pub(crate) fn signal_abort(
     let ids: Vec<RequestId> = std::mem::take(&mut *data.pending_fetches.borrow_mut());
     for id in ids {
         cx.state.hooks.abort(id);
+        // The request may be of any window that has the signal.
         // Remove the entry (dropping the borrow) before rejecting, so the
         // reject reaction cannot observe a half-updated `pending_net`. Missing
         // ids (already completed) are lazily pruned by the take above.
-        let entry = cx.state.pending_net.borrow_mut().remove(&id);
+        let members = cx.state.group.members();
+        let entry = members
+            .iter()
+            .find_map(|member| member.pending_net.borrow_mut().remove(&id));
         if let Some(PendingNet::Fetch { reject, .. }) = entry {
             let _ = cx
                 .scope
@@ -108,7 +112,9 @@ pub(crate) fn signal_abort(
     // listeners it just removed still run (WPT: "Aborting from a listener does
     // not call future listeners"), and dispatch snapshots the list it iterates.
     if let Some(signal_key) = data.key.get() {
-        cx.state.listeners.borrow_mut().remove_by_signal(signal_key);
+        for member in cx.state.group.members() {
+            member.listeners.borrow_mut().remove_by_signal(signal_key);
+        }
     }
 
     let mut ev_data = EventData::new("abort".to_owned(), false, false, false);

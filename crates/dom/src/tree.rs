@@ -300,11 +300,14 @@ pub struct DomTree {
     /// `structure_version` cannot serve here: `is_style_only_attr` treats `id`
     /// as style-only, so an id change does not move it.
     id_version: Cell<u64>,
-    /// Custom-element names for which the bindings layer has called `define`.
-    /// The definitions themselves (constructors, callbacks) live in bindings;
-    /// the DOM tracks only the *set of defined names* so it knows which
-    /// `Undefined` elements to enqueue for upgrade.
-    defined_names: HashSet<String>,
+    /// See [`DomTree::frame_version`].
+    frame_version: Cell<u64>,
+    /// Custom-element names for which the bindings layer has called `define`,
+    /// by the document whose window did. The definitions themselves
+    /// (constructors, callbacks) live in bindings; the DOM tracks only the
+    /// *defined names* so it knows which `Undefined` elements to enqueue for
+    /// upgrade.
+    defined_names: HashMap<NodeId, HashSet<String>>,
     /// FIFO queue of custom-element reaction intents (upgrade/connected/
     /// disconnected/attributeChanged). Drained by the bindings layer at each
     /// microtask checkpoint. Entries are `NodeId` snapshots; consumers must
@@ -404,7 +407,8 @@ impl DomTree {
             base_url_cache: RefCell::new(None),
             ids: HashMap::new(),
             id_version: Cell::new(0),
-            defined_names: HashSet::new(),
+            frame_version: Cell::new(0),
+            defined_names: HashMap::new(),
             custom_reactions: Vec::new(),
             pinned_connectivity: Vec::new(),
             shadow_roots: HashSet::new(),
@@ -521,6 +525,17 @@ impl DomTree {
     #[must_use]
     pub fn id_version(&self) -> u64 {
         self.id_version.get()
+    }
+
+    /// A counter that increases whenever an `<iframe>` comes, goes, or changes
+    /// what it shows or what it calls it.
+    #[must_use]
+    pub fn frame_version(&self) -> u64 {
+        self.frame_version.get()
+    }
+
+    fn note_frames_changed(&self) {
+        self.frame_version.set(self.frame_version.get() + 1);
     }
 
     /// A counter that increases on every style-relevant DOM mutation. CSSOM
@@ -734,6 +749,7 @@ impl DomTree {
         }
         self.pin(update.node());
         self.frame_updates.push(update);
+        self.note_frames_changed();
     }
 
     /// Queues a navigation for an `<iframe>` whose `src` or `srcdoc` moved.
@@ -783,17 +799,18 @@ impl DomTree {
 
     // === Custom elements ===
 
-    /// Records that the bindings layer has defined `name`, then enqueues an
+    /// Records that the window of `document` has defined `name`, then enqueues an
     /// [`CustomElementReaction::Upgrade`] for every currently-`Undefined`
-    /// element with that local name, in tree order. Returns whether the name
+    /// element of the document with that local name, in tree order. Returns whether the name
     /// was newly added (it is the bindings layer's job to reject duplicates
     /// before calling this, so a repeat is a no-op).
-    pub fn define_custom_element(&mut self, name: String) {
-        if !self.defined_names.insert(name.clone()) {
+    pub fn define_custom_element(&mut self, document: NodeId, name: String) {
+        let names = self.defined_names.entry(document).or_default();
+        if !names.insert(name.clone()) {
             return;
         }
         // Walk the whole tree in order and upgrade matching undefined elements.
-        for id in self.shadow_including_inclusive_descendants(self.document) {
+        for id in self.shadow_including_inclusive_descendants(document) {
             if self.element_matches_undefined(id, &name) {
                 self.custom_reactions
                     .push(CustomElementReaction::Upgrade(id));
@@ -811,10 +828,15 @@ impl DomTree {
         })
     }
 
-    /// Whether the bindings layer has defined a custom element named `name`.
+    /// Whether the window of the document `node` is in has defined a custom
+    /// element named `name`. A document without a window has none.
     #[must_use]
-    pub fn is_custom_element_defined(&self, name: &str) -> bool {
-        self.defined_names.contains(name)
+    pub fn is_custom_element_defined(&self, node: NodeId, name: &str) -> bool {
+        !self.defined_names.is_empty()
+            && self
+                .containing_document(node)
+                .and_then(|document| self.defined_names.get(&document))
+                .is_some_and(|names| names.contains(name))
     }
 
     /// Enqueues a custom-element reaction intent.
@@ -1004,7 +1026,7 @@ impl DomTree {
                     self.custom_reactions
                         .push(CustomElementReaction::Connected(id));
                 }
-                CustomElementState::Undefined if self.defined_names.contains(&local) => {
+                CustomElementState::Undefined if self.is_custom_element_defined(id, &local) => {
                     self.custom_reactions
                         .push(CustomElementReaction::Upgrade(id));
                 }
@@ -1147,6 +1169,7 @@ impl DomTree {
     /// the pin outlives the browsing context. Callers pair this with
     /// [`Self::free_detached_tree_if_unpinned`].
     pub fn remove_rendered_root(&mut self, doc: NodeId) {
+        self.defined_names.remove(&doc);
         if self.rendered_roots.remove(&doc) {
             self.set_connectedness_composed(doc, false);
         }
@@ -1547,18 +1570,18 @@ impl DomTree {
         let node = self
             .arena
             .alloc(Node::new_in(NodeData::Element(Box::new(data)), owner));
-        // Only the page document has a browsing context, so only there does
-        // "look up a custom element definition" find one. Upgrading an element
-        // of a second document would run a constructor and strand a strong
-        // wrapper in `WorldState::custom_wrappers` keyed by a node that document
+        // Only a document with a browsing context has definitions, so only there
+        // does "look up a custom element definition" find one. Upgrading an
+        // element of another would run a constructor and strand a strong wrapper
+        // in `WorldState::custom_wrappers` keyed by a node that document
         // outlives.
-        if try_upgrade && is_potential_custom && owner == self.document {
+        if try_upgrade && is_potential_custom {
             let local = self
                 .node(node)
                 .as_element()
                 .map(|el| el.name.local.to_string());
             if let Some(local) = local
-                && self.defined_names.contains(&local)
+                && self.is_custom_element_defined(node, &local)
             {
                 self.custom_reactions
                     .push(CustomElementReaction::Upgrade(node));
@@ -1830,6 +1853,7 @@ impl DomTree {
     /// here with no context behind it would make `contentDocument` name a
     /// document nothing renders.
     pub fn set_content_document(&mut self, owner: NodeId, document: Option<NodeId>) {
+        self.note_frames_changed();
         let previous = self.content_document(owner);
         if let Some(el) = self.arena.node_mut(owner).as_element_mut() {
             el.content_document = document;

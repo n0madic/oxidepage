@@ -160,14 +160,12 @@ pub enum WindowOp {
 ///   message — a getter that blocked on a round trip would deadlock the first
 ///   time two pages opened each other (ADR-0027 D12);
 /// * a **frame** of this page lives on *this* thread, so its members are real
-///   and synchronous. No `JsValue` crosses even so: the proxy is an object of
-///   the accessing realm and the child's globals stay unreachable
-///   (ADR-0035 D4).
+///   and synchronous. For script of the frame's origin the `Proxy` around this
+///   handle leads to the frame's window itself (ADR-0054 D4).
 ///
 /// Deliberately holds no base URL. A `location` write resolves against the
-/// accessing document's *current* URL, read at write time: the realm outlives
-/// a navigation, so a URL captured when the proxy was made would send the
-/// target somewhere the calling script never named.
+/// accessing document's *current* URL, read at write time: `history.pushState`
+/// may have moved it since the proxy was made.
 pub(crate) enum WindowProxyData {
     Sibling(OpenedWindow),
     Frame(oxidepage_base::FrameId),

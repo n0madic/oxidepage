@@ -46,8 +46,9 @@ pub use oxidepage_bindings::remote::{
     RemoteSubtype, RemoteType,
 };
 use oxidepage_bindings::{
-    BindCx, EventTargetKey, HostHooks, NavigationBody, PendingNavigation, TimingMilestone,
-    WorldEnter, WorldId, WorldState, is_classic_script_type,
+    BindCx, DocumentOrigin, EventTargetKey, HostHooks, MAIN_WORLD, NavigationBody,
+    PendingNavigation, RealmGroup, Sandbox, TimingMilestone, WorldEnter, WorldId, WorldState,
+    is_classic_script_type,
 };
 use oxidepage_dom::{DomTree, ParseOptions, ParseSignal, Parser, StyleUpdate};
 use oxidepage_js::{
@@ -71,6 +72,8 @@ mod rejections;
 pub mod remote;
 mod render;
 mod timers;
+#[cfg(test)]
+mod window_tests;
 mod worker;
 mod worlds;
 
@@ -169,6 +172,10 @@ pub use oxidepage_style::Viewport;
 /// as idle. Chrome's `networkIdle` uses the same half second.
 const NETWORK_IDLE_AFTER: Duration = Duration::from_millis(500);
 
+/// How many windows may end before the loop stops to collect them, while it has
+/// other work. When it has none, one is enough.
+const MAX_GONE_WINDOWS: usize = 16;
+
 /// Wall-clock cap on waiting for subresources (async scripts, etc.) before
 /// firing `load` regardless.
 const SUBRESOURCE_BUDGET: Duration = Duration::from_secs(30);
@@ -226,6 +233,19 @@ enum HistoryTarget {
     Replace,
     /// A traversal: move the index to an entry that already exists.
     Traverse(usize),
+}
+
+/// Where the document a frame loads comes from, which is what decides whose
+/// origin it has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameDocument {
+    /// From its address.
+    Fetched,
+    /// From nowhere (`about:blank`) or from its embedder (`srcdoc`): it acts as
+    /// the embedder does.
+    Inheriting,
+    /// From its own script, by `document.open()`: it is the same document still.
+    Reopened,
 }
 
 /// What a load is, beyond its URL — the three things a
@@ -322,9 +342,8 @@ pub struct NavigationEvent {
     /// True only for a `document.open()`/`close()` replacement, where HTML
     /// keeps the same `Document`, the same `Window` and the same environment
     /// settings object — so the realms, their ids and the handles minted
-    /// against them all survive. Every other commit renumbers the main world
-    /// and rebuilds the isolated ones (ADR-0033 D9), and a driver must be told
-    /// its contexts died.
+    /// against them all survive. Every other commit makes new ones (ADR-0053),
+    /// and a driver must be told its contexts died.
     pub contexts_preserved: bool,
 }
 
@@ -1090,10 +1109,11 @@ impl LoopHooks {
 
     /// Drops every scheduled callback of the previous document on navigation.
     ///
-    /// The realm outlives a navigation, so a surviving `setInterval` would keep
-    /// firing doc-1's function against doc-2, and a pending `requestAnimationFrame`
-    /// would run at doc-2's first rendering opportunity. Ids keep counting up, so
-    /// a stale `clearTimeout` from doc-1 script cannot cancel a doc-2 timer.
+    /// `document.open()` keeps the window, so a surviving `setInterval` would
+    /// keep firing doc-1's function against doc-2, and a pending
+    /// `requestAnimationFrame` would run at doc-2's first rendering
+    /// opportunity. Ids keep counting up, so a stale `clearTimeout` from doc-1
+    /// script cannot cancel a doc-2 timer.
     fn reset_for_navigation(&self) {
         self.timers.clear();
         self.raf_callbacks.borrow_mut().clear();
@@ -1572,7 +1592,7 @@ impl ModuleSource for ModuleLoader {
     }
 }
 
-/// A page: one realm, one document, one event loop, one net service.
+/// A page: one document at a time, one event loop, one net service.
 pub struct Page {
     // Field order = drop order, and `impl Drop for Page` is the primary
     // guarantee rather than this ordering (ADR-0033 D4). `hooks` holds timer
@@ -1583,16 +1603,15 @@ pub struct Page {
     hooks: Rc<LoopHooks>,
     /// Evaluations parked on a promise that had not settled (ADR-0034 D1).
     ///
-    /// **Above `worlds` on purpose**: each entry holds a `JsValue` of some
-    /// world's runtime, and a `Persistent` outliving its `Runtime` aborts the
-    /// process. `Drop` clears it first for the same reason.
+    /// Each entry holds a `JsValue` of some world, and with it the world's whole
+    /// runtime, so whatever ends a world settles these first
+    /// ([`Page::fail_pending_awaits`]).
     pending_awaits: RefCell<Vec<remote::PendingAwait>>,
-    /// The **top-level** browsing context's main world.
-    ///
-    /// A nested context has its own worlds; reach for them through
-    /// [`Self::frames`] rather than assuming this one (ADR-0035 D2).
-    state: Rc<WorldState>,
     /// The top-level browsing context's bindings state — `frames.main()`'s.
+    ///
+    /// It stays for the life of the page, unlike the windows in it: a document
+    /// takes its window along when it goes (ADR-0053), so whoever needs the
+    /// main world's own state asks [`Self::worlds`] for it.
     shared: Rc<oxidepage_bindings::FrameShared>,
     /// Every browsing context of this page, the top-level one first.
     frames: Rc<frame::FrameTree>,
@@ -1699,9 +1718,6 @@ pub struct Page {
     /// Since when a loaded document has had no request in flight, while that
     /// milestone is still to come ([`Page::note_quiet_network`]).
     network_quiet_since: Cell<Option<Instant>>,
-    /// Set for the extent of a `document.open()` replacement's load
-    /// (ADR-0034 D2), which keeps its execution contexts.
-    preserving_contexts: Cell<bool>,
     /// Set for the whole of a document load or a chain of navigations.
     ///
     /// This is the single thing standing between a nested `load_document` and a
@@ -1791,13 +1807,11 @@ pub struct Page {
     /// This page's subscriptions, kept so they can be dropped on navigation
     /// when the document's origin — and so its areas — change.
     storage_subs: RefCell<Vec<(SharedStorage, StorageSubscriber)>>,
-    /// The storage key the current handles and subscriptions were built for.
+    /// The storage key the current subscriptions were taken for.
     ///
     /// Named `_cache` to keep it distinguishable from the `storage_origin()`
     /// method, which recomputes the *live* key: they are used a line apart in
-    /// `rebind_storage`, both forms type-check in most positions, and swapping
-    /// them yields a page that writes to one area while filtering
-    /// notifications against another.
+    /// `follow_storage_origin`, and both forms type-check in most positions.
     storage_origin_cache: RefCell<String>,
     /// `backendNodeId` ↔ [`NodeId`], for drivers that name nodes over a wire
     /// (ADR-0031 D1).
@@ -1859,18 +1873,16 @@ impl Drop for Page {
     /// Releases every JS value while the runtime that owns it is still alive.
     ///
     /// This is the primary drop-order guarantee, not the field order above: a
-    /// `Persistent` outliving its `Runtime` aborts the process inside
-    /// `JS_FreeRuntime` on a non-empty `gc_obj_list`, and with one runtime per
-    /// world the ordering is spread across `Page`, `WorldTable` and `World`
-    /// (ADR-0033 D4). `dropping_a_page_with_live_worlds_is_clean` exists
-    /// because the failure mode is an abort rather than a test failure.
+    /// value left somewhere keeps its runtime, with everything in it, for as
+    /// long as it is left there (ADR-0053 D4), and the owners are spread across
+    /// `Page`, `WorldTable` and `World`.
+    /// `dropping_a_page_with_live_worlds_is_clean` counts what remains.
     fn drop(&mut self) {
         // The workers first: what their threads still send would otherwise
         // find a page half taken apart.
         self.hooks.workers.shut_down();
         // 0. Promises a deferred `awaitPromise` is parked on (ADR-0034 D1).
-        //    Nobody is left to answer, but the values are `Persistent`s of
-        //    worlds `teardown` is about to free.
+        //    Nobody is left to answer.
         self.pending_awaits.borrow_mut().clear();
         // 1. Page-level JS: timer callbacks and their arguments, rAF
         //    callbacks. `LoopHooks` is the only page-level owner left, and
@@ -1881,21 +1893,54 @@ impl Drop for Page {
     }
 }
 
-/// Routes a realm's unhandled promise rejections into the page's error stream.
+/// A bare realm for one world of `frame`, held to the page's own `limits`: an
+/// embedder that capped the heap to contain a hostile page meant the page, and
+/// neither a frame nor a world a driver adds later may be the way out of that.
 ///
-/// A promise that rejects with nobody listening is how a broken page fails
-/// *silently*: the module evaluated, the app never mounted, and nothing reached
-/// the console. Browsers surface these as `unhandledrejection`; a headless
-/// engine has no console to notice them in, so they become reported errors.
-///
-/// Installed on **every** world (ADR-0033 D1): a job queue is per runtime, so
-/// an isolated world's rejections reach no tracker but its own — and a driver's
-/// injected code failing invisibly is the same bug this exists to prevent.
-fn install_rejection_tracker(realm: &QuickJsRealm, hooks: &Rc<LoopHooks>) {
-    let hooks = Rc::clone(hooks);
-    realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-        hooks.rejections.track(&reason, is_handled, hooks.now_ms());
-    })));
+/// Every world is a runtime of its own (ADR-0033 D1), so everything the page
+/// has one of per runtime is set up here, for each: the interrupt over the one
+/// [`ScriptBudget`], so that a task that crosses worlds keeps one deadline; the
+/// rejection tracker; and the module loader, or `import()` would be a silent
+/// no-op.
+fn new_realm(
+    limits: RealmOptions,
+    budget: &Rc<ScriptBudget>,
+    hooks: &Rc<LoopHooks>,
+    net: &Rc<NetService>,
+    frame: &Rc<oxidepage_bindings::FrameShared>,
+) -> Result<QuickJsRealm, JsError> {
+    let realm = QuickJsEngine.new_realm(limits)?;
+    {
+        let budget = Rc::clone(budget);
+        realm.set_interrupt(Some(Box::new(move || budget.expired())));
+    }
+    equip_realm(&realm, hooks, net, frame);
+    Ok(realm)
+}
+
+/// What a realm needs of the page whether or not it has its runtime to itself.
+fn equip_realm(
+    realm: &QuickJsRealm,
+    hooks: &Rc<LoopHooks>,
+    net: &Rc<NetService>,
+    frame: &Rc<oxidepage_bindings::FrameShared>,
+) {
+    // A promise that rejects with nobody listening is how a broken page fails
+    // *silently*: the module evaluated, the app never mounted, and nothing
+    // reached the console. Browsers surface these as `unhandledrejection`; a
+    // headless engine has no console to notice them in, so they become
+    // reported errors.
+    {
+        let hooks = Rc::clone(hooks);
+        realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
+            hooks.rejections.track(&reason, is_handled, hooks.now_ms());
+        })));
+    }
+    realm.set_module_loader(Rc::new(ModuleLoader {
+        hooks: Rc::clone(hooks),
+        net: Rc::clone(net),
+        frame: Rc::clone(frame),
+    }));
 }
 
 impl Page {
@@ -1938,14 +1983,9 @@ impl Page {
                 .or(Some(worlds::WORLD_STACK_BYTES)),
             ..realm_options
         };
-        let realm = QuickJsEngine.new_realm(realm_options)?;
         let script_budget = Rc::new(ScriptBudget::new(
             script_budget.unwrap_or(DEFAULT_SCRIPT_BUDGET),
         ));
-        {
-            let budget = Rc::clone(&script_budget);
-            realm.set_interrupt(Some(Box::new(move || budget.expired())));
-        }
         let mut tree = DomTree::new();
         if let Some(url) = url {
             tree.set_document_url(url);
@@ -1957,7 +1997,15 @@ impl Page {
         if let Some(local_storage) = local_storage {
             *hooks.local_storage.borrow_mut() = local_storage;
         }
-        install_rejection_tracker(&realm, &hooks);
+        // A shared pool carries its own policy (its client's SSRF connector is
+        // bound to it), so `options.policy` only applies to a private stack.
+        let (net, net_rx) = match shared_net {
+            Some(config) => NetService::with_shared(config, request_defaults),
+            None => NetService::new_with_defaults(policy.unwrap_or_default(), request_defaults)
+                .map_err(|e| JsError::Engine(e.to_string()))?,
+        };
+        let net = Rc::new(net);
+        hooks.set_net(Rc::clone(&net));
         let main_document = dom.borrow().document();
         let shared = oxidepage_bindings::install_frame(
             oxidepage_bindings::PageGlobal::new(),
@@ -1969,18 +2017,13 @@ impl Page {
             navigator_data,
             screen_data,
         );
+        let realm = new_realm(realm_options, &script_budget, &hooks, &net, &shared)?;
         let state =
-            oxidepage_bindings::install_world(&realm, &shared, oxidepage_bindings::MAIN_WORLD, "")?;
+            oxidepage_bindings::install_world(&realm, &shared, MAIN_WORLD, "", RealmGroup::new())?;
         shared.global.register_frame(main_document, &shared);
         let frames = Rc::new(frame::FrameTree::new(Rc::clone(&shared)));
         let world_table = Rc::new(worlds::WorldTable::new());
-        world_table.push(
-            oxidepage_bindings::MAIN_WORLD,
-            oxidepage_base::MAIN_FRAME,
-            "",
-            realm,
-            Rc::clone(&state),
-        );
+        world_table.push(MAIN_WORLD, oxidepage_base::MAIN_FRAME, "", realm, state);
         // The hop a host callback in one world uses to reach another. Weak, so
         // the `Page -> WorldTable -> realm -> WorldState -> FrameShared` chain
         // stays acyclic and every runtime is freed on drop.
@@ -1991,18 +2034,9 @@ impl Page {
         shared.global.set_frame_host(
             Rc::downgrade(&frame_host) as std::rc::Weak<dyn oxidepage_bindings::FrameHost>
         );
-        state.set_whole_document_visible(whole_document_visible);
-        hooks.adopt_time_origin(state.time_origin());
+        shared.set_whole_document_visible(whole_document_visible);
+        hooks.adopt_time_origin(shared.time_origin());
 
-        // A shared pool carries its own policy (its client's SSRF connector is
-        // bound to it), so `options.policy` only applies to a private stack.
-        let (net, net_rx) = match shared_net {
-            Some(config) => NetService::with_shared(config, request_defaults),
-            None => NetService::new_with_defaults(policy.unwrap_or_default(), request_defaults)
-                .map_err(|e| JsError::Engine(e.to_string()))?,
-        };
-        let net = Rc::new(net);
-        hooks.set_net(Rc::clone(&net));
         // Resource Timing (ADR-0044): each completed fetch goes to the context
         // that started it. Every subresource fetch names its context, so an
         // untagged request is the top-level document's own (its deferred
@@ -2026,17 +2060,6 @@ impl Page {
                 }
             })));
         }
-        // Installed on every runtime, so `import()` from an isolated world is
-        // not a silent no-op. The loader's module cache is per runtime, which
-        // is the isolation this stage is for.
-        for world in world_table.all() {
-            world.realm().set_module_loader(Rc::new(ModuleLoader {
-                hooks: Rc::clone(&hooks),
-                net: Rc::clone(&net),
-                frame: Rc::clone(&shared),
-            }));
-        }
-
         // Capacity 1: this is a level trigger ("there is cross-thread work"),
         // not a queue. A second nudge before the loop drains is redundant, and
         // dropping it is what keeps a chatty sibling from growing anything.
@@ -2044,7 +2067,6 @@ impl Page {
         let page = Self {
             hooks,
             pending_awaits: RefCell::new(Vec::new()),
-            state,
             shared,
             frames,
             _frame_host: frame_host,
@@ -2082,7 +2104,6 @@ impl Page {
             on_commit: Cell::new(None),
             network_idle_recorded: Cell::new(false),
             network_quiet_since: Cell::new(None),
-            preserving_contexts: Cell::new(false),
             navigating: Cell::new(false),
             navigation_events: RefCell::new(VecDeque::new()),
             frame_events: RefCell::new(VecDeque::new()),
@@ -2114,7 +2135,7 @@ impl Page {
         page.resubscribe_storage();
         // The top frame's engine was built by `bindings`, like every nested
         // one; hand it the budget before any script can reach it.
-        page.state
+        page.shared
             .layout
             .borrow_mut()
             .set_budget(page.layout_budget.get());
@@ -2136,7 +2157,7 @@ impl Page {
         // stylesheets nor subresources — `wait_until` returns instantly while
         // suspended. Queued instead, and performed on resume.
         if self.suspended.get() {
-            self.state.queue_embedder_document(html.to_owned());
+            self.shared.queue_embedder_document(html.to_owned());
             return Ok(());
         }
         // An embedder replacing the content is a navigation in every way that
@@ -2154,8 +2175,9 @@ impl Page {
 
     /// Replaces the document in place, keeping the URL and the history entry.
     ///
-    /// The one path for "new markup, same URL": [`Page::load_html`] and the
-    /// script-created parser's `document.close()` (ADR-0034 D2). It records
+    /// The one path for "new markup, same URL": [`Page::load_html`], a
+    /// `javascript:` URL that made a document, and the script-created parser's
+    /// `document.close()` (ADR-0034 D2). It records
     /// `Started`/`Committed` like any other commit, which is what a driver
     /// waiting on `Page.frameNavigated` and `Page.lifecycleEvent { load }`
     /// keys off — `load_html` recorded neither before, so an embedder's
@@ -2166,7 +2188,12 @@ impl Page {
         wait_until: WaitUntil,
         preserve_contexts: bool,
     ) -> Result<(), JsError> {
-        let url = self.state.dom.borrow().document_url().to_owned();
+        let window = if preserve_contexts {
+            None
+        } else {
+            Some(self.new_realm(&self.shared)?)
+        };
+        let url = self.shared.dom.borrow().document_url().to_owned();
         self.record_navigation_with(NavigationEventKind::Started, &url, None, preserve_contexts);
         self.commit_history(url.clone(), HistoryTarget::Replace);
         self.record_navigation_with(
@@ -2179,10 +2206,7 @@ impl Page {
             // The embedder's markup came with no response.
             self.shared.set_last_modified(None);
         }
-        self.preserving_contexts.set(preserve_contexts);
-        let result = self.load_document(html, wait_until);
-        self.preserving_contexts.set(false);
-        result
+        self.load_document(html, window, wait_until)
     }
 
     /// Navigates to `url`: fetches the document over the net stack (SSRF- and
@@ -2257,9 +2281,9 @@ impl Page {
     /// It asks again for whoever asked first, so a document another site led to
     /// does not gain the `SameSite=Strict` cookies it was loaded without.
     pub fn reload(&self, wait_until: WaitUntil) -> Result<(), JsError> {
-        let url = self.state.dom.borrow().document_url().to_owned();
+        let url = self.shared.dom.borrow().document_url().to_owned();
         let initiator = {
-            let history = self.state.history();
+            let history = self.shared.history();
             history.current().and_then(|entry| entry.initiator.clone())
         };
         self.run_navigation(
@@ -2280,10 +2304,9 @@ impl Page {
     /// returning its identifier. CDP's
     /// `Page.addScriptToEvaluateOnNewDocument`.
     pub fn add_init_script(&self, source: &str) -> u64 {
-        let id = self.state.frame.global.next_init_script.get() + 1;
-        self.state.frame.global.next_init_script.set(id);
-        self.state
-            .frame
+        let id = self.shared.global.next_init_script.get() + 1;
+        self.shared.global.next_init_script.set(id);
+        self.shared
             .global
             .init_scripts
             .borrow_mut()
@@ -2308,10 +2331,9 @@ impl Page {
             self.hooks
                 .report_resource_error(format!("could not create world {name:?}: {error}"));
         }
-        let id = self.state.frame.global.next_init_script.get() + 1;
-        self.state.frame.global.next_init_script.set(id);
-        self.state
-            .frame
+        let id = self.shared.global.next_init_script.get() + 1;
+        self.shared.global.next_init_script.set(id);
+        self.shared
             .global
             .init_scripts
             .borrow_mut()
@@ -2325,7 +2347,7 @@ impl Page {
 
     /// Removes an init script. `false` if no script has that id.
     pub fn remove_init_script(&self, id: u64) -> bool {
-        let mut scripts = self.state.frame.global.init_scripts.borrow_mut();
+        let mut scripts = self.shared.global.init_scripts.borrow_mut();
         let before = scripts.len();
         scripts.retain(|script| script.id != id);
         scripts.len() != before
@@ -2352,7 +2374,7 @@ impl Page {
     /// Idempotent: `create_isolated_world_in` returns the existing world.
     fn ensure_init_script_worlds(&self, frame: oxidepage_base::FrameId) {
         let names: Vec<String> = {
-            let scripts = self.state.frame.global.init_scripts.borrow();
+            let scripts = self.shared.global.init_scripts.borrow();
             // Registration order, deduplicated. `Vec::dedup` alone collapses
             // only *consecutive* duplicates, so `["util", "probe", "util"]`
             // came out unchanged; a set keeps the first occurrence of each name
@@ -2384,7 +2406,7 @@ impl Page {
             None => return,
         };
         let scripts: Vec<oxidepage_bindings::InitScript> =
-            self.state.frame.global.init_scripts.borrow().clone();
+            self.shared.global.init_scripts.borrow().clone();
         for script in scripts {
             // Routed to its own world: a `worldName` init script is the
             // driver's own code and must not run against page globals. The
@@ -2416,11 +2438,11 @@ impl Page {
     /// the real number or none at all.
     #[must_use]
     pub fn js_heap_used(&self) -> i64 {
-        // Summed across worlds: each world is its own runtime with its own
-        // heap, and a driver watching `JSHeapUsedSize` for a leak needs the
-        // page total or none at all.
+        // Summed across runtimes, each with a heap that the worlds in it share:
+        // a driver watching `JSHeapUsedSize` for a leak needs the page total or
+        // none at all.
         self.worlds
-            .all()
+            .one_per_runtime()
             .iter()
             .map(|w| w.realm().memory_used())
             .sum()
@@ -2446,7 +2468,7 @@ impl Page {
     /// cancel is happening. It stops what is queued, which is what a
     /// `stopLoading` sent between navigations means.
     pub fn stop_loading(&self) -> usize {
-        self.state.clear_pending_navigations()
+        self.shared.clear_pending_navigations()
     }
 
     /// A snapshot of every browsing context of this page, **parents before
@@ -2458,7 +2480,7 @@ impl Page {
     /// `page` should be able to reach into a browsing context.
     #[must_use]
     pub fn frame_tree(&self) -> Vec<FrameInfo> {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         self.frames
             .pre_order()
             .into_iter()
@@ -2471,7 +2493,7 @@ impl Page {
                     .worlds
                     .get(frame.shared().default_world())
                     .and_then(|world| world.state())
-                    .map(|state| state.context_id.get()),
+                    .map(|state| state.context_id),
             })
             .collect()
     }
@@ -2496,7 +2518,7 @@ impl Page {
     /// `pushState` payload is this page's business.
     #[must_use]
     pub fn navigation_history(&self) -> NavigationHistory {
-        let history = self.state.history();
+        let history = self.shared.history();
         NavigationHistory {
             current_index: history.index(),
             entries: (0..history.len())
@@ -2520,7 +2542,7 @@ impl Page {
         wait_until: WaitUntil,
     ) -> Result<(), JsError> {
         let delta = {
-            let history = self.state.history();
+            let history = self.shared.history();
             if index >= history.len() {
                 return Ok(());
             }
@@ -2574,7 +2596,7 @@ impl Page {
             .and_then(|frame| self.frames.get(frame))
             .map(|frame| frame.shared().default_world());
         let result = match world {
-            Some(world) if world != self.state.id => self
+            Some(world) if world != MAIN_WORLD => self
                 .with_cx_in(world, |cx| {
                     oxidepage_bindings::imp_dispatch_mouse(cx, input)
                 })
@@ -2604,11 +2626,11 @@ impl Page {
     pub fn dispatch_key(&self, input: oxidepage_bindings::KeyInput<'_>) {
         self.flush_layout();
         let world = self
-            .state
+            .shared
             .dom
             .borrow()
             .focused()
-            .map_or(self.state.id, |focused| self.world_of_node(focused));
+            .map_or(MAIN_WORLD, |focused| self.world_of_node(focused));
         let result = self
             .with_cx_in(world, |cx| oxidepage_bindings::imp_dispatch_key(cx, input))
             .unwrap_or(Ok(()));
@@ -2623,11 +2645,11 @@ impl Page {
     pub fn insert_text(&self, text: &str) {
         self.flush_layout();
         let world = self
-            .state
+            .shared
             .dom
             .borrow()
             .focused()
-            .map_or(self.state.id, |focused| self.world_of_node(focused));
+            .map_or(MAIN_WORLD, |focused| self.world_of_node(focused));
         let result = self
             .with_cx_in(world, |cx| oxidepage_bindings::imp_insert_text(cx, text))
             .unwrap_or(Ok(()));
@@ -2664,7 +2686,7 @@ impl Page {
             .and_then(|frame| self.frames.get(frame))
             .map(|frame| frame.shared().default_world());
         let result = match world {
-            Some(world) if world != self.state.id => self
+            Some(world) if world != MAIN_WORLD => self
                 .with_cx_in(world, |cx| {
                     oxidepage_bindings::imp_dispatch_wheel(cx, input)
                 })
@@ -2698,7 +2720,7 @@ impl Page {
             kind,
             url: url.to_owned(),
             error,
-            timestamp: self.state.epoch_now_ms(),
+            timestamp: self.shared.epoch_now_ms(),
             contexts_preserved,
         };
         self.hooks.emit_or_push(
@@ -2726,7 +2748,7 @@ impl Page {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        let subscriber = self.state.storage_subscriber();
+        let subscriber = self.shared.storage_subscriber();
         let mut subs = self.storage_subs.borrow_mut();
         // `Local` only. A `sessionStorage` area is private to this page by
         // construction, so `others()` on it is permanently empty and its
@@ -2792,28 +2814,17 @@ impl Page {
         self.shared.storage_key()
     }
 
-    /// Re-points this document's storage handles and subscriptions at the areas
-    /// of its current origin.
+    /// Moves this page's storage subscription to the areas of its document's
+    /// origin. The document's own handles are its window's, and come with it.
     ///
     /// A no-op for a same-origin navigation, which is the common case: the
     /// areas `hooks.storage` would return are the very same `Arc`s.
-    fn rebind_storage(&self) {
+    fn follow_storage_origin(&self) {
         let origin = self.storage_origin();
         if *self.storage_origin_cache.borrow() == origin {
             return;
         }
         *self.storage_origin_cache.borrow_mut() = origin;
-        // No `with_cx`: re-pointing the handles is pure Rust, and entering the
-        // realm here would run `sync_named_properties` against the document
-        // this commit is replacing.
-        // Every world's `Storage` handles, not just the main world's: each
-        // world installed its own pair, and a handle left pointing at the old
-        // origin's area would read another origin's keys.
-        for world in self.worlds.all() {
-            if let Some(state) = world.state() {
-                oxidepage_bindings::refresh_storage(&state);
-            }
-        }
         self.resubscribe_storage();
     }
 
@@ -2830,9 +2841,9 @@ impl Page {
             }
             queue.drain(..).collect()
         };
-        // The cached key, not a fresh parse: `rebind_storage` keeps it current
-        // at every commit, and recomputing it here would re-parse the document
-        // URL on every drain.
+        // The cached key, not a fresh parse: `follow_storage_origin` keeps it
+        // current at every commit, and recomputing it here would re-parse the
+        // document URL on every drain.
         let origin = self.storage_origin_cache.borrow().clone();
         let mut dispatched = false;
         for notification in &pending {
@@ -2884,13 +2895,9 @@ impl Page {
         // The net stack reports through the same bus, so its observer is
         // installed and removed with the sink.
         //
-        // **Weak, and that is load-bearing.** `Page`'s field order is
-        // `state, hooks, realm, net` — which is drop order — so `net` outlives
-        // `realm`. A strong `Rc<PageHooks>` in the observer would keep the
-        // hooks alive past the realm's teardown, and the hooks hold pending
-        // timer and animation-frame callbacks, which are `JsValue`s. That is a
-        // `Persistent` outliving its runtime, and QuickJS aborts the process on
-        // a non-empty `gc_obj_list` in `JS_FreeRuntime`.
+        // **Weak, and that is load-bearing.** The hooks own the net service, so
+        // a strong `Rc` in its observer would be a cycle, and neither would
+        // ever be freed.
         let hooks = Rc::downgrade(&self.hooks);
         self.net
             .set_observer(if self.hooks.event_sink.borrow().is_some() {
@@ -2940,7 +2947,7 @@ impl Page {
 
     /// Resolves a possibly-relative URL against the current document URL.
     fn resolve_against_document(&self, url: &str) -> String {
-        let base = self.state.dom.borrow().document_url().to_owned();
+        let base = self.shared.dom.borrow().document_url().to_owned();
         url::Url::parse(&base)
             .and_then(|base| base.join(url))
             .map_or_else(|_| url.to_owned(), |u| u.to_string())
@@ -2971,7 +2978,7 @@ impl Page {
         // the loop performs it on resume, which is what a driver that paused
         // the target and then navigated it actually asked for.
         if self.suspended.get() {
-            self.state.request_navigation(first);
+            self.shared.request_navigation(first);
             return Ok(());
         }
         let was_navigating = self.navigating.replace(true);
@@ -2994,7 +3001,7 @@ impl Page {
             // rest were chained by the document it loaded. See `commit_document`.
             let requested = performed == 1;
             if performed > MAX_CHAINED_NAVIGATIONS {
-                let url = self.state.dom.borrow().document_url().to_owned();
+                let url = self.shared.dom.borrow().document_url().to_owned();
                 let message = format!(
                     "navigation: more than {MAX_CHAINED_NAVIGATIONS} consecutive \
                      script-driven navigations; the chain was stopped"
@@ -3056,7 +3063,7 @@ impl Page {
                     self.commit_replacement_document(&html, wait_until, preserve_contexts)?;
                 }
             }
-            pending = self.state.take_pending_navigation();
+            pending = self.shared.take_pending_navigation();
         }
         Ok(())
     }
@@ -3098,19 +3105,26 @@ impl Page {
         };
         // The replacement document keeps the current URL and replaces the
         // history entry — a `javascript:` URL is never itself a history entry.
-        let url = self.state.dom.borrow().document_url().to_owned();
-        self.commit_history(url, HistoryTarget::Replace);
-        self.load_document(&html, wait_until)?;
-        Ok(())
+        // The script ran in the old document's window; its markup gets a new
+        // one, like any other document.
+        self.commit_replacement_document(&html, wait_until, /* preserve_contexts */ false)
     }
 
     /// Performs whatever navigation script has queued, if any. The entry point
     /// for callers that are not themselves a navigation (`load_html`).
     fn run_chained_navigations(&self, wait_until: WaitUntil) {
-        if let Some(navigation) = self.state.take_pending_navigation() {
-            // A script-initiated navigation never propagates its failure: the
-            // page stays on the document it has.
-            let _ = self.run_navigation(navigation, wait_until, /* embedder */ false);
+        if let Some(navigation) = self.shared.take_pending_navigation() {
+            self.run_queued_navigation(navigation, wait_until);
+        }
+    }
+
+    /// Performs a navigation script asked for. There is nobody to hand its
+    /// failure to, so it is reported here. (One of the network's has been
+    /// already, and keeps the page on the document it has.)
+    fn run_queued_navigation(&self, navigation: PendingNavigation, wait_until: WaitUntil) {
+        if let Err(error) = self.run_navigation(navigation, wait_until, /* embedder */ false) {
+            self.hooks
+                .engine_console(ConsoleLevel::Error, format!("navigation failed: {error}"));
         }
     }
 
@@ -3121,7 +3135,7 @@ impl Page {
     /// `page.html#x` has no fragment, and HTML makes that a real (re-)load, not
     /// a silent fragment removal.
     fn is_same_document(&self, url: &str) -> bool {
-        let current = self.state.dom.borrow().document_url().to_owned();
+        let current = self.shared.dom.borrow().document_url().to_owned();
         let (Ok(target), Ok(mut current)) = (url::Url::parse(url), url::Url::parse(&current))
         else {
             return false;
@@ -3146,10 +3160,13 @@ impl Page {
         target: HistoryTarget,
         popstate: Option<Option<Arc<oxidepage_bindings::SerializedValue>>>,
     ) {
-        let previous = self.state.dom.borrow().document_url().to_owned();
-        self.state.dom.borrow_mut().set_document_url(url.to_owned());
+        let previous = self.shared.dom.borrow().document_url().to_owned();
+        self.shared
+            .dom
+            .borrow_mut()
+            .set_document_url(url.to_owned());
         {
-            let mut history = self.state.history();
+            let mut history = self.shared.history();
             let seq = history.document_seq();
             match target {
                 HistoryTarget::Push => history.push(url.to_owned(), None, seq),
@@ -3177,7 +3194,7 @@ impl Page {
             self.with_cx(|cx| {
                 if let Err(e) = oxidepage_bindings::fire_simple_event(
                     cx,
-                    EventTargetKey::Window,
+                    EventTargetKey::Window(MAIN_FRAME),
                     "hashchange",
                     false,
                 ) {
@@ -3236,25 +3253,11 @@ impl Page {
         let outcome = match self.net.fetch_blocking(request) {
             Ok(outcome) => outcome,
             Err(error) => {
-                let message = error.to_string();
-                self.record_navigation(NavigationEventKind::Failed, url, Some(message.clone()));
-                if embedder && requested {
-                    // `Host`, not `Engine`: this is the network layer's own
-                    // text, and it surfaces as `Page.navigate.errorText`, which
-                    // a driver compares against Chrome's `net::ERR_…` names.
-                    return Err(JsError::Host(message));
-                }
-                // A failed script-initiated navigation keeps the current
-                // document — the page is not blanked, it simply did not move.
-                // A *chained* link is script-initiated too, whoever started the
-                // chain: the embedder's own navigation already committed, and a
-                // dead link the loaded document then followed is that
-                // document's problem, not the answer to the call (D13a).
-                self.hooks.engine_console(
-                    ConsoleLevel::Error,
-                    format!("navigation to `{url}` failed: {message}"),
-                );
-                return Ok(());
+                // `Host`, not `Engine`: this is the network layer's own text,
+                // and it surfaces as `Page.navigate.errorText`, which a driver
+                // compares against Chrome's `net::ERR_…` names.
+                let error = JsError::Host(error.to_string());
+                return self.fail_navigation(url, error, embedder && requested);
             }
         };
 
@@ -3273,25 +3276,40 @@ impl Page {
             return Ok(());
         }
 
+        // The new document's window, before anything is said or done about the
+        // document: one that cannot be had fails the navigation, and the page
+        // stays where it was instead of being caught between two documents.
+        let window = match self.new_realm(&self.shared) {
+            Ok(window) => window,
+            Err(error) => return self.fail_navigation(url, error, embedder && requested),
+        };
+
         self.shared
             .set_last_modified(header_value(&outcome.head.headers, "last-modified"));
-        self.state.set_referrer(
+        self.shared.set_referrer(
             initiator
                 .as_ref()
                 .and_then(|initiator| initiator.referrer_for(&final_url))
                 .unwrap_or_default(),
         );
-        self.state
+        let left = self.shared.document_origin();
+        self.shared
             .dom
             .borrow_mut()
             .set_document_url(final_url.clone());
+        let origin = DocumentOrigin::of_url(&final_url);
+        // HTML: a page takes its `window.name` along within its site only.
+        if left != origin {
+            self.shared.set_name("");
+        }
+        self.shared
+            .set_document_origin(Sandbox::unrestricted(), origin);
         self.commit_history(final_url.clone(), target);
-        self.state.history().set_initiator(initiator);
-        // The realm survives a navigation, so `localStorage`/`sessionStorage`
-        // must be re-pointed at the *new* origin's areas — and this page must
-        // re-subscribe there. Done at the commit, after the document URL is
-        // final and before any script of the new document can run.
-        self.rebind_storage();
+        self.shared.history().set_initiator(initiator);
+        // This page listens to the storage of the origin it is at. Done at the
+        // commit, after the document URL is final and before any script of the
+        // new document can run.
+        self.follow_storage_origin();
         self.record_navigation(NavigationEventKind::Committed, &final_url, None);
         if embedder
             && requested
@@ -3307,14 +3325,35 @@ impl Page {
             .and_then(content_type_charset)
             .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
         let decoded = oxidepage_dom::decode::decode_document_bytes(&outcome.body, transport);
-        self.load_document(&decoded.text, wait_until)?;
+        self.load_document(&decoded.text, Some(window), wait_until)?;
         self.scroll_to_fragment(&final_url);
         if let Some(owed) = self.owed_load.get() {
             self.owed_load.set(Some(OwedLoad {
-                fragment_scroll: Some(self.state.layout.borrow().viewport_scroll()),
+                fragment_scroll: Some(self.shared.layout.borrow().viewport_scroll()),
                 ..owed
             }));
         }
+        Ok(())
+    }
+
+    /// Ends a navigation that never committed. `Err` only for the embedder,
+    /// when it is the one who asked for this `url`.
+    ///
+    /// A failed script-initiated navigation keeps the current document — the
+    /// page is not blanked, it simply did not move. A *chained* link is
+    /// script-initiated too, whoever started the chain: the embedder's own
+    /// navigation already committed, and a dead link the loaded document then
+    /// followed is that document's problem, not the answer to the call (D13a).
+    fn fail_navigation(&self, url: &str, error: JsError, asked: bool) -> Result<(), JsError> {
+        let message = error.to_string();
+        self.record_navigation(NavigationEventKind::Failed, url, Some(message.clone()));
+        if asked {
+            return Err(error);
+        }
+        self.hooks.engine_console(
+            ConsoleLevel::Error,
+            format!("navigation to `{url}` failed: {message}"),
+        );
         Ok(())
     }
 
@@ -3414,7 +3453,7 @@ impl Page {
         requested: bool,
     ) -> Result<(), JsError> {
         let Some((index, url, state, initiator, same_document)) = ({
-            let history = self.state.history();
+            let history = self.shared.history();
             history.target_of(delta).and_then(|index| {
                 history.entry(index).map(|entry| {
                     (
@@ -3449,7 +3488,7 @@ impl Page {
     /// Records the session-history effect of a cross-document commit: a fresh
     /// document sequence, and the entry it belongs to.
     fn commit_history(&self, url: String, target: HistoryTarget) {
-        let mut history = self.state.history();
+        let mut history = self.shared.history();
         let seq = history.next_document_seq();
         match target {
             // The initial `about:blank` entry is replaced, never left behind —
@@ -3482,7 +3521,7 @@ impl Page {
         let fragment = percent_decode(fragment);
         self.flush_layout();
         let changed = if fragment.is_empty() || fragment.eq_ignore_ascii_case("top") {
-            self.state
+            self.shared
                 .layout
                 .borrow_mut()
                 .set_viewport_scroll(0.0, 0.0)
@@ -3491,7 +3530,7 @@ impl Page {
             let Some(node) = self.fragment_target(&fragment) else {
                 return;
             };
-            let layout = self.state.layout.borrow();
+            let layout = self.shared.layout.borrow();
             let Some(rect) = layout.border_box(node) else {
                 return;
             };
@@ -3500,20 +3539,20 @@ impl Page {
             let current = layout.viewport_scroll();
             let (x, y) = (current.x + rect.origin.x, current.y + rect.origin.y);
             drop(layout);
-            self.state
+            self.shared
                 .layout
                 .borrow_mut()
                 .set_viewport_scroll(x, y)
                 .changed
         };
         if changed {
-            self.state.queue_viewport_scroll_event();
+            self.shared.queue_viewport_scroll_event();
         }
     }
 
     /// The fragment's target element: `id` first, then a named `<a>`.
     fn fragment_target(&self, fragment: &str) -> Option<NodeId> {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         if let Some(node) = dom.element_by_id(dom.document(), fragment) {
             return Some(node);
         }
@@ -3535,7 +3574,15 @@ impl Page {
     /// style/layout engines. A new parse would otherwise append into the old
     /// document (the sink's `get_document()` returns the existing root), and a
     /// stale completion would drive the in-flight counter negative (H-page-2).
-    fn reset_document_state(&self) {
+    ///
+    /// `window` is what the new document's window is made in (ADR-0053). `None`
+    /// is the `document.open()` replacement, which keeps the one there is, with
+    /// its global object and its execution contexts (ADR-0034 D2).
+    ///
+    /// `Err` when the window could not be made. By then the old document is
+    /// gone, with every script of it: what is left is an empty document that
+    /// runs none.
+    fn reset_document_state(&self, window: Option<QuickJsRealm>) -> Result<(), JsError> {
         // Every nested browsing context the outgoing document owned goes with
         // it (ADR-0035 D1). Its `<iframe>` elements are about to stop existing,
         // and because a commit *replaces* the arena rather than mutating it, no
@@ -3568,34 +3615,32 @@ impl Page {
             .chain(self.pending_fonts.borrow_mut().drain().map(|(id, _)| id))
             // Script-initiated `fetch`/XHR of the previous document; their
             // promises must never resolve into the new one. **Every** world's,
-            // not just the main one's: an isolated world's `pending_net` is
-            // dropped by `release_js` at teardown without ever reaching
-            // `net.abort`, so a driver's utility-world request would keep
+            // and before the worlds go: `release_js` drops `pending_net`
+            // without ever reaching `net.abort`, and the request would keep
             // downloading across the commit.
-            .chain(self.reset_worlds_pending_net())
+            .chain(self.worlds.all().iter().filter_map(|w| w.state()).flat_map(
+                |state| match window {
+                    Some(_) => state.take_pending_net(),
+                    None => state.reset_for_replacement(),
+                },
+            ))
             .collect();
         for id in abort_ids {
             self.net.abort(id);
         }
         // Timers, intervals and animation frames belong to the old document too.
         self.hooks.reset_for_navigation();
-        // A `document.open()` replacement keeps its execution contexts, so the
-        // three things below — all of which exist to make a *new* realm — are
-        // exactly what it skips (ADR-0034 D2). Everything else in this reset
-        // still runs, `RenderState::reset` above most of all.
-        if !self.preserving_contexts.get() {
-            // Evaluations parked on a promise of the outgoing document
-            // (ADR-0034 D1). **Before** the worlds are torn down: an isolated
-            // world's `JsValue` would otherwise outlive its runtime, which
-            // aborts the process rather than failing a test. Every world, not
-            // only the ones about to be destroyed — a main-world promise
-            // belongs to the dead document just as much, and nothing will ever
-            // settle it.
-            self.fail_pending_awaits("Execution context was destroyed.", |_| true);
-            // Every isolated world is destroyed and rebuilt against a fresh
-            // global before any init script runs (ADR-0033 D9).
-            self.reset_worlds_for_navigation();
-        }
+        self.shared.start_document(window.is_some());
+        // The old window goes before anything of the new document exists, so
+        // that nothing of the one can reach the other.
+        let window = window.map(|realm| {
+            // What siblings wrote until now was news to the old window only.
+            self.storage_events
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            (realm, self.close_window())
+        });
         // A request the outgoing document started must not be routed into the
         // new one; the ids were aborted just above.
         self.shared.global.clear_net_worlds();
@@ -3633,18 +3678,19 @@ impl Page {
 
         // Replace the document tree and rebuild the style/layout engines so the
         // new parse begins from an empty document. The document node is always
-        // arena slot (0, gen 1), so the JS `document` wrapper keeps resolving;
-        // every *other* node of the old document must go stale, which is what
-        // seeding the fresh arena above the outgoing generation high-water mark
-        // buys — a fresh arena would otherwise re-issue the same generations and
-        // the old ids would alias unrelated new nodes rather than die.
-        let prev_url = self.state.dom.borrow().document_url().to_owned();
-        let generation_base = self.state.dom.borrow().next_generation_base();
+        // arena slot (0, gen 1), so in a window that stays (`document.open()`)
+        // the JS `document` wrapper keeps resolving; every *other* node of the
+        // old document must go stale, which is what seeding the fresh arena
+        // above the outgoing generation high-water mark buys — a fresh arena
+        // would otherwise re-issue the same generations and the old ids would
+        // alias unrelated new nodes rather than die.
+        let prev_url = self.shared.dom.borrow().document_url().to_owned();
+        let generation_base = self.shared.dom.borrow().next_generation_base();
         let viewport = self.viewport.get();
         {
             let mut tree = DomTree::with_generation_base(generation_base);
             tree.set_document_url(prev_url);
-            *self.state.dom.borrow_mut() = tree;
+            *self.shared.dom.borrow_mut() = tree;
         }
         // Build the layout engine *first*: `font_metrics_factory` captures the
         // font collection of the engine it is called on, so taking it from the
@@ -3653,14 +3699,18 @@ impl Page {
         // document's `@font-face` faces are never registered.
         let mut layout = LayoutEngine::new(viewport);
         layout.set_budget(self.layout_budget.get());
-        let mut style = StyleEngine::new(&self.state.dom.borrow(), viewport);
+        let mut style = StyleEngine::new(&self.shared.dom.borrow(), viewport);
         style.set_font_metrics_provider(layout.font_metrics_factory());
-        *self.state.style.borrow_mut() = style;
-        *self.state.layout.borrow_mut() = layout;
+        *self.shared.style.borrow_mut() = style;
+        *self.shared.layout.borrow_mut() = layout;
         // Reset per-document timing and stamp the navigation start. v1 collapses
         // the network phases (no distinct DNS/connect/request for the injected
         // HTML); real per-phase URL-navigation timing is a refinement.
-        self.state.mark_timing(TimingMilestone::NavigationStart);
+        self.shared.mark_timing(TimingMilestone::NavigationStart);
+        match window {
+            Some((realm, isolated)) => self.open_window(realm, &isolated),
+            None => Ok(()),
+        }
     }
 
     /// Streaming parse + script timing + lifecycle events.
@@ -3669,17 +3719,34 @@ impl Page {
     /// event loop (parser scripts, `await_subresources`, the trailing
     /// `run_until_stalled`), and a navigation started from there must not
     /// re-enter here under the borrows already held.
-    fn load_document(&self, html: &str, wait_until: WaitUntil) -> Result<(), JsError> {
+    ///
+    /// `window` as for [`Self::reset_document_state`].
+    fn load_document(
+        &self,
+        html: &str,
+        window: Option<QuickJsRealm>,
+        wait_until: WaitUntil,
+    ) -> Result<(), JsError> {
         let was_navigating = self.navigating.replace(true);
-        let result = self.load_document_inner(html, wait_until);
+        let result = self.load_document_inner(html, window, wait_until);
         self.navigating.set(was_navigating);
         result
     }
 
-    fn load_document_inner(&self, html: &str, wait_until: WaitUntil) -> Result<(), JsError> {
+    fn load_document_inner(
+        &self,
+        html: &str,
+        window: Option<QuickJsRealm>,
+        wait_until: WaitUntil,
+    ) -> Result<(), JsError> {
+        let new_window = window.is_some();
         // Fully tear down any previous document before parsing the new one.
-        self.reset_document_state();
-        self.state.set_parsing(true);
+        if let Err(error) = self.reset_document_state(window) {
+            let url = self.shared.dom.borrow().document_url().to_owned();
+            self.record_navigation(NavigationEventKind::Failed, &url, Some(error.to_string()));
+            return Err(error);
+        }
+        self.shared.set_parsing(true);
         // Init scripts run against the *fresh* global, before a single byte of
         // the document is parsed. That ordering is the whole contract of
         // `Page.addScriptToEvaluateOnNewDocument`: a driver installs a binding
@@ -3692,14 +3759,14 @@ impl Page {
         // made of — swallowed into `report_script_error`, leaving the utility
         // world half-initialised. Chrome does not re-run them for
         // `document.open()` either, and for the same reason.
-        if !self.preserving_contexts.get() {
+        if new_window {
             self.run_init_scripts();
         }
         // The (synchronous) response has fully arrived and parsing begins.
-        self.state
+        self.shared
             .mark_timing(TimingMilestone::ResponseEndDomLoading);
         let mut parser =
-            Parser::new_document_shared(Rc::clone(&self.state.dom), ParseOptions::default());
+            Parser::new_document_shared(Rc::clone(&self.shared.dom), ParseOptions::default());
         parser.push_input(html.into());
         loop {
             let signal = parser.run();
@@ -3709,10 +3776,10 @@ impl Page {
             match signal {
                 ParseSignal::InputExhausted => break,
                 ParseSignal::Script(node) => {
-                    self.state.set_parser_script_active(true);
+                    self.shared.set_parser_script_active(true);
                     self.execute_parsed_script(node);
-                    self.state.set_parser_script_active(false);
-                    let written = self.state.take_parser_write();
+                    self.shared.set_parser_script_active(false);
+                    let written = self.shared.take_parser_write();
                     if !written.is_empty() {
                         parser.push_front_input(written.into());
                     }
@@ -3730,24 +3797,25 @@ impl Page {
         }
         let _parse_errors = parser.finish_shared();
         self.drain_style_updates();
-        self.state.set_parsing(false);
+        self.shared.set_parsing(false);
         self.process_finalized();
 
         // The parser has stopped: the document is now interactive. Per HTML
         // "the end", `domInteractive` is stamped before deferred scripts run,
         // so their runtime counts toward `domContentLoadedEventStart`, not
         // parsing.
-        self.state.mark_timing(TimingMilestone::DomInteractive);
+        self.shared.mark_timing(TimingMilestone::DomInteractive);
         self.fire_ready_state_change(&self.frames.top());
 
         // Deferred classic + module scripts, in document order, before DCL.
         self.run_deferred_scripts();
 
         // DOMContentLoaded on the document (bubbles), then queued work.
-        self.state
+        self.shared
             .mark_timing(TimingMilestone::DomContentLoadedStart);
         self.fire_document_event(&self.frames.top(), "DOMContentLoaded", true);
-        self.state.mark_timing(TimingMilestone::DomContentLoadedEnd);
+        self.shared
+            .mark_timing(TimingMilestone::DomContentLoadedEnd);
         self.record_document_milestone(NavigationEventKind::DomContentLoaded);
         self.run_until_stalled();
 
@@ -3779,12 +3847,12 @@ impl Page {
         };
         // A navigation on the stack either replaces this document or leaves it
         // to the next turn.
-        if self.navigating.get() || self.state.parsing() {
+        if self.navigating.get() || self.shared.parsing() {
             return false;
         }
         let delayed = self.in_flight.get() != 0
             || self.frames.has_loading_child(self.frames.top().id())
-            || self.state.dom.borrow().has_pending_resource_updates();
+            || self.shared.dom.borrow().has_pending_resource_updates();
         if delayed && Instant::now() < owed.due_by {
             return false;
         }
@@ -3793,9 +3861,9 @@ impl Page {
         // What has loaded since may have moved the fragment's target. Unless
         // something else has scrolled, the document still wants to be there.
         if let Some(at) = owed.fragment_scroll
-            && self.state.layout.borrow().viewport_scroll() == at
+            && self.shared.layout.borrow().viewport_scroll() == at
         {
-            let url = self.state.dom.borrow().document_url().to_owned();
+            let url = self.shared.dom.borrow().document_url().to_owned();
             self.scroll_to_fragment(&url);
         }
         true
@@ -3803,20 +3871,20 @@ impl Page {
 
     /// The document and its subresources are complete: the `load` event.
     fn finish_load(&self) {
-        self.state
+        self.shared
             .mark_timing(TimingMilestone::DomCompleteLoadStart);
         // `readyState` is already "complete" when `readystatechange` — and then
         // `load` — is dispatched, which is what a listener on either expects.
         self.fire_ready_state_change(&self.frames.top());
         self.fire_window_load(&self.frames.top());
-        self.state.mark_timing(TimingMilestone::LoadEnd);
+        self.shared.mark_timing(TimingMilestone::LoadEnd);
         self.load_fired.set(true);
         self.record_document_milestone(NavigationEventKind::Load);
     }
 
     /// Records a lifecycle milestone of the document now loaded.
     fn record_document_milestone(&self, kind: NavigationEventKind) {
-        let url = self.state.dom.borrow().document_url().to_owned();
+        let url = self.shared.dom.borrow().document_url().to_owned();
         self.record_navigation(kind, &url, None);
     }
 
@@ -3835,7 +3903,7 @@ impl Page {
 
     /// Dispatches `load` on `frame`'s window, in its own realm.
     fn fire_window_load(&self, frame: &frame::Frame) {
-        self.fire_lifecycle_event(frame, EventTargetKey::Window, "load", false);
+        self.fire_lifecycle_event(frame, EventTargetKey::Window(frame.id()), "load", false);
     }
 
     fn fire_lifecycle_event(
@@ -3860,7 +3928,7 @@ impl Page {
         // script-update queue. Claim the element here before classification so
         // that queued candidates can never execute it a second time.
         if !self
-            .state
+            .shared
             .dom
             .borrow_mut()
             .mark_script_already_started(node)
@@ -3868,7 +3936,7 @@ impl Page {
             return;
         }
         let (src, script_type, is_async, defer, no_module, source) = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let Some(el) = dom.node(node).as_element() else {
                 return;
             };
@@ -3908,7 +3976,7 @@ impl Page {
             // A style sheet parsed before this script is render-blocking: the
             // script must see it (CSSOM) before running.
             self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-            let url = self.state.dom.borrow().document_url().to_owned();
+            let url = self.shared.dom.borrow().document_url().to_owned();
             self.eval_classic(&source, &url, Some(node));
             return;
         };
@@ -3942,7 +4010,7 @@ impl Page {
         let Some(src) = src else {
             // What its imports resolve against and `import.meta.url` answers:
             // the document's *base* URL.
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let document = dom
                 .containing_document(node)
                 .unwrap_or_else(|| dom.document());
@@ -4068,7 +4136,7 @@ impl Page {
     }
 
     fn eval_classic(&self, source: &str, url: &str, node: Option<NodeId>) -> bool {
-        self.eval_classic_in(&self.shared, self.state.id, source, url, node)
+        self.eval_classic_in(&self.shared, MAIN_WORLD, source, url, node)
     }
 
     /// Evaluates a classic script in one browsing context's world.
@@ -4133,7 +4201,7 @@ impl Page {
     /// shadow tree is owned by its shadow root, which is a `DocumentFragment`
     /// and names no document at all.
     fn document_of(&self, node: NodeId) -> NodeId {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         dom.containing_document(node)
             .unwrap_or_else(|| dom.document())
     }
@@ -4173,7 +4241,7 @@ impl Page {
     /// same-origin with the page (ADR-0035 D1).
     fn resolve_url_for(&self, node: NodeId, rel: &str) -> Option<String> {
         let base = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let doc = dom
                 .containing_document(node)
                 .unwrap_or_else(|| dom.document());
@@ -4210,7 +4278,7 @@ impl Page {
     /// The URL of the document `node` is in.
     fn document_url_for(&self, node: NodeId) -> String {
         let doc = self.document_of(node);
-        self.state.dom.borrow().document_url_of(doc).to_owned()
+        self.shared.dom.borrow().document_url_of(doc).to_owned()
     }
 
     /// Every node of every *rendered* document, each document's own subtree in
@@ -4235,7 +4303,7 @@ impl Page {
         self.drain_style_updates();
         for frame in self.frames.pre_order() {
             let shared = frame.shared();
-            let mut dom = self.state.dom.borrow_mut();
+            let mut dom = self.shared.dom.borrow_mut();
             shared.style.borrow_mut().resolve_styles(&mut dom);
         }
     }
@@ -4244,7 +4312,7 @@ impl Page {
     /// discovery and the sticky already-started bit; Page owns timing, fetch,
     /// evaluation, and events.
     fn drain_script_updates(&self) -> bool {
-        let updates = self.state.dom.borrow_mut().take_script_updates();
+        let updates = self.shared.dom.borrow_mut().take_script_updates();
         if updates.is_empty() {
             return false;
         }
@@ -4256,7 +4324,7 @@ impl Page {
 
     fn prepare_dynamic_script(&self, node: NodeId) {
         let prepared = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let Some(dom_node) = dom.get(node) else {
                 return;
             };
@@ -4293,7 +4361,7 @@ impl Page {
         // Claim before anything that can evaluate JS or begin asynchronous
         // work. Duplicate queue entries and later mutations become no-ops.
         if !self
-            .state
+            .shared
             .dom
             .borrow_mut()
             .mark_script_already_started(node)
@@ -4347,7 +4415,7 @@ impl Page {
     /// `<img onload>` written inside an iframe is invisible from here, and the
     /// event dispatched from the top world reaches nobody at all (ADR-0035 D4).
     fn fire_element_event(&self, node: NodeId, event_type: &str) {
-        if self.state.dom.borrow().get(node).is_none() {
+        if self.shared.dom.borrow().get(node).is_none() {
             return;
         }
         self.with_cx_in(self.world_of_node(node), |cx| {
@@ -4366,7 +4434,7 @@ impl Page {
     /// page's own for a node no rendered document holds.
     fn world_of_node(&self, node: NodeId) -> oxidepage_bindings::WorldId {
         self.frame_of(node)
-            .map_or(self.state.id, |frame| frame.shared().default_world())
+            .map_or(MAIN_WORLD, |frame| frame.shared().default_world())
     }
 
     fn finish_dynamic_script(&self, completed: CompletedDynamicScript) {
@@ -4561,7 +4629,7 @@ impl Page {
     /// point of the pause is to let a driver configure the page before it
     /// starts, so refusing its commands defeats it.
     fn can_run_jobs(&self) -> bool {
-        !self.in_job.get() && !self.navigating.get() && !self.state.parsing()
+        !self.in_job.get() && !self.navigating.get() && !self.shared.parsing()
     }
 
     /// Runs `job` now if it is safe to, otherwise parks it for the top of the
@@ -4806,7 +4874,7 @@ impl Page {
             return false;
         }
         for (input, multiple) in queued {
-            if self.state.dom.borrow().get(input).is_none() {
+            if self.shared.dom.borrow().get(input).is_none() {
                 continue;
             }
             self.hooks.emit(PageRecord::FileChooser(FileChooserEvent {
@@ -4839,7 +4907,7 @@ impl Page {
     /// wrapper are that world's values (ADR-0033 D5) — so a request started
     /// inside an `<iframe>`, or from an isolated world, lives in that world's
     /// `pending_net`, not the top-level main world's. Asking only
-    /// `self.state` let `settle` declare the page idle while a frame's XHR was
+    /// the main world's let `settle` declare the page idle while a frame's XHR was
     /// still on the wire: the caller then read state the response had not yet
     /// written, a race that showed up only under load.
     fn script_net_pending(&self) -> bool {
@@ -4942,6 +5010,7 @@ impl Page {
             // running even suspended — otherwise the wrapper cache would grow
             // for as long as the page is held.
             self.process_finalized();
+            self.collect_gone_windows(MAX_GONE_WINDOWS);
             // A suspended page runs none of its **own** sources, but it still
             // serves the driver (ADR-0034 D3): its commands, and the answers it
             // is owed. Everything below this branch is the page's own work.
@@ -4986,7 +5055,7 @@ impl Page {
             // because this loop is re-entered from *inside* `load_document`
             // (`await_subresources`, `await_pending_stylesheets`) and closing a
             // buffer there would replace the document being parsed.
-            if !self.state.parsing() {
+            if !self.shared.parsing() {
                 self.flush_unclosed_script_parser();
             }
             // A navigation queued by script (ADR-0022). It comes first because
@@ -4999,8 +5068,8 @@ impl Page {
             // from under the parser holding handles into it. In both cases the
             // request simply stays queued for the outer driver.
             if !self.navigating.get()
-                && !self.state.parsing()
-                && let Some(navigation) = self.state.take_pending_navigation()
+                && !self.shared.parsing()
+                && let Some(navigation) = self.shared.take_pending_navigation()
             {
                 // With a driver on the port the load is left to the loop, which
                 // can take commands between its tasks.
@@ -5009,7 +5078,7 @@ impl Page {
                 } else {
                     WaitUntil::Load
                 };
-                let _ = self.run_navigation(navigation, wait_until, /* embedder */ false);
+                self.run_queued_navigation(navigation, wait_until);
                 // The deadline is checked here too, not only at the bottom of
                 // the loop: `MAX_CHAINED_NAVIGATIONS` bounds one *chain*, and a
                 // fresh chain starts with its counter at zero every time this
@@ -5082,8 +5151,8 @@ impl Page {
             self.start_background_image_loads();
             // Every load an element had queued has started by now, unless one
             // of the steps above ran script that queued another.
-            if !self.state.dom.borrow().has_pending_resource_updates()
-                && !self.state.frame.global.has_pending_navigation()
+            if !self.shared.dom.borrow().has_pending_resource_updates()
+                && !self.shared.global.has_pending_navigation()
             {
                 self.net.forget_awaited_blobs();
             }
@@ -5152,6 +5221,9 @@ impl Page {
                 break;
             }
         }
+        if !self.closing.get() {
+            self.collect_gone_windows(1);
+        }
         self.process_finalized();
     }
 
@@ -5218,11 +5290,7 @@ impl Page {
         // from another is impossible (ADR-0033 D5). A request whose world is
         // gone — torn down by a commit — falls back to the main world, where
         // `deliver_net_event` finds no pending entry and drops it.
-        let world = self
-            .shared
-            .global
-            .net_world_of(id)
-            .unwrap_or(oxidepage_bindings::MAIN_WORLD);
+        let world = self.shared.global.net_world_of(id).unwrap_or(MAIN_WORLD);
         self.with_cx_in(world, |cx| oxidepage_bindings::deliver_net_event(cx, event));
         if terminal {
             self.shared.global.forget_net_world(id);
@@ -5254,7 +5322,7 @@ impl Page {
             // world. Every other world needs pumping here, and that now
             // includes a *child frame's* default world: it has no host calls
             // of its own while it is idle either (ADR-0035 D3).
-            if world.id == self.state.id {
+            if world.id == MAIN_WORLD {
                 continue;
             }
             self.with_cx_in(world.id, oxidepage_bindings::drain_pinned_connectivity);
@@ -5282,7 +5350,7 @@ impl Page {
             return false;
         };
         let (srcdoc, src, parent_url) = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let Some(el) = dom.get(owner).and_then(|n| n.as_element()) else {
                 return false;
             };
@@ -5308,7 +5376,14 @@ impl Page {
         // `srcdoc` wins over `src`, and inherits the embedder's origin rather
         // than deriving one from a URL it does not have (ADR-0035 D4).
         if let Some(html) = srcdoc {
-            self.load_frame_document(&frame, owner, &html, &parent_url, None);
+            self.load_frame_document(
+                &frame,
+                owner,
+                &html,
+                &parent_url,
+                None,
+                FrameDocument::Inheriting,
+            );
             return true;
         }
 
@@ -5333,7 +5408,14 @@ impl Page {
                 // to `about:blank` like any other, replacing whatever the frame
                 // shows and firing `load` when it commits.
                 let inherited = self.inherited_blank_url(owner);
-                self.load_frame_document(&frame, owner, "", &inherited, None);
+                self.load_frame_document(
+                    &frame,
+                    owner,
+                    "",
+                    &inherited,
+                    None,
+                    FrameDocument::Inheriting,
+                );
             }
             return true;
         };
@@ -5351,7 +5433,14 @@ impl Page {
         if url == "about:blank" {
             // …and it inherits the embedder's origin, exactly as the document
             // the context was born with does.
-            self.load_frame_document(&frame, owner, "", &parent_url, None);
+            self.load_frame_document(
+                &frame,
+                owner,
+                "",
+                &parent_url,
+                None,
+                FrameDocument::Inheriting,
+            );
             return true;
         }
 
@@ -5367,7 +5456,7 @@ impl Page {
     /// document contains.
     fn seed_blank_document(&self, document: NodeId) {
         let mut parser = Parser::new_document_shared_at(
-            Rc::clone(&self.state.dom),
+            Rc::clone(&self.shared.dom),
             document,
             ParseOptions::default(),
         );
@@ -5388,7 +5477,7 @@ impl Page {
     /// null for `createElement('iframe')` + `appendChild` + write, the
     /// commonest idiom there is.
     fn inherited_blank_url(&self, owner: NodeId) -> String {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         let embedder = dom
             .containing_document(owner)
             .unwrap_or_else(|| dom.document());
@@ -5412,7 +5501,14 @@ impl Page {
         // than deriving an opaque one from `about:`.
         if url == "about:blank" {
             let inherited = self.inherited_blank_url(owner);
-            self.load_frame_document(frame, owner, "", &inherited, None);
+            self.load_frame_document(
+                frame,
+                owner,
+                "",
+                &inherited,
+                None,
+                FrameDocument::Inheriting,
+            );
             return;
         }
         // A form submission targeting this frame carries its entry list, and
@@ -5443,7 +5539,17 @@ impl Page {
                 let decoded =
                     oxidepage_dom::decode::decode_document_bytes(&outcome.body, transport);
                 let last_modified = header_value(&outcome.head.headers, "last-modified");
-                self.load_frame_document(frame, owner, &decoded.text, &final_url, last_modified);
+                frame
+                    .shared()
+                    .set_referrer(initiator.referrer_for(&final_url).unwrap_or_default());
+                self.load_frame_document(
+                    frame,
+                    owner,
+                    &decoded.text,
+                    &final_url,
+                    last_modified,
+                    FrameDocument::Fetched,
+                );
             }
             Err(error) => {
                 self.hooks
@@ -5489,7 +5595,7 @@ impl Page {
             // evaluated with this document as its base. Only `Load` needs the
             // initiator, and it carries its own.
             let current = self
-                .state
+                .shared
                 .dom
                 .borrow()
                 .document_url_of(frame.document())
@@ -5519,7 +5625,14 @@ impl Page {
                     self.load_frame_url(&frame, owner, &url, &initiator, body);
                 }
                 oxidepage_bindings::PendingNavigation::ReplaceDocument { html, .. } => {
-                    self.load_frame_document(&frame, owner, &html, &current, None);
+                    self.load_frame_document(
+                        &frame,
+                        owner,
+                        &html,
+                        &current,
+                        None,
+                        FrameDocument::Reopened,
+                    );
                 }
                 oxidepage_bindings::PendingNavigation::JavaScriptUrl { source } => {
                     let world = frame.shared().default_world();
@@ -5540,6 +5653,15 @@ impl Page {
         progressed
     }
 
+    /// Has a document that came with the page, and not from a request, say it
+    /// was referred to by the one around it.
+    fn refer_frame_to_embedder(&self, frame: &frame::Frame, owner: NodeId) {
+        let embedder = self.initiator_for(owner);
+        frame
+            .shared()
+            .set_referrer(embedder.referrer().unwrap_or_default());
+    }
+
     /// Replaces a frame's document with one parsed from `html`.
     ///
     /// Always a *fresh* document node rather than a reparse into the existing
@@ -5554,10 +5676,21 @@ impl Page {
         html: &str,
         url: &str,
         last_modified: Option<String>,
+        kind: FrameDocument,
     ) {
-        // HTML applies `sandbox` **at load**, so a later attribute change
-        // affects the next document rather than this one.
-        frame.shared().set_sandbox(self.sandbox_of(owner));
+        if kind != FrameDocument::Reopened {
+            frame.shared().end_window();
+            let origin = match kind {
+                FrameDocument::Fetched => DocumentOrigin::of_url(url),
+                _ => self.origin_embedding(owner),
+            };
+            frame
+                .shared()
+                .set_document_origin(self.sandbox_of(owner), origin);
+        }
+        if kind == FrameDocument::Inheriting {
+            self.refer_frame_to_embedder(frame, owner);
+        }
         // The outgoing document's own nested contexts go with it. A commit
         // replaces the document rather than mutating it, so nothing queues a
         // disconnection for the `<iframe>`s it held — exactly the case
@@ -5570,7 +5703,7 @@ impl Page {
         self.net.revoke_blob_urls_created_by(frame.id());
         let previous = frame.document();
         let document = {
-            let mut dom = self.state.dom.borrow_mut();
+            let mut dom = self.shared.dom.borrow_mut();
             let document =
                 dom.create_document(oxidepage_dom::node::DocumentData::html(url.to_owned()));
             dom.add_rendered_root(document);
@@ -5601,10 +5734,10 @@ impl Page {
         let viewport = self.viewport.get();
         // Still the page's one image store (ADR-0035 D7): a load decodes into
         // that one, and an engine with its own would never see the pixels.
-        let images = self.state.layout.borrow().image_store();
+        let images = self.shared.layout.borrow().image_store();
         let mut layout = LayoutEngine::with_image_store(viewport, Some(images));
         layout.set_budget(self.layout_budget.get());
-        let mut style = StyleEngine::for_document(&self.state.dom.borrow(), document, viewport);
+        let mut style = StyleEngine::for_document(&self.shared.dom.borrow(), document, viewport);
         style.set_font_metrics_provider(layout.font_metrics_factory());
         *frame.shared().style.borrow_mut() = style;
         *frame.shared().layout.borrow_mut() = layout;
@@ -5641,7 +5774,7 @@ impl Page {
             .shared()
             .mark_timing(TimingMilestone::ResponseEndDomLoading);
         let mut parser = Parser::new_document_shared_at(
-            Rc::clone(&self.state.dom),
+            Rc::clone(&self.shared.dom),
             document,
             ParseOptions::default(),
         );
@@ -5665,8 +5798,8 @@ impl Page {
         // The outgoing document may still be wrapped by the embedder, and a
         // pinned node pins its node document (ADR-0017 D3) — so this is a
         // request, not an order.
-        if !self.state.parsing() {
-            let mut dom = self.state.dom.borrow_mut();
+        if !self.shared.parsing() {
+            let mut dom = self.shared.dom.borrow_mut();
             if !dom.observers().has_pending_records() {
                 dom.free_detached_tree_if_unpinned(previous);
             }
@@ -5727,7 +5860,7 @@ impl Page {
     /// Whether the `<iframe>` holding `frame` is still in its document.
     fn has_container(&self, frame: &frame::Frame) -> bool {
         frame.owner().is_none_or(|owner| {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             dom.get(owner)
                 .is_some_and(oxidepage_dom::node::Node::is_connected)
         })
@@ -5765,7 +5898,7 @@ impl Page {
     /// there too: `<iframe id=f …></iframe><script>f.onload = …</script>` is an
     /// everyday idiom, and it works because a browser gets to the script first.
     fn complete_frame_loads(&self) -> bool {
-        if self.frames.len() == 1 || self.state.parsing() {
+        if self.frames.len() == 1 || self.shared.parsing() {
             return false;
         }
         let mut progressed = false;
@@ -5774,7 +5907,7 @@ impl Page {
         for frame in self.frames.pre_order().iter().rev() {
             // Asked per frame: the `load` handler of the one before may have
             // inserted an image into this one, and that load has not started.
-            if self.state.dom.borrow().has_pending_resource_updates() {
+            if self.shared.dom.borrow().has_pending_resource_updates() {
                 break;
             }
             if !frame.load_pending() || self.frame_load_delayed(frame) {
@@ -5833,6 +5966,15 @@ impl Page {
                 .any(|font| font.frame == frame.id())
     }
 
+    /// The origin of the document an `<iframe>` element is in, which its
+    /// `srcdoc` and `about:blank` documents share.
+    fn origin_embedding(&self, owner: NodeId) -> DocumentOrigin {
+        self.frame_of(owner)
+            .map_or_else(DocumentOrigin::opaque, |frame| {
+                frame.shared().document_origin()
+            })
+    }
+
     /// The `sandbox` restrictions the context of an `<iframe>` element runs
     /// under: the ones the element asks for, on top of those of the context it
     /// is in (ADR-0047). Without the second half a sandboxed document leaves
@@ -5840,13 +5982,11 @@ impl Page {
     ///
     /// The attribute's *presence* is what restricts; each token gives one
     /// restriction back. An absent attribute adds none.
-    fn sandbox_of(&self, owner: NodeId) -> oxidepage_bindings::Sandbox {
+    fn sandbox_of(&self, owner: NodeId) -> Sandbox {
         let embedder = self
             .frame_of(owner)
-            .map_or_else(oxidepage_bindings::Sandbox::unrestricted, |frame| {
-                frame.shared().sandbox()
-            });
-        let dom = self.state.dom.borrow();
+            .map_or_else(Sandbox::unrestricted, |frame| frame.shared().sandbox());
+        let dom = self.shared.dom.borrow();
         let value = dom
             .get(owner)
             .and_then(|node| node.as_element())
@@ -5857,9 +5997,7 @@ impl Page {
                     .map(|a| a.value.to_string())
             });
         value
-            .map_or_else(oxidepage_bindings::Sandbox::unrestricted, |value| {
-                oxidepage_bindings::Sandbox::parse(&value)
-            })
+            .map_or_else(Sandbox::unrestricted, |value| Sandbox::parse(&value))
             .within(embedder)
     }
 
@@ -5887,7 +6025,7 @@ impl Page {
             return None;
         }
         let (src, script_type, defer, no_module, source) = {
-            let mut dom = self.state.dom.borrow_mut();
+            let mut dom = self.shared.dom.borrow_mut();
             if !dom.mark_script_already_started(node) {
                 return None;
             }
@@ -5951,7 +6089,7 @@ impl Page {
         // the reason `complete_frame_loads` gives: `<iframe …></iframe><script>
         // onmessage = …</script>` works because a browser gets to the script
         // first, and here the loop turns before it with the frame loaded.
-        let parsing = self.state.parsing();
+        let parsing = self.shared.parsing();
         let main = oxidepage_base::MAIN_FRAME;
         let messages = self
             .shared
@@ -5982,7 +6120,7 @@ impl Page {
     /// evaluates `bootstrap.js` in a fresh realm, and layout is flushed from
     /// inside JS getters (`offsetWidth`) under live `RefCell` borrows.
     fn drain_frame_updates(&self) -> bool {
-        let updates = self.state.dom.borrow_mut().take_frame_updates();
+        let updates = self.shared.dom.borrow_mut().take_frame_updates();
         let mut progressed = false;
         // Elements already navigated by this batch. `navigate_frame` reads the
         // attributes as they are *now*, not as they were when the update was
@@ -6060,13 +6198,13 @@ impl Page {
         if self.attaching_frame.get() {
             return;
         }
-        let owners = self.state.dom.borrow().pending_frame_connects();
+        let owners = self.shared.dom.borrow().pending_frame_connects();
         for owner in owners {
             if self.attached_early.borrow().contains_key(&owner) {
                 continue;
             }
             let connected = self
-                .state
+                .shared
                 .dom
                 .borrow()
                 .get(owner)
@@ -6099,7 +6237,7 @@ impl Page {
         // it (ADR-0035 D1).
         let blank_url = self.inherited_blank_url(owner);
         let document = {
-            let mut dom = self.state.dom.borrow_mut();
+            let mut dom = self.shared.dom.borrow_mut();
             let document = dom.create_document(oxidepage_dom::node::DocumentData::html(blank_url));
             dom.add_rendered_root(document);
             document
@@ -6122,7 +6260,7 @@ impl Page {
         // than looked up through the frame table, because `bindings` cannot see
         // the table and this is a plain structural fact — the mirror of an
         // element's `shadow_root`.
-        self.state
+        self.shared
             .dom
             .borrow_mut()
             .set_content_document(owner, Some(document));
@@ -6136,7 +6274,10 @@ impl Page {
         // for an embedder to append a `<script>` into a frame it declared
         // `sandbox` without `allow-scripts` (ADR-0035 D11). Before the realm,
         // which reads the document's origin as it is built.
-        frame.shared().set_sandbox(self.sandbox_of(owner));
+        frame
+            .shared()
+            .set_document_origin(self.sandbox_of(owner), self.origin_embedding(owner));
+        self.refer_frame_to_embedder(&frame, owner);
         if let Err(error) = self.install_frame_main_world(&frame) {
             // Roll the half-built context back rather than leave a frame whose
             // document is rendered but which can never run a script.
@@ -6186,7 +6327,7 @@ impl Page {
 
     /// The `<iframe name>` attribute value, or the empty string.
     fn frame_name_attr(&self, owner: NodeId) -> String {
-        self.state
+        self.shared
             .dom
             .borrow()
             .get(owner)
@@ -6195,26 +6336,10 @@ impl Page {
     }
 
     /// Builds the default world of a freshly attached frame.
-    ///
-    /// Every per-runtime facility is replicated exactly as
-    /// [`Self::install_isolated_world`] does, and for the same reasons: one
-    /// interrupt over the *same* `ScriptBudget`, so a task that crosses frames
-    /// keeps one deadline; the module loader, so `import()` is not a silent
-    /// no-op; the rejection tracker, since a job queue is per runtime.
     fn install_frame_main_world(&self, frame: &Rc<frame::Frame>) -> Result<(), String> {
-        let realm = QuickJsEngine
-            .new_realm(self.realm_options)
+        let (realm, group) = self
+            .new_frame_realm(frame.shared())
             .map_err(|e| e.to_string())?;
-        {
-            let budget = Rc::clone(&self.script_budget);
-            realm.set_interrupt(Some(Box::new(move || budget.expired())));
-        }
-        install_rejection_tracker(&realm, &self.hooks);
-        realm.set_module_loader(Rc::new(ModuleLoader {
-            hooks: Rc::clone(&self.hooks),
-            net: Rc::clone(&self.net),
-            frame: Rc::clone(frame.shared()),
-        }));
         // A fresh id, not `MAIN_WORLD`: world ids are unique page-wide because
         // the table is flat, and id 0 is the *top-level* frame's default world
         // (ADR-0035 D3).
@@ -6226,7 +6351,7 @@ impl Page {
         // default world read as isolated, so `customElements` was never
         // installed in any of them.
         frame.shared().set_default_world(id);
-        let state = oxidepage_bindings::install_world(&realm, frame.shared(), id, "")
+        let state = oxidepage_bindings::install_world(&realm, frame.shared(), id, "", group)
             .map_err(|e| e.to_string())?;
         self.worlds.push(id, frame.id(), "", realm, state);
         Ok(())
@@ -6269,7 +6394,7 @@ impl Page {
             frame: frame.shared().frame(),
             parent: frame.shared().parent_frame(),
             url: self
-                .state
+                .shared
                 .dom
                 .borrow()
                 .document_url_of(frame.document())
@@ -6289,11 +6414,9 @@ impl Page {
     ///
     /// **Two passes over the worlds, and the split is the same one
     /// `WorldTable::teardown` documents**: every doomed world's JS values are
-    /// released while every runtime is still alive, and only then may a realm
-    /// be freed. A value can legitimately sit in another world's container
-    /// mid-teardown, and freeing runtime A while world B still holds one of
-    /// A's `Persistent`s aborts the process inside `JS_FreeRuntime` rather than
-    /// failing a test.
+    /// released while every runtime is still alive, and only then is a realm
+    /// freed. A value can legitimately sit in another world's container
+    /// mid-teardown.
     fn discard_frames(&self, doomed: Vec<Rc<frame::Frame>>) {
         // Reported before the teardown, while the context still has a URL to
         // name — a driver removing a frame from its set needs the id, and the
@@ -6309,9 +6432,7 @@ impl Page {
     /// [`worlds::WorldTable::release_frame`].
     fn release_frame_worlds(&self, frame: oxidepage_base::FrameId) -> Vec<Rc<worlds::World>> {
         let doomed = WorldEnter::world_ids_of(&*self.worlds, frame);
-        self.fail_pending_awaits("Execution context was destroyed.", |world| {
-            doomed.contains(&world)
-        });
+        self.fail_pending_awaits(remote::CONTEXT_DESTROYED, |world| doomed.contains(&world));
         self.worlds.release_frame(frame)
     }
 
@@ -6335,7 +6456,7 @@ impl Page {
         drop(realms);
         for frame in doomed {
             let document = frame.document();
-            let mut dom = self.state.dom.borrow_mut();
+            let mut dom = self.shared.dom.borrow_mut();
             if let Some(owner) = frame.owner() {
                 dom.set_content_document(owner, None);
             }
@@ -6348,14 +6469,14 @@ impl Page {
             // Never an unconditional free: the embedding document may hold a
             // wrapper for this document, and a pinned node pins its node
             // document (ADR-0017 D3).
-            if !self.state.parsing() && !dom.observers().has_pending_records() {
+            if !self.shared.parsing() && !dom.observers().has_pending_records() {
                 dom.free_detached_tree_if_unpinned(document);
             }
         }
     }
 
     fn drain_image_updates(&self) {
-        let updates = self.state.dom.borrow_mut().take_image_updates();
+        let updates = self.shared.dom.borrow_mut().take_image_updates();
         // `img.src = …; box.append(img)` queues the element twice, and the load
         // reads the attribute as it is now: the second start could only fire a
         // second event.
@@ -6377,9 +6498,9 @@ impl Page {
     /// wrapper was GC'd while a load was queued or in flight would never be
     /// freed at all — this pin is the last one, and nothing else comes back.
     fn release_image_pin(&self, node: NodeId) {
-        let mut dom = self.state.dom.borrow_mut();
+        let mut dom = self.shared.dom.borrow_mut();
         dom.unpin(node);
-        if !self.state.parsing() && !dom.observers().has_pending_records() {
+        if !self.shared.parsing() && !dom.observers().has_pending_records() {
             dom.free_detached_tree_if_unpinned(node);
         }
     }
@@ -6393,7 +6514,7 @@ impl Page {
     /// a URL sitting in that set is one nothing will ever fetch again.
     fn start_image_load(&self, node: NodeId) {
         let (src, loading, detached) = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             // The queued id is a snapshot taken before this drain: replacing a
             // subtree (`innerHTML`) frees the `<img>` outright, so the id can be
             // stale, not merely disconnected. Disconnected is fine and expected
@@ -6459,7 +6580,7 @@ impl Page {
         // a waiter here would wait forever. (Two `<img>` with the same `src` is
         // the ordinary case, not a corner one.)
         let settled = {
-            let layout = self.state.layout.borrow();
+            let layout = self.shared.layout.borrow();
             let images = layout.images();
             if images.get(url).is_some() {
                 Some("load")
@@ -6482,7 +6603,7 @@ impl Page {
     /// Fires an `<img>`'s `load` or `error`, recording it as delivered *first*:
     /// the handler may insert the image, which must not queue it again.
     fn fire_image_event(&self, node: NodeId, event: &str) {
-        self.state.dom.borrow_mut().mark_image_settled(node);
+        self.shared.dom.borrow_mut().mark_image_settled(node);
         self.fire_element_event(node, event);
     }
 
@@ -6502,7 +6623,7 @@ impl Page {
     fn register_image_waiter(&self, node: NodeId, url: &str) {
         // Pin before releasing the old wait, so the node is never momentarily
         // unpinned — `release_image_pin` collects.
-        self.state.dom.borrow_mut().pin(node);
+        self.shared.dom.borrow_mut().pin(node);
         self.unregister_image_waiter(node);
         self.image_waiters
             .borrow_mut()
@@ -6558,7 +6679,7 @@ impl Page {
         self.flush_layout();
 
         let visible: Vec<(NodeId, String)> = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let mut deferred = self.deferred_images.borrow_mut();
             // Nodes wait here indefinitely, so unlike a drain queue this set
             // outlives removals: an SPA that drops an `<img>` leaves a freed id
@@ -6646,7 +6767,7 @@ impl Page {
                 frames_paint = frames_paint.wrapping_mul(0x100_0000_01b3);
             }
         }
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         LazyScanGate {
             dom_style_version: dom.style_version(),
             dom_structure_version: dom.structure_version(),
@@ -6667,7 +6788,7 @@ impl Page {
         let deferred: Vec<NodeId> = self.deferred_images.borrow_mut().drain().collect();
         for node in deferred {
             // The queue can hold nodes freed since they were deferred.
-            if self.state.dom.borrow().get(node).is_none() {
+            if self.shared.dom.borrow().get(node).is_none() {
                 continue;
             }
             self.start_image_load(node);
@@ -6751,7 +6872,7 @@ impl Page {
     /// collision there skips a scan outright.
     fn start_background_image_loads(&self) {
         let version = (
-            self.state.dom.borrow().style_version(),
+            self.shared.dom.borrow().style_version(),
             self.frames_style_hash(),
         );
         if self.last_bg_scan.get() == version {
@@ -6767,7 +6888,7 @@ impl Page {
         // Paired with the node that declared them: a background image of a
         // frame's element is that frame's request, and the referrer says so.
         let urls: Vec<(NodeId, String)> = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             let mut urls = Vec::new();
             for node in self.rendered_nodes(&dom) {
                 let mut of_node = Vec::new();
@@ -6813,7 +6934,7 @@ impl Page {
     /// The store deduplicates repeated icons by key anyway.
     fn rasterize_inline_svgs(&self) {
         let version = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             (dom.structure_version(), dom.style_version())
         };
         if self.last_inline_svg_scan.get() == version {
@@ -6825,13 +6946,13 @@ impl Page {
         // here and never revisited, since the gate would already be shut.
         self.flush_layout();
         let version = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             (dom.structure_version(), dom.style_version())
         };
         self.last_inline_svg_scan.set(version);
 
         let sources: Vec<(String, String)> = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             self.rendered_nodes(&dom)
                 .into_iter()
                 .filter(|&node| {
@@ -6853,7 +6974,7 @@ impl Page {
 
         for (key, source) in sources {
             {
-                let layout = self.state.layout.borrow();
+                let layout = self.shared.layout.borrow();
                 if layout.images().get(&key).is_some() || layout.images().is_broken(&key) {
                     continue;
                 }
@@ -6918,7 +7039,7 @@ impl Page {
 
         match oxidepage_paint::decode_image(bytes, content_type) {
             Some(DecodedImageData::Raster(pixels)) => {
-                self.state.layout.borrow_mut().insert_raster_image(
+                self.shared.layout.borrow_mut().insert_raster_image(
                     url.to_owned(),
                     pixels.width,
                     pixels.height,
@@ -6926,7 +7047,7 @@ impl Page {
                 );
             }
             Some(DecodedImageData::Vector(vector)) => {
-                self.state.layout.borrow_mut().insert_vector_image(
+                self.shared.layout.borrow_mut().insert_vector_image(
                     url.to_owned(),
                     vector.width,
                     vector.height,
@@ -6944,7 +7065,7 @@ impl Page {
     }
 
     fn mark_image_broken(&self, url: &str) {
-        self.state
+        self.shared
             .layout
             .borrow_mut()
             .mark_image_broken(url.to_owned());
@@ -6967,7 +7088,7 @@ impl Page {
         };
         for node in waiters {
             let still_ours = {
-                let dom = self.state.dom.borrow();
+                let dom = self.shared.dom.borrow();
                 dom.get(node)
                     .and_then(|n| attr_value(n, "src"))
                     .and_then(|src| self.resolve_url_for(node, &src))
@@ -7008,7 +7129,7 @@ impl Page {
         // resolution is required here.
         for frame in self.frames.pre_order() {
             let base = self
-                .state
+                .shared
                 .dom
                 .borrow()
                 .base_url_of(frame.document())
@@ -7090,7 +7211,7 @@ impl Page {
                     buffer: Vec::new(),
                 },
             );
-            self.state.frame.fonts_loading.set(true);
+            self.shared.fonts_loading.set(true);
             return;
         }
         // Every source exhausted: the family never resolves and text keeps its
@@ -7175,8 +7296,8 @@ impl Page {
     /// after a font load's fallback chain is exhausted.
     fn settle_font_ready(&self) {
         let loading = !self.pending_fonts.borrow().is_empty();
-        self.state.frame.fonts_loading.set(loading);
-        if loading || self.state.ready_state() == oxidepage_bindings::ReadyState::Loading {
+        self.shared.fonts_loading.set(loading);
+        if loading || self.shared.ready_state() == oxidepage_bindings::ReadyState::Loading {
             return;
         }
         // Per world: each world's `document.fonts.ready` promises are its own
@@ -7323,8 +7444,7 @@ impl Page {
             return false;
         }
         let calls: Vec<oxidepage_bindings::BindingCall> = self
-            .state
-            .frame
+            .shared
             .global
             .binding_calls
             .borrow_mut()
@@ -7356,8 +7476,8 @@ impl Page {
         // the replacement is whole-document, so re-committing the accumulated
         // buffer is what makes the document *grow* across tasks rather than
         // lose everything after the first flush.
-        if let Some(html) = self.state.unflushed_script_parser() {
-            self.state.queue_document_replacement(html);
+        if let Some(html) = self.shared.unflushed_script_parser() {
+            self.shared.queue_document_replacement(html);
         }
     }
 
@@ -7410,8 +7530,7 @@ impl Page {
     /// Called wherever the answer can no longer arrive: the document is being
     /// replaced, a frame is going away, or the page is closing. Both halves
     /// matter — the driver would otherwise wait out its own timeout, and the
-    /// `JsValue` would outlive the runtime that owns it, which aborts the
-    /// process.
+    /// `JsValue` would keep the whole heap it lives in.
     fn fail_pending_awaits(&self, text: &str, doomed: impl Fn(WorldId) -> bool) {
         let (parked, kept): (Vec<_>, Vec<_>) =
             std::mem::take(&mut *self.pending_awaits.borrow_mut())
@@ -7421,17 +7540,11 @@ impl Page {
         for entry in parked {
             self.hooks.emit(PageRecord::AwaitSettled {
                 token: entry.token,
-                result: oxidepage_bindings::remote::EvaluationResult {
-                    result: oxidepage_bindings::remote::RemoteObject::undefined(),
-                    exception: Some(oxidepage_bindings::remote::ExceptionDetails {
-                        text: text.to_owned(),
-                        ..Default::default()
-                    }),
-                },
+                result: remote::failed(text.to_owned()),
             });
-            // `entry` drops here, releasing the promise while its runtime is
-            // still alive. The emit may be dropped for want of a sink — the
-            // value still has to go, because its runtime is about to.
+            // `entry` drops here, and the promise with it. The emit may be
+            // dropped for want of a sink — the value still has to go, or it
+            // keeps the memory of a window that has ended.
         }
     }
 
@@ -7511,7 +7624,7 @@ impl Page {
     /// Applies queued [`StyleUpdate`]s to the style engine: connects/removes
     /// `<style>` sheets and starts fetches for `<link rel=stylesheet>`.
     fn drain_style_updates(&self) {
-        let updates = self.state.dom.borrow_mut().take_style_updates();
+        let updates = self.shared.dom.borrow_mut().take_style_updates();
         // A `<style>` queues an update when it is inserted and another when its
         // text arrives, usually in the same batch. Re-parsing reads the current
         // text, so the second parse can only repeat the first — and a parse is
@@ -7554,7 +7667,7 @@ impl Page {
     /// The browsing context `node` belongs to, or `None` when its document is
     /// not rendered (an inert `DOMParser` document, or a detached frame).
     fn frame_of(&self, node: NodeId) -> Option<Rc<frame::Frame>> {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         self.frames.of_node(&dom, node)
     }
 
@@ -7565,7 +7678,7 @@ impl Page {
     /// document, and `@import` resolves against *that* document's URL — a
     /// `<style>` in a frame belongs to the frame (ADR-0035 D1).
     fn upsert_inline_stylesheet(&self, frame: &Rc<frame::Frame>, node: NodeId) {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         // Snapshot id from the `StyleUpdate` queue: the `<style>` may have been
         // removed and freed between queueing and this drain.
         let Some(el) = dom.get(node).filter(|n| n.is_connected()) else {
@@ -7599,7 +7712,7 @@ impl Page {
     /// block until it (and every other pending sheet) completes.
     fn start_link_stylesheet(&self, frame: &Rc<frame::Frame>, node: NodeId) {
         let (href, media) = {
-            let dom = self.state.dom.borrow();
+            let dom = self.shared.dom.borrow();
             // Snapshot id from the `StyleUpdate` queue — see
             // `upsert_inline_stylesheet`.
             let Some(el) = dom.get(node).filter(|n| n.is_connected()) else {
@@ -7683,7 +7796,7 @@ impl Page {
         content_type: Option<String>,
         media: Option<String>,
     ) {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         if !dom.get(node).is_some_and(|n| n.is_connected()) {
             return;
         }
@@ -7782,7 +7895,7 @@ impl Page {
 
     /// Parses a completed external stylesheet and adds it to the engine.
     fn finish_link_stylesheet(&self, pending: PendingSheet) {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         // The `<link>` can be removed and freed while its sheet is in flight.
         if !dom.get(pending.node).is_some_and(|n| n.is_connected()) {
             return;
@@ -7861,7 +7974,7 @@ impl Page {
                 let state = w.state()?;
                 Some(WorldInfo {
                     name: w.name.borrow().clone(),
-                    context_id: state.context_id.get(),
+                    context_id: state.context_id,
                     // Per frame: every browsing context has a default world,
                     // and only the top-level one's is `MAIN_WORLD`.
                     is_default: state.is_main(),
@@ -7925,7 +8038,7 @@ impl Page {
                 .ok_or_else(|| "the world is being torn down".to_owned())?;
             return Ok(WorldInfo {
                 name: name.to_owned(),
-                context_id: state.context_id.get(),
+                context_id: state.context_id,
                 is_default: false,
                 frame,
             });
@@ -7958,31 +8071,11 @@ impl Page {
             .ok_or_else(|| "no such frame".to_owned())?
             .shared()
             .clone();
-        // The page's own limits, not `Default`: an embedder that capped the
-        // heap or the GC threshold to contain a hostile page meant the page,
-        // and a world a driver adds later must not be the way out of that cap.
-        let realm = QuickJsEngine
-            .new_realm(self.realm_options)
-            .map_err(|e| e.to_string())?;
-        // Every per-runtime facility is replicated: one interrupt over the
-        // *same* `ScriptBudget`, so a task that crosses worlds keeps one
-        // deadline; the module loader, so `import()` is not a silent no-op; the
-        // rejection tracker, so this world's unhandled rejections are reported
-        // rather than swallowed (a job queue is per runtime).
-        {
-            let budget = Rc::clone(&self.script_budget);
-            realm.set_interrupt(Some(Box::new(move || budget.expired())));
-        }
-        install_rejection_tracker(&realm, &self.hooks);
-        realm.set_module_loader(Rc::new(ModuleLoader {
-            hooks: Rc::clone(&self.hooks),
-            net: Rc::clone(&self.net),
-            frame: Rc::clone(&shared),
-        }));
+        let realm = self.new_realm(&shared).map_err(|e| e.to_string())?;
         let id = self.worlds.next_id();
-        let state = oxidepage_bindings::install_world(&realm, &shared, id, name)
+        let state = oxidepage_bindings::install_world(&realm, &shared, id, name, RealmGroup::new())
             .map_err(|e| e.to_string())?;
-        let context_id = state.context_id.get();
+        let context_id = state.context_id;
         self.worlds.push(id, frame, name, realm, state);
         Ok(WorldInfo {
             name: name.to_owned(),
@@ -7992,30 +8085,94 @@ impl Page {
         })
     }
 
-    /// Tears every isolated world down and rebuilds it under the same name.
+    /// [`new_realm`] for a world of `frame`.
+    fn new_realm(
+        &self,
+        frame: &Rc<oxidepage_bindings::FrameShared>,
+    ) -> Result<QuickJsRealm, JsError> {
+        new_realm(
+            self.realm_options,
+            &self.script_budget,
+            &self.hooks,
+            &self.net,
+            frame,
+        )
+    }
+
+    /// A realm for the window of a nested `frame`, and the group it is in.
     ///
-    /// Mandatory at a commit, not an optimisation to skip: a `worldName` init
-    /// script must run against a *fresh* global, and a surviving world's
-    /// wrapper cache, slab, listener registry and object store would all name
-    /// the dead document (ADR-0033 D9). The rebuilt world keeps its name and
-    /// gets a new `context_id`, which is how a driver learns the old one died.
-    fn reset_worlds_for_navigation(&self) {
-        let worlds = self.worlds.take_isolated();
-        // The registry is rebuilt from scratch: `install_world` re-appends,
-        // and a stale entry would advertise a world that no longer exists.
-        // Every frame's, not only the top one's — an isolated world belongs to
-        // a browsing context (ADR-0035 D3).
-        for frame in self.frames.pre_order() {
-            frame.shared().forget_isolated_worlds();
-        }
-        for (frame, name) in worlds {
-            match self.install_isolated_world(frame, &name) {
-                Ok(_) => self.apply_bindings_to(&name),
+    /// It shares the runtime of a window of the same origin, if the page has
+    /// one, so that the two can use each other's objects as HTML has it
+    /// (ADR-0054). The frame's document and its origin must be in place.
+    fn new_frame_realm(
+        &self,
+        frame: &Rc<oxidepage_bindings::FrameShared>,
+    ) -> Result<(QuickJsRealm, Rc<RealmGroup>), JsError> {
+        let peer = self.worlds.all().into_iter().find_map(|world| {
+            let state = world.state()?;
+            let same_origin = state.is_main() && state.frame.is_same_origin(frame);
+            same_origin.then_some((world, state))
+        });
+        let Some((world, state)) = peer else {
+            return Ok((self.new_realm(frame)?, RealmGroup::new()));
+        };
+        let realm = world.realm().new_sibling()?;
+        equip_realm(&realm, &self.hooks, &self.net, frame);
+        Ok((realm, Rc::clone(&state.group)))
+    }
+
+    /// Ends every world of the top-level document and returns the names of the
+    /// isolated ones, which a driver expects to find again in the next.
+    fn close_window(&self) -> Vec<String> {
+        // Evaluations parked on a promise of the outgoing document
+        // (ADR-0034 D1): nothing will settle it any more.
+        self.fail_pending_awaits(remote::CONTEXT_DESTROYED, |_| true);
+        let isolated = self.worlds.isolated_names(oxidepage_base::MAIN_FRAME);
+        self.worlds.teardown();
+        self.shared.forget_worlds();
+        isolated
+    }
+
+    /// Gives the top-level document a window of its own, in `realm`, with what
+    /// a driver has standing orders to put there: its bindings, and its
+    /// isolated worlds under the names they had.
+    ///
+    /// The document must already be in place. A window is bound to it, to its
+    /// URL and to its origin, and never to another (ADR-0053).
+    fn open_window(&self, realm: QuickJsRealm, isolated: &[String]) -> Result<(), JsError> {
+        let installed = oxidepage_bindings::install_world(
+            &realm,
+            &self.shared,
+            MAIN_WORLD,
+            "",
+            RealmGroup::new(),
+        );
+        let (state, installed) = match installed {
+            Ok(state) => (state, Ok(())),
+            // Out of memory, in all likelihood. The page has a main world all
+            // the same, or everything that enters it would have to ask: an
+            // empty one, whose document runs no scripts.
+            Err(error) => {
+                let name = String::new();
+                let state =
+                    WorldState::new(Rc::clone(&self.shared), MAIN_WORLD, name, RealmGroup::new());
+                realm.set_state(Rc::clone(&state) as Rc<dyn std::any::Any>);
+                (state, Err(error))
+            }
+        };
+        self.worlds
+            .push(MAIN_WORLD, oxidepage_base::MAIN_FRAME, "", realm, state);
+        installed?;
+        self.apply_bindings_to("");
+        for name in isolated {
+            match self.install_isolated_world(oxidepage_base::MAIN_FRAME, name) {
+                Ok(_) => self.apply_bindings_to(name),
                 Err(error) => self
                     .hooks
                     .report_resource_error(format!("could not rebuild world {name:?}: {error}")),
             }
         }
+        Ok(())
     }
 
     /// Pumps the promise-job queue of every world but the main one.
@@ -8026,53 +8183,19 @@ impl Page {
     /// pump it as a task source.
     fn pump_non_main_jobs(&self) -> bool {
         let mut progressed = false;
-        for world in self.worlds.all() {
-            // Only the top-level frame's main world drains itself, through
-            // `with_cx`'s checkpoints. A child frame's default world is pumped
-            // here like any other, or a promise made in an iframe never
-            // settles unless something happens to run script in it.
-            if world.id == self.state.id || !world.realm().has_pending_jobs() {
+        for world in self.worlds.one_per_runtime() {
+            // Only the top-level frame's main world drains itself, and with it
+            // every window that shares its runtime, through `with_cx`'s
+            // checkpoints. Any other is pumped here, or a promise made in an
+            // iframe never settles unless something happens to run script in
+            // it.
+            if world.id == MAIN_WORLD || !world.realm().has_pending_jobs() {
                 continue;
             }
             progressed = true;
             self.with_cx_in(world.id, oxidepage_bindings::microtask_checkpoint);
         }
         progressed
-    }
-
-    /// Resets every world's per-document state, returning the request ids to
-    /// abort.
-    ///
-    /// The main world is reset in place (it survives the commit); an isolated
-    /// world is about to be destroyed, so only its in-flight requests are
-    /// harvested here — `reset_worlds_for_navigation` does the teardown.
-    fn reset_worlds_pending_net(&self) -> Vec<RequestId> {
-        // A replacement keeps its contexts, so the main world keeps its id and
-        // its handles (ADR-0034 D2); everything else in the reset still runs.
-        let preserving = self.preserving_contexts.get();
-        let mut ids = self.state.reset_for_navigation_with(!preserving);
-        for world in self.worlds.all() {
-            // `self.state` is the one handled on the line above.
-            if world.id == self.state.id {
-                continue;
-            }
-            let Some(state) = world.state() else { continue };
-            if preserving {
-                // The world **survives**, so its per-document state has to be
-                // reset rather than dropped with it. Harvesting only the
-                // in-flight requests was right while `reset_worlds_for_navigation`
-                // destroyed the world outright; with the world kept, that leaves
-                // its listener registry, its observers and — the part that
-                // actually leaks — its *strong* connected-wrapper retentions
-                // keyed on the arena that was just thrown away. Dead ids, so the
-                // injected script's listeners silently stop firing, and one
-                // pinned detached subtree per replacement forever.
-                ids.extend(state.reset_for_navigation_with(/* new_context */ false));
-            } else {
-                ids.extend(state.take_pending_net());
-            }
-        }
-        ids
     }
 
     /// Delivers every world's pending `MutationObserver` records.
@@ -8135,17 +8258,25 @@ impl Page {
         self.worlds
             .all()
             .iter()
-            .find(|w| w.state().is_some_and(|s| s.context_id.get() == context_id))
+            .find(|w| w.state().is_some_and(|s| s.context_id == context_id))
             .map(|w| w.id)
     }
 
-    /// The **top-level** frame's main world realm. Every world is a whole realm
-    /// (ADR-0033 D1); this is the one the page's own script runs in. A nested
-    /// context's default world is reached through its frame.
-    fn main_realm(&self) -> Rc<worlds::World> {
+    /// The **top-level** frame's main world, whose window the page's own script
+    /// runs in. A nested context's default world is reached through its frame.
+    ///
+    /// Never hold on to it, or to its state: the next document has another.
+    fn main_world(&self) -> Rc<worlds::World> {
         self.worlds
-            .get(oxidepage_bindings::MAIN_WORLD)
-            .expect("the main world outlives the page")
+            .get(MAIN_WORLD)
+            .expect("a page always has a main world")
+    }
+
+    /// The bindings state of [`Self::main_world`].
+    fn main_state(&self) -> Rc<WorldState> {
+        self.main_world()
+            .state()
+            .expect("a world in the table has its state")
     }
 
     /// Enters `world` and runs `f` against that world's bindings state.
@@ -8160,12 +8291,12 @@ impl Page {
         world: oxidepage_bindings::WorldId,
         f: impl FnOnce(&BindCx<'_>) -> T,
     ) -> Option<T> {
-        if world == oxidepage_bindings::MAIN_WORLD {
+        if world == MAIN_WORLD {
             // The main world takes the same latch as every other: `with_cx`
             // arms it for the duration of its scope, so a cross-world delivery
             // arriving back into main while main is live is **refused** here
             // rather than re-entering a borrowed `Context` and panicking.
-            if self.worlds.is_entered(oxidepage_bindings::MAIN_WORLD) {
+            if self.worlds.is_entered(MAIN_WORLD) {
                 return None;
             }
             return Some(self.with_cx(f));
@@ -8207,11 +8338,11 @@ impl Page {
         // where the guard has to live; `with_cx_in` checks it before delegating
         // here, and `WorldEnter::enter` checks it for a delivery from another
         // world.
-        let _entered = self.worlds.mark_entered(oxidepage_bindings::MAIN_WORLD);
-        let result = self.main_realm().realm().with_scope(|scope| {
+        let _entered = self.worlds.mark_entered(MAIN_WORLD);
+        let result = self.main_world().realm().with_scope(|scope| {
             let cx = BindCx {
                 scope,
-                state: Rc::clone(&self.state),
+                state: self.main_state(),
             };
             self.sync_named_properties(&cx);
             f(&cx)
@@ -8237,7 +8368,7 @@ impl Page {
     /// The engine surfaces an interrupt as an opaque `InternalError`, which
     /// says nothing about why the script stopped.
     fn report_script_error(&self, error: &JsError) {
-        let now = self.state.epoch_now_ms();
+        let now = self.shared.epoch_now_ms();
         if self.script_budget.tripped() {
             // The aborted script's own frames still name the function that
             // looped, which the opaque `InternalError` never did.
@@ -8258,22 +8389,36 @@ impl Page {
 
     /// Runs a GC cycle and processes wrapper finalizations (pin bookkeeping).
     pub fn collect_garbage(&self) {
-        // Every world first, then every world's finalizer queue: no value can
-        // cross a world (ADR-0033 D1), so a cross-world cycle cannot exist and
-        // per-world collection is complete rather than approximate.
-        for world in self.worlds.all() {
+        // Every runtime first, then every finalizer queue: no value can cross
+        // between runtimes (ADR-0033 D1), so a cycle through two cannot exist
+        // and collecting each on its own is complete rather than approximate.
+        for world in self.worlds.one_per_runtime() {
             world.realm().run_gc();
         }
         self.process_finalized();
     }
 
-    /// Routes each world's finalized wrappers back to **that world's** state.
+    /// Collects garbage where at least `enough` windows have ended and may be
+    /// free to go: one costs as much as a small page, and the engine, which
+    /// collects by itself when it has allocated enough, does not free them.
+    fn collect_gone_windows(&self, enough: usize) {
+        let due = |world: &worlds::World| world.realm().unexamined_realms() >= enough;
+        if self.worlds.any(due) {
+            for world in self.worlds.one_per_runtime() {
+                if due(&world) && !world.realm().has_pending_jobs() {
+                    world.realm().run_gc();
+                }
+            }
+        }
+    }
+
+    /// Routes each runtime's finalized wrappers back to **its own** worlds.
     ///
-    /// `take_finalized` is already per realm, so a slab key can only ever name
-    /// the world that minted it; handing world A's queue to world B's state
-    /// would free an unrelated object at the same key.
+    /// A slab key can only ever name an object of the runtime that minted it;
+    /// handing one's queue to a world of another would free an unrelated object
+    /// at the same key.
     fn process_finalized(&self) {
-        for world in self.worlds.all() {
+        for world in self.worlds.one_per_runtime() {
             let finalized = world.realm().take_finalized();
             if finalized.is_empty() {
                 continue;
@@ -8355,7 +8500,7 @@ impl Page {
     /// response the net stack produces, and a form post has to buffer the body
     /// regardless.
     pub fn set_file_input_files(&self, input: NodeId, paths: &[String]) -> Result<(), JsError> {
-        if !self.state.dom.borrow().is_file_input(input) {
+        if !self.shared.dom.borrow().is_file_input(input) {
             return Err(JsError::Engine(String::from(
                 "setFileInputFiles: the node is not an <input type=file>",
             )));
@@ -8388,7 +8533,12 @@ impl Page {
         // Through the `DomTree` primitive, so the one invalidation code path is
         // preserved: `:valid`/`:invalid` on a `required` file input turn on
         // whether this list is empty.
-        if !self.state.dom.borrow_mut().set_selected_files(input, files) {
+        if !self
+            .shared
+            .dom
+            .borrow_mut()
+            .set_selected_files(input, files)
+        {
             return Err(JsError::Engine(String::from(
                 "setFileInputFiles: the node is not an <input type=file>",
             )));
@@ -8470,7 +8620,7 @@ impl Page {
     /// Direct read access to the document tree.
     #[must_use]
     pub fn dom(&self) -> std::cell::Ref<'_, DomTree> {
-        self.state.dom.borrow()
+        self.shared.dom.borrow()
     }
 
     /// The document serialized back to HTML (spec `outerHTML` of the document
@@ -8478,7 +8628,7 @@ impl Page {
     /// so far, not an echo of the input file.
     #[must_use]
     pub fn document_html(&self) -> String {
-        let dom = self.state.dom.borrow();
+        let dom = self.shared.dom.borrow();
         oxidepage_dom::serialize::outer_html(&dom, dom.document())
     }
 
@@ -8486,8 +8636,8 @@ impl Page {
     /// first). Mirrors `getComputedStyle(node).getPropertyValue(property)`.
     #[must_use]
     pub fn computed_style_value(&self, node: NodeId, property: &str) -> Option<String> {
-        let mut dom = self.state.dom.borrow_mut();
-        let mut engine = self.state.style.borrow_mut();
+        let mut dom = self.shared.dom.borrow_mut();
+        let mut engine = self.shared.style.borrow_mut();
         let cv = oxidepage_style::computed_style_for(&mut engine, &mut dom, node, None)?;
         Some(oxidepage_style::serialize_property(&cv, property))
     }
@@ -8592,7 +8742,7 @@ impl Page {
         let Some(owner) = frame.owner() else {
             return; // the top-level frame's viewport is the page's
         };
-        let Some(parent) = self.frames.of_node(&self.state.dom.borrow(), owner) else {
+        let Some(parent) = self.frames.of_node(&self.shared.dom.borrow(), owner) else {
             return;
         };
         let Some(content) = parent.shared().layout.borrow().content_box(owner) else {
@@ -8638,7 +8788,7 @@ impl Page {
         self.net
             .set_accept_language(&header)
             .map_err(|error| JsError::Engine(error.to_string()))?;
-        self.state.set_navigator_languages(languages);
+        self.shared.set_navigator_languages(languages);
         // Every world caches the frozen `languages` array it handed out; each
         // must mint a fresh one or script would keep reading the old list.
         for world in self.worlds.all() {
@@ -8653,8 +8803,8 @@ impl Page {
     /// read reflows against the new size.
     pub fn set_viewport(&self, viewport: Viewport) {
         self.viewport.set(viewport);
-        self.state.style.borrow_mut().set_viewport(viewport);
-        self.state.layout.borrow_mut().set_viewport(viewport);
+        self.shared.style.borrow_mut().set_viewport(viewport);
+        self.shared.layout.borrow_mut().set_viewport(viewport);
         self.with_cx(oxidepage_bindings::reevaluate_media_queries);
     }
 
@@ -8664,14 +8814,14 @@ impl Page {
     #[must_use]
     pub fn layout_rect(&self, node: NodeId) -> Option<Rect> {
         self.flush_layout();
-        self.state.layout.borrow().border_box(node)
+        self.shared.layout.borrow().border_box(node)
     }
 
     /// A debug dump of the box tree with computed layouts (reflows first).
     #[must_use]
     pub fn dump_layout(&self) -> String {
         self.flush_layout();
-        self.state.layout.borrow().dump()
+        self.shared.layout.borrow().dump()
     }
 
     /// The topmost element at viewport coordinates `(x, y)`, per
@@ -8679,8 +8829,8 @@ impl Page {
     #[must_use]
     pub fn element_from_point(&self, x: f32, y: f32) -> Option<NodeId> {
         self.flush_layout();
-        let dom = self.state.dom.borrow();
-        self.state.layout.borrow().element_from_point(&dom, x, y)
+        let dom = self.shared.dom.borrow();
+        self.shared.layout.borrow().element_from_point(&dom, x, y)
     }
 
     /// The painted quads of `node` in viewport coordinates: one per client rect
@@ -8694,8 +8844,8 @@ impl Page {
     #[must_use]
     pub fn content_quads(&self, node: NodeId) -> Vec<[Point; 4]> {
         self.flush_layout();
-        let dom = self.state.dom.borrow();
-        self.state.layout.borrow().content_quads(&dom, node)
+        let dom = self.shared.dom.borrow();
+        self.shared.layout.borrow().content_quads(&dom, node)
     }
 
     /// Scrolls `node` into view if it is not already fully visible, aligning
@@ -8712,8 +8862,8 @@ impl Page {
     pub fn scroll_into_view_if_needed(&self, node: NodeId, rect: Option<Rect>) -> bool {
         self.flush_layout();
         let scrolled = {
-            let dom = self.state.dom.borrow();
-            let mut layout = self.state.layout.borrow_mut();
+            let dom = self.shared.dom.borrow();
+            let mut layout = self.shared.layout.borrow_mut();
             oxidepage_layout::scroll_into_view(
                 &mut layout,
                 &dom,
@@ -8724,7 +8874,7 @@ impl Page {
             )
         };
         for target in &scrolled {
-            self.state.queue_scroll_event(*target);
+            self.shared.queue_scroll_event(*target);
         }
         !scrolled.is_empty()
     }

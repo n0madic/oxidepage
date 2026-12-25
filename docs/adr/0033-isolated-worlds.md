@@ -75,6 +75,12 @@ correct by construction.
 The accepted costs are real and are listed under *Deliberate limits*: one extra
 `JSRuntime` per world, per-world resource caps, and per-world microtask queues.
 
+**Amended (2026-12-25, ADR-0054).** This holds for a driver's isolated worlds and
+for workers. The main worlds of frames that are of one origin share a runtime,
+and `crates/js` has the audited `unsafe` that nested entry takes. The barrier
+between origins is still a runtime each, so a value of another origin still fails
+`restore`.
+
 ### D2 — A world's native-stack budget is re-anchored where it is entered
 
 This is the one change D1 forces in `crates/js`, and it is a latent bug fix
@@ -106,6 +112,9 @@ outermost one for its own runtime. `RealmOptions.max_stack_size` stops being
 `None` at every call site, so the number is ours rather than QuickJS's.
 
 Pinned by `a_realm_created_deep_in_the_stack_runs_with_its_own_budget`.
+
+**Amended (2026-12-25, ADR-0054).** The budget is a runtime's. Windows that share
+one share it, and only the outermost entry anchors it.
 
 ### D3 — `PageState` splits into `PageShared` + `WorldState`, and `PageShared` holds no `JsValue`
 
@@ -183,6 +192,10 @@ Because the failure mode is a process abort rather than a test failure,
 `dropping_a_page_with_live_worlds_is_clean` and a panic-mid-dispatch case exist
 specifically for it.
 
+**Amended (2026-12-25, ADR-0054).** What is refused is a world whose *runtime* is
+on the stack under another one. Windows that share a runtime enter each other
+freely: A's listener, called from B's, called from A's, runs.
+
 ### D5 — A value created in world A reads as `null` in world B
 
 Cross-world values are impossible by construction (D1), so every `JsValue`
@@ -245,7 +258,8 @@ Listener registries are **per world**, which keeps each world's `JsValue`s
 inside it and keeps `process_finalized`'s `TAG_SLAB` purge world-local — world
 A's slab key 7 can only ever reach world A's slab, listeners and handlers.
 `EventTargetKey::Window` then unambiguously means "this world's window" and
-needs no change.
+needs no change. (**Amended:** it names its browsing context now, see ADR-0035
+D8.)
 
 **Ordering rule, and it is a documented divergence:** within a world,
 registration order (unchanged); across worlds, main world first then creation
@@ -264,6 +278,11 @@ differently depending on which world dispatched it.
 `handlers::resolve` skips the content-attribute half in a non-main world. An
 inline `onclick=` is page script and compiles once, in the main world; Chrome
 does the same.
+
+**Amended (2026-12-25, ADR-0054).** A listener at a window is kept by that
+window, and ends with it. Windows that share a runtime are one list to a dispatch:
+the listeners at a node run in the order they were added, whoever added them, and
+get one event object.
 
 ### D7 — Connected-wrapper retention becomes a log with per-world cursors
 
@@ -294,6 +313,10 @@ released — `process_finalized` purges **every** world's cache, so no world kee
 a dangling entry until its own wrapper happens to finalize. `DomTree::pin` is
 already a refcount (`pins: HashMap<NodeId, u32>`), so N worlds → N pins works
 with **no change to `crates/dom`'s pin API**.
+
+**Amended (2026-12-25, ADR-0054).** A node has one wrapper, one pin and one
+`same_object` cache for all the windows of a runtime. The hold on a wrapper with
+expandos is still a window's.
 
 ### D8 — `customElements` is absent in an isolated world (P6)
 
@@ -339,7 +362,8 @@ with a fresh global and a **new** context id. This is not an optimisation to
 skip: a `worldName` init script must run against a fresh global, and the world's
 wrapper cache, slab, listeners and object store all name the dead document.
 `reset_worlds_for_navigation()` runs before `run_init_scripts` and re-applies
-`PageShared::bindings`.
+`PageShared::bindings`. (**Amended by ADR-0053:** the main world is rebuilt at a
+commit too, and all of them only once the new document is in place.)
 
 **`Runtime.executionContextDestroyed` is not emitted.** A commit already emits
 `executionContextsCleared`, which is what both drivers act on, and stage 9 has
@@ -374,7 +398,8 @@ installs worlds without a table. It deliberately does **not** mirror the name or
 the context id: the main world's realm survives a commit and
 `reset_for_navigation` renumbers it on the live `Cell`, so a mirrored copy is
 stale from the first navigation onwards, and a lookup answering with the dead id
-is worse than no lookup at all.
+is worse than no lookup at all. (**Amended by ADR-0053:** no realm survives a
+commit, so a world's context id never changes.)
 
 `objectId`s stay page-unique via the existing monotonic counter; each store
 entry records its world, `callFunctionOn` takes the world **from the handle**

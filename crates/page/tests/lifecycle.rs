@@ -117,31 +117,36 @@ fn second_load_replaces_document_not_appends() {
     assert!(page.is_loaded());
 }
 
-/// Regression: the realm survives a navigation, so the previous document's
-/// timers must be discarded with it. A surviving `setInterval` would keep
-/// running doc-1's callback against doc-2 (browsers discard it).
+/// Regression: the previous document's timers must be discarded with it. A
+/// surviving `setInterval` would keep running doc-1's callback against doc-2
+/// (browsers discard it).
+///
+/// It reports to the console, which does not end with the document as its
+/// window does.
 #[test]
 fn navigation_cancels_the_previous_documents_timers() {
     let page = page(
         "<!DOCTYPE html><body><script>\
-           window.__ticks = 0;\
-           setInterval(function(){ window.__ticks++; }, 1);\
+           setInterval(function(){ console.log('tick'); }, 1);\
          </script></body>",
     );
+    page.settle(Duration::from_millis(50));
 
     page.load_html("<!DOCTYPE html><body>second</body>")
         .unwrap();
 
-    // Zero the counter *after* navigating, then give the loop real time to run
-    // any surviving interval.
-    page.eval_to_string("window.__ticks = 0").unwrap();
+    // What it said before the navigation does not count. Then give the loop
+    // real time to run any surviving interval.
+    assert!(!page.drain_console().is_empty(), "the interval never ran");
+    assert!(page.is_idle(), "the interval is still scheduled");
     page.settle(Duration::from_millis(50));
 
-    assert_eq!(
-        page.eval_to_string("window.__ticks").unwrap(),
-        "0",
+    assert!(
+        page.drain_console().is_empty(),
         "the previous document's interval must not fire after navigation"
     );
+    let errors = page.drain_errors();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// Regression: a pending `requestAnimationFrame` from the previous document must
@@ -152,21 +157,23 @@ fn navigation_cancels_the_previous_documents_timers() {
 fn navigation_cancels_the_previous_documents_animation_frames() {
     let page = page(
         "<!DOCTYPE html><body><script>\
-           window.__frames = 0;\
-           (function arm(){ requestAnimationFrame(function(){ window.__frames++; arm(); }); })();\
+           (function arm(){ requestAnimationFrame(function(){ console.log('frame'); arm(); }); })();\
          </script></body>",
     );
+    page.settle(Duration::from_millis(50));
 
     page.load_html("<!DOCTYPE html><body>second</body>")
         .unwrap();
-    page.eval_to_string("window.__frames = 0").unwrap();
+    assert!(!page.drain_console().is_empty(), "no frame ever ran");
+    assert!(page.is_idle(), "the frame is still scheduled");
     page.settle(Duration::from_millis(50));
 
-    assert_eq!(
-        page.eval_to_string("window.__frames").unwrap(),
-        "0",
+    assert!(
+        page.drain_console().is_empty(),
         "the previous document's animation frame must not fire after navigation"
     );
+    let errors = page.drain_errors();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// Regression: `clearTimeout` only records the id, leaving the timer in the heap
@@ -211,13 +218,13 @@ fn performance_timing_milestones_are_monotonic_and_reset_on_navigation() {
 
     // Remember the first navigationStart, navigate, and confirm the new one was
     // re-stamped (>= the old) — the timing reset on navigation.
-    page.eval_to_string("window.__firstNav = performance.timing.navigationStart")
+    let first = page
+        .eval_to_string("performance.timing.navigationStart")
         .unwrap();
-    let page = page;
     page.load_html("<!DOCTYPE html><html><head><title>t2</title></head><body>bye</body></html>")
         .unwrap();
     assert_eq!(
-        page.eval_to_string("performance.timing.navigationStart >= window.__firstNav")
+        page.eval_to_string(&format!("performance.timing.navigationStart >= {first}"))
             .unwrap(),
         "true"
     );

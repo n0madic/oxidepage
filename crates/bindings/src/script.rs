@@ -64,13 +64,8 @@ fn claim_next_inline_script(cx: &BindCx<'_>) -> Option<(NodeId, String)> {
             }
             // **This realm's own browsing context only** (ADR-0035 D4). A
             // script appended into *another* frame's document must run in that
-            // frame's realm, with that frame's `document` and under that
-            // frame's `sandbox`; entering another realm from here is not even
-            // possible (`Context::with` is a `borrow_mut`, ADR-0033 D4). So it
-            // is left queued, and the page's own drain runs it correctly —
-            // claiming it here would both run it in the wrong realm and mark it
-            // started, which is how an embedder appending a `<script>` into a
-            // frame it declared `sandbox` without `allow-scripts` got it run.
+            // frame's realm, with that frame's `document`. It is left queued,
+            // and the page's own drain runs it correctly.
             if dom.containing_document(node) != Some(cx.state.frame.document()) {
                 return false;
             }
@@ -106,7 +101,14 @@ fn claim_next_inline_script(cx: &BindCx<'_>) -> Option<(NodeId, String)> {
 /// A script executed here may itself connect more scripts; those run from the
 /// nested host-call boundary inside it, so this loop normally finds nothing
 /// left. No microtask checkpoint runs: the JS stack is not empty.
+///
+/// In a sandboxed frame without `allow-scripts` none does, though the method
+/// that connected it is of that frame's realm: its embedder may call it. The
+/// page's drain says so (ADR-0035 D11).
 pub(crate) fn run_pending_inline_scripts(cx: &BindCx<'_>) {
+    if !cx.state.frame.sandbox().scripts {
+        return;
+    }
     while let Some((node, source)) = claim_next_inline_script(cx) {
         let url = cx
             .state

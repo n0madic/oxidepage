@@ -8,16 +8,22 @@ use crate::collections::CollectionData;
 use crate::cx::BindCx;
 use crate::state::TAG_NODE;
 
-/// Spec "converting nodes into a node": strings become Text nodes; multiple
-/// items are wrapped in a DocumentFragment.
-pub(crate) fn convert_nodes(cx: &BindCx<'_>, values: &[JsValue]) -> Result<NodeId, JsThrow> {
+/// Spec "converting nodes into a node", for a method of `this`: strings become
+/// Text nodes; multiple items are wrapped in a DocumentFragment.
+pub(crate) fn convert_nodes(
+    cx: &BindCx<'_>,
+    this: NodeId,
+    values: &[JsValue],
+) -> Result<NodeId, JsThrow> {
+    let owner = cx.state.dom.borrow().node_document(this);
     let mut nodes = Vec::with_capacity(values.len());
     for value in values {
         match cx.scope.host_payload(value) {
             Some((TAG_NODE, _)) => nodes.push(cx.this_node(value)?),
             _ => {
                 let text = cx.scope.coerce_string(value).map_err(JsThrow::from)?;
-                nodes.push(cx.state.dom.borrow_mut().create_text(text.into()));
+                let mut dom = cx.state.dom.borrow_mut();
+                nodes.push(dom.create_text_in(owner, text.into()));
             }
         }
     }
@@ -25,7 +31,7 @@ pub(crate) fn convert_nodes(cx: &BindCx<'_>, values: &[JsValue]) -> Result<NodeI
         return Ok(nodes[0]);
     }
     let mut dom = cx.state.dom.borrow_mut();
-    let fragment = dom.create_document_fragment();
+    let fragment = dom.create_document_fragment_in(owner);
     for node in nodes {
         dom.append_child(fragment, node)
             .map_err(|e| cx.dom_exception(e))?;
@@ -81,7 +87,7 @@ pub(crate) fn child_element_count(cx: &BindCx<'_>, this: NodeId) -> Result<f64, 
 }
 
 pub(crate) fn prepend(cx: &BindCx<'_>, this: NodeId, nodes: Vec<JsValue>) -> Result<(), JsThrow> {
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     let mut dom = cx.state.dom.borrow_mut();
     let first = dom.node(this).first_child();
     dom.insert_before(this, node, first)
@@ -90,7 +96,7 @@ pub(crate) fn prepend(cx: &BindCx<'_>, this: NodeId, nodes: Vec<JsValue>) -> Res
 }
 
 pub(crate) fn append(cx: &BindCx<'_>, this: NodeId, nodes: Vec<JsValue>) -> Result<(), JsThrow> {
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     cx.state
         .dom
         .borrow_mut()
@@ -104,7 +110,7 @@ pub(crate) fn replace_children(
     this: NodeId,
     nodes: Vec<JsValue>,
 ) -> Result<(), JsThrow> {
-    let node = convert_nodes(cx, &nodes)?;
+    let node = convert_nodes(cx, this, &nodes)?;
     let removed: Vec<NodeId> = {
         let mut dom = cx.state.dom.borrow_mut();
         let old: Vec<NodeId> = dom.children(this).collect();

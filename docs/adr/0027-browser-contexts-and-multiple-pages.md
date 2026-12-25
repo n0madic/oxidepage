@@ -416,6 +416,8 @@ Rust instead of to a `Map`.
   writing the previous one's data. The realm outliving a navigation is what
   makes that possible at all, and it is the one place this engine has to be
   explicit about something a browser gets from replacing the global object.
+  (**Amended by ADR-0053:** the engine replaces the global object now, and a
+  handle names one origin's area for good.)
 - **`localStorage` is keyed by (context, origin); `sessionStorage` by page.**
   That is the spec's split and the useful one: two pages of a context share a
   login token, and a per-page scratchpad stays per page. A document with an

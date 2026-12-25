@@ -318,9 +318,8 @@ fn js_heap_used_sums_across_worlds() {
 
 /// The drop-order regression (ADR-0033 D4).
 ///
-/// A `Persistent` outliving its `Runtime` aborts the process inside
-/// `JS_FreeRuntime` on a non-empty `gc_obj_list` — not a test failure, a
-/// `SIGABRT`. This drops a page holding live JS in three worlds at once:
+/// A value that is still held somewhere holds its whole runtime (ADR-0053 D4),
+/// so what is counted here is runtimes. This drops a page holding live JS in three worlds at once:
 /// wrappers, expandos, a pending timer, a pending animation frame, a retained
 /// remote handle, and a registered listener.
 #[test]
@@ -355,8 +354,7 @@ fn dropping_a_page_with_live_worlds_is_clean() {
     }
     // A deferred `awaitPromise` parked in each world (ADR-0034 D1). `Page`
     // holds the promise itself, not a handle to it, so this is the one owner
-    // of a `JsValue` that lives outside `WorldState` — and a `Persistent`
-    // outliving its `Runtime` aborts the process rather than failing a test.
+    // of a `JsValue` that lives outside `WorldState`.
     //
     // A sink first: without one a token could never be answered, so
     // `defer_await` falls back to blocking and nothing would be parked to
@@ -382,7 +380,9 @@ fn dropping_a_page_with_live_worlds_is_clean() {
     // History state is page-level and must be serialized, not a live handle.
     eval_in(&page, None, "history.pushState({ a: 1 }, '', '#one')");
 
+    assert_eq!(oxidepage_js::live_runtimes(), 3);
     drop(page);
+    assert_eq!(oxidepage_js::live_runtimes(), 0);
 }
 
 /// The same teardown while unwinding: `engine`'s `catch_unwind` drops a `Page`

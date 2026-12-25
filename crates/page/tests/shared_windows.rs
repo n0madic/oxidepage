@@ -1,0 +1,599 @@
+//! Windows of one origin share a runtime (ADR-0054): what one makes the other
+//! can use as it is, and nothing passes between windows that do not.
+//!
+//! The way from one window to another here is a property of a node: the page
+//! reaches its frame's document, and a frame its embedder's.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::Duration;
+
+use oxidepage_js::{JsValue, live_realms, live_runtimes};
+use oxidepage_page::{EvaluateOptions, Page, PageOptions, ResourcePolicy, WaitUntil};
+
+fn page_of(html: &str) -> Page {
+    let page = Page::new(PageOptions {
+        policy: Some(ResourcePolicy::permissive_localhost()),
+        script_budget: Some(Duration::from_secs(2)),
+        ..PageOptions::default()
+    })
+    .unwrap();
+    page.load_html(html).unwrap();
+    page.settle(Duration::from_millis(200));
+    page
+}
+
+/// A page with one frame of its origin, `f`, whose document has a `<p>` and
+/// runs `script`. Both windows have `log`, which is one array.
+fn page_around(script: &str) -> Page {
+    page_of(&format!(
+        "<!doctype html><body><script>document.log = []; window.log = document.log;</script>\
+         <iframe id=f srcdoc=\"<p id=p></p><script>window.log = parent.document.log;\
+         {script}</script>\"></iframe>\
+         <script>window.inner = () => f.contentDocument;</script>"
+    ))
+}
+
+#[track_caller]
+fn text(page: &Page, source: &str) -> String {
+    match page.eval(source).unwrap() {
+        JsValue::String(s) => s,
+        other => format!("{other:?}"),
+    }
+}
+
+/// The answer of `source` in the page's only frame.
+#[track_caller]
+fn in_frame(page: &Page, source: &str) -> String {
+    let context = page.frame_tree()[1].context_id;
+    let result = page
+        .evaluate_in(context, source, &EvaluateOptions::default())
+        .expect("a live context")
+        .expect_done();
+    assert!(result.exception.is_none(), "{:?}", result.exception);
+    let answer = result.result.value_json.unwrap_or_default();
+    answer.trim_matches('"').to_owned()
+}
+
+#[track_caller]
+fn assert_log(page: &Page, expected: &[&str]) {
+    page.settle(Duration::from_millis(200));
+    assert_eq!(text(page, "log.join('|')"), expected.join("|"));
+}
+
+/// Answers every request with the HTML `document` makes of its path. Each
+/// server is an origin of its own.
+fn serve(document: impl Fn(&str) -> Reply + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for sock in listener.incoming() {
+            let Ok(mut sock) = sock else { return };
+            let mut head = Vec::new();
+            let mut chunk = [0u8; 2048];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match sock.read(&mut chunk) {
+                    Ok(n) if n > 0 => head.extend_from_slice(&chunk[..n]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&head).into_owned();
+            let path = head.split(' ').nth(1).unwrap_or("/");
+            let (status, headers, body) = match document(path) {
+                Reply::Html(body) => ("200 OK", "Content-Type: text/html\r\n".to_owned(), body),
+                Reply::To(url) => ("302 Found", format!("Location: {url}\r\n"), String::new()),
+            };
+            let _ = write!(
+                sock,
+                "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    origin
+}
+
+enum Reply {
+    Html(String),
+    To(String),
+}
+
+#[test]
+fn one_window_uses_what_another_made() {
+    let page = page_around(
+        "document.body.made = { list: [1, 2], f(x) { return [x === this, document.nodeName]; },
+                                error: new TypeError('theirs') };",
+    );
+    assert_eq!(live_runtimes(), 1);
+    assert_eq!(
+        text(
+            &page,
+            "const made = inner().body.made;
+             made.list.push(3); made.added = document.body;
+             let caught; try { throw made.error; } catch (e) { caught = e; }
+             [made === inner().body.made, made.list.length, made.f(made),
+              Array.isArray(made.list), made.list instanceof Array,
+              caught === made.error, caught instanceof TypeError, caught.name].join()"
+        ),
+        "true,3,true,#document,true,false,true,false,TypeError"
+    );
+    assert_eq!(
+        in_frame(
+            &page,
+            "[document.body.made.list.join(), document.body.made.added === parent.document.body,
+              document.body.made.added instanceof HTMLElement].join('|')"
+        ),
+        "1,2,3|true|false"
+    );
+}
+
+/// A node has one wrapper in the runtime, and it is of the node's own window
+/// whoever asks first.
+#[test]
+fn a_node_looks_the_same_from_every_window() {
+    let page = page_around("");
+    assert_eq!(
+        text(
+            &page,
+            "const p = inner().getElementById('p'); p.mark = 'x';
+             const made = inner().createElement('div'); made.mark = 'y'; p.append(made);
+             [p instanceof HTMLElement, made instanceof HTMLElement,
+              inner() instanceof Document, String(p),
+              Object.getPrototypeOf(p) === Object.getPrototypeOf(document.createElement('p')),
+              p.ownerDocument === inner(), made.parentNode === p].join()"
+        ),
+        "false,false,false,[object HTMLParagraphElement],false,true,true"
+    );
+    assert_eq!(
+        in_frame(
+            &page,
+            "[p.mark, p.firstChild.mark, p instanceof HTMLParagraphElement,
+              p.firstChild instanceof HTMLDivElement].join()"
+        ),
+        "x,y,true,true"
+    );
+}
+
+/// Jobs run when no script is on the stack, of either window.
+#[test]
+fn a_frame_does_not_run_the_jobs_of_the_script_that_makes_it() {
+    let page = page_around(
+        "document.body.later = (say) => { Promise.resolve().then(say); };
+         p.addEventListener('click', () => log.push('listener'));",
+    );
+    // Runs in the new window while the page's script is on the stack.
+    page.add_init_script("if (parent !== window) parent.document.log.push('init');");
+    text(
+        &page,
+        "Promise.resolve().then(() => log.push('job'));
+         inner().body.later(() => log.push('their job'));
+         document.body.append(document.createElement('iframe'));
+         inner().getElementById('p').click();
+         document.body.tabIndex = 0; document.body.focus();
+         log.push('script'); ''",
+    );
+    assert_log(&page, &["init", "listener", "script", "job", "their job"]);
+}
+
+#[test]
+fn listeners_of_two_windows_are_one_list() {
+    let page = page_around(
+        "p.addEventListener('x', document.body.first = () => log.push('theirs'));
+         p.addEventListener('x', (e) => { p.last = e; log.push('second'); });",
+    );
+    text(
+        &page,
+        "const p = inner().getElementById('p');
+         const mine = (e) => { log.push('mine ' + (e.target === p) + (e === p.last)); };
+         p.addEventListener('x', mine);
+         p.addEventListener('x', mine);
+         p.addEventListener('x', inner().body.first);
+         p.dispatchEvent(new Event('x'));
+         p.removeEventListener('x', inner().body.first);
+         p.removeEventListener('x', mine);
+         p.dispatchEvent(new Event('x')); ''",
+    );
+    // Once each, though both windows added `first`; and either takes away what
+    // the other added.
+    assert_log(&page, &["theirs", "second", "mine truetrue", "second"]);
+}
+
+#[test]
+fn an_observer_of_one_window_watches_a_node_of_another() {
+    let page = page_around("");
+    text(
+        &page,
+        "new MutationObserver((records) => {
+             log.push(records.map((r) => r.attributeName + ' ' + (r.target === inner().body)).join());
+         }).observe(inner().body, { attributes: true });
+         inner().body.id = 'one'; Promise.resolve().then(() => log.push('job')); ''",
+    );
+    assert_log(&page, &["id true", "job"]);
+    in_frame(
+        &page,
+        "document.body.title = 'two'; Promise.resolve().then(() => log.push('job')); 0",
+    );
+    assert_log(&page, &["id true", "job", "title true", "job"]);
+}
+
+/// A name is defined in one window, for the elements of its document.
+#[test]
+fn custom_elements_are_of_the_window_of_their_document() {
+    let page = page_around(
+        "customElements.define('x-a', class extends HTMLElement {
+             constructor() { super(); log.push('theirs ' + (this.ownerDocument === document)); }
+             connectedCallback() { log.push('connected ' + (window.parent !== window)); }
+             disconnectedCallback() { log.push('disconnected'); } });",
+    );
+    text(
+        &page,
+        "customElements.define('x-a', class extends HTMLElement {
+             constructor() { super(); log.push('mine'); } });
+         inner().body.append(inner().createElement('x-a'));
+         inner().querySelector('x-a').remove();
+         document.createElement('x-a');
+         inner().body.innerHTML = '<x-a></x-a>'; ''",
+    );
+    assert_log(
+        &page,
+        &[
+            "theirs true",
+            "connected true",
+            "disconnected",
+            "mine",
+            "theirs true",
+            "connected true",
+        ],
+    );
+}
+
+/// Two windows may give one name two meanings, and an element keeps the one it
+/// was made with wherever it goes.
+#[test]
+fn an_element_stays_what_the_window_that_made_it_says_it_is() {
+    let define = |whose: &str| {
+        format!(
+            "customElements.define('x-b', class extends HTMLElement {{
+                 static observedAttributes = ['a'];
+                 constructor() {{ super(); log.push('{whose} made'); }}
+                 connectedCallback() {{ log.push('{whose} in'); }}
+                 disconnectedCallback() {{ log.push('{whose} out'); }}
+                 attributeChangedCallback() {{ log.push('{whose} changed'); }} }});"
+        )
+    };
+    let page = page_around("p.innerHTML = '<x-b></x-b>';");
+    text(
+        &page,
+        "document.body.append(document.createElement('x-b')); ''",
+    );
+    assert_log(&page, &[]);
+    assert_eq!(
+        text(
+            &page,
+            "String(inner().querySelector('x-b').matches(':defined'))"
+        ),
+        "false"
+    );
+    // What is in a window's document already is upgraded when it says so, and
+    // what is in another's is not.
+    in_frame(&page, &define("theirs"));
+    assert_log(&page, &["theirs made", "theirs in"]);
+    text(&page, &format!("log.length = 0; {} ''", define("mine")));
+    assert_log(&page, &["mine made", "mine in"]);
+    // Off to the other document, and back.
+    text(
+        &page,
+        "log.length = 0; const x = document.querySelector('x-b'); inner().body.append(x);
+         x.setAttribute('a', ''); x.remove(); document.body.append(x); ''",
+    );
+    assert_log(
+        &page,
+        &["mine out", "mine in", "mine changed", "mine out", "mine in"],
+    );
+    // And no longer once the window that made it is gone.
+    text(
+        &page,
+        "log.length = 0; const y = inner().querySelector('x-b'); f.remove(); ''",
+    );
+    page.settle(Duration::from_millis(100));
+    text(&page, "document.body.append(y); y.remove(); ''");
+    assert_log(&page, &[]);
+}
+
+#[test]
+fn a_signal_reaches_the_other_window() {
+    let origin = serve(|path| {
+        if path == "/slow" {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        Reply::Html(match path {
+            "/" => "<body><script>document.log = []; window.log = document.log;</script>\
+                    <iframe id=f src=/frame></iframe>"
+                .to_owned(),
+            _ => "<body><script>window.log = parent.document.log;\
+                  document.body.get = (signal) => fetch('/slow', { signal })\
+                      .catch((e) => log.push(e.name));\
+                  document.body.on = (target, signal) => \
+                      target.addEventListener('x', () => log.push('heard'), { signal });</script>"
+                .to_owned(),
+        })
+    });
+    let page = page_of("");
+    page.navigate(&format!("{origin}/"), WaitUntil::Load)
+        .unwrap();
+    text(
+        &page,
+        "const { get, on } = f.contentDocument.body;
+         const cancel = new AbortController();
+         cancel.signal.addEventListener('abort', () => log.push('aborted'));
+         get(cancel.signal); on(document, cancel.signal);
+         document.dispatchEvent(new Event('x')); cancel.abort();
+         document.dispatchEvent(new Event('x')); ''",
+    );
+    assert_log(&page, &["heard", "aborted", "AbortError"]);
+}
+
+/// Two windows calling each other share the stack and the time of one task.
+#[test]
+fn calls_between_windows_are_bounded_as_calls_in_one() {
+    let page = page_around(
+        "document.body.down = (up) => up(document.body.down); document.body.spin = () => { for (;;); };",
+    );
+    assert_eq!(
+        text(
+            &page,
+            "const up = (down) => down(up);
+             try { up(inner().body.down); 'returned'; } catch (e) { e.message; }"
+        ),
+        "Maximum call stack size exceeded"
+    );
+    assert!(page.eval("inner().body.spin()").is_err(), "interrupted");
+    assert_eq!(text(&page, "inner().body.nodeName"), "BODY");
+}
+
+/// What each kind of frame shares with the page that embeds it.
+#[test]
+fn only_an_origin_of_its_own_gives_a_frame_a_runtime_of_its_own() {
+    let other = serve(|_| Reply::Html("<body>".to_owned()));
+    let own = serve(|_| Reply::Html("<body>".to_owned()));
+    for (frame, runtimes) in [
+        ("<iframe></iframe>".to_owned(), 1),
+        ("<iframe srcdoc='<p>x'></iframe>".to_owned(), 1),
+        ("<iframe src=/same></iframe>".to_owned(), 1),
+        (
+            "<iframe sandbox=allow-same-origin src=/same></iframe>".to_owned(),
+            1,
+        ),
+        ("<iframe sandbox src=/same></iframe>".to_owned(), 2),
+        (
+            "<iframe sandbox=allow-scripts srcdoc='<p>x'></iframe>".to_owned(),
+            2,
+        ),
+        ("<iframe src='data:text/html,x'></iframe>".to_owned(), 2),
+        (
+            "<iframe src='data:text/html,x'></iframe><iframe src='data:text/html,x'></iframe>"
+                .to_owned(),
+            3,
+        ),
+        (format!("<iframe src='{other}/a'></iframe>"), 2),
+        // Of one origin with each other, though not with the page.
+        (
+            format!("<iframe src='{other}/a'></iframe><iframe src='{other}/b'></iframe>"),
+            2,
+        ),
+    ] {
+        let page = page_of("");
+        page.navigate(&format!("{own}/"), WaitUntil::Load).unwrap();
+        text(&page, &format!("document.body.innerHTML = `{frame}`; ''"));
+        page.settle(Duration::from_millis(200));
+        assert_eq!(live_runtimes(), runtimes, "{frame}");
+    }
+}
+
+/// A `blob:` document has the origin of whoever made the blob, and a `sandbox`
+/// attribute counts from the next load on.
+#[test]
+fn where_a_frames_document_came_from_decides_too() {
+    let other = serve(|_| {
+        Reply::Html(
+            "<script>const b = new Blob(['<p>theirs'], { type: 'text/html' });
+             parent.postMessage(URL.createObjectURL(b), '*');</script>"
+                .to_owned(),
+        )
+    });
+    let own = serve(|_| Reply::Html("<body>".to_owned()));
+    let page = page_of("");
+    page.navigate(&format!("{own}/"), WaitUntil::Load).unwrap();
+    let run = |source: &str| {
+        text(&page, &format!("{source}; ''"));
+        page.settle(Duration::from_millis(200));
+    };
+    run(&format!(
+        "onmessage = (e) => {{ window.theirs = e.data; }};\
+         document.body.innerHTML = `<iframe id=f></iframe><iframe src='{other}/'></iframe>`"
+    ));
+    assert_eq!(live_runtimes(), 2);
+    let reached = "String(f.contentDocument && f.contentDocument.body.textContent)";
+    run("f.src = URL.createObjectURL(new Blob(['<p>ours'], { type: 'text/html' }))");
+    assert_eq!(text(&page, reached), "ours");
+    assert_eq!(live_runtimes(), 2);
+    run("window.kept = f.contentWindow; f.src = theirs");
+    assert_eq!(text(&page, "theirs.slice(5)").find(&other), Some(0));
+    assert_eq!(text(&page, reached), "null");
+
+    run("f.src = '/again'");
+    run("f.contentDocument.body.textContent = 'reached'; f.sandbox = ''");
+    assert_eq!(text(&page, reached), "reached");
+    run("f.src = '/sandboxed'");
+    assert_eq!(text(&page, reached), "null");
+    assert_eq!(live_runtimes(), 3);
+}
+
+/// The origin that counts is the one the document turned out to have.
+#[test]
+fn a_redirect_decides_whose_window_a_frame_gets() {
+    let elsewhere = serve(|_| Reply::Html("<body>".to_owned()));
+    let away = format!("{elsewhere}/landed");
+    let own = serve(move |path| match path {
+        "/away" => Reply::To(away.clone()),
+        _ => Reply::Html("<body>".to_owned()),
+    });
+    let home = format!("{own}/landed");
+    let back = serve(move |_| Reply::To(home.clone()));
+    let page = page_of("");
+    page.navigate(&format!("{own}/"), WaitUntil::Load).unwrap();
+    for (src, reach) in [(format!("{own}/away"), 2), (format!("{back}/"), 1)] {
+        text(
+            &page,
+            &format!("document.body.innerHTML = `<iframe src='{src}'></iframe>`; ''"),
+        );
+        page.settle(Duration::from_millis(200));
+        assert_eq!(live_runtimes(), reach, "{src}");
+        assert_eq!(
+            text(
+                &page,
+                "String(document.querySelector('iframe').contentDocument === null)"
+            ),
+            (reach == 2).to_string(),
+            "{src}"
+        );
+    }
+}
+
+/// The location of a frame moves the frame. The address is relative to the
+/// document whose script gives it, and that one is the referrer.
+#[test]
+fn whose_script_moves_a_frame_says_where_from() {
+    let origin = serve(|path| {
+        Reply::Html(match path {
+            "/a/page" => "<body><iframe id=f src=/b/frame></iframe>".to_owned(),
+            _ => "<body><script>var from = document.referrer;</script>".to_owned(),
+        })
+    });
+    let page = page_of("");
+    page.navigate(&format!("{origin}/a/page"), WaitUntil::Load)
+        .unwrap();
+    text(&page, "window.w = f.contentWindow; ''");
+    assert_eq!(
+        text(
+            &page,
+            "[w.location === w.document.location, w.location === location,\
+              w.location instanceof w.Location, w.location.pathname, location.pathname].join()"
+        ),
+        "true,false,true,/b/frame,/a/page"
+    );
+    // What the element itself loads is referred to by its document.
+    let referrers = "const g = document.body.appendChild(document.createElement('iframe'));\
+                     [f.contentDocument, g.contentDocument].map((d) => d.referrer).join()";
+    let own = format!("{origin}/a/page");
+    assert_eq!(text(&page, referrers), format!("{own},{own}"));
+    for (step, moved) in [
+        ("w.location = 'one'", "/a/one from /a/page"),
+        ("w.location.href = 'two'", "/a/two from /a/page"),
+        ("w.location.assign('three')", "/a/three from /a/page"),
+        ("w.location.search = '?q'", "/a/three?q from /a/page"),
+        ("w.eval(`location = '/b/four'`)", "/b/four from /a/three?q"),
+        ("w.eval(`location.replace('five')`)", "/b/five from /b/four"),
+        ("w.location.reload()", "/b/five from /a/page"),
+    ] {
+        text(&page, &format!("{step}; ''"));
+        page.settle(Duration::from_millis(200));
+        assert_eq!(
+            text(
+                &page,
+                "`${w.location.pathname}${w.location.search} from ${w.from.replace(origin, '')}`"
+            ),
+            moved,
+            "{step}"
+        );
+    }
+    assert_eq!(text(&page, "location.pathname"), "/a/page");
+}
+
+/// What the page kept of a frame's window outlives the window, and nothing of
+/// the next one can be reached through it.
+#[test]
+fn objects_of_a_window_that_moved_on_still_work() {
+    let elsewhere = serve(|_| Reply::Html("<body><p id=secret>theirs".to_owned()));
+    let own = serve(|path| {
+        Reply::Html(match path {
+            "/frame" => "<body><script>
+                 let n = 0;
+                 document.body.kept = {
+                     count: () => ++n, blob: new Blob(['data']), url: new URL('http://a.example/x'),
+                     node: document.createElement('b'), document, body: document.body,
+                     find: () => document.getElementById('secret'),
+                     event: new CustomEvent('x', { detail: 1 }), map: new Map([[1, 2]]),
+                 };</script>"
+                .to_owned(),
+            _ => "<body><iframe id=f src=/frame></iframe>".to_owned(),
+        })
+    });
+    let page = page_of("");
+    page.navigate(&format!("{own}/"), WaitUntil::Load).unwrap();
+    assert_eq!((live_runtimes(), live_realms()), (1, 2));
+    text(
+        &page,
+        "window.kept = f.contentDocument.body.kept; kept.count(); ''",
+    );
+    text(&page, &format!("f.src = '{elsewhere}/'; ''"));
+    page.settle(Duration::from_millis(200));
+    assert_eq!((live_runtimes(), live_realms()), (2, 3));
+    assert_eq!(
+        text(
+            &page,
+            "const said = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+             [kept.count(), kept.blob.size, kept.url.host, kept.map.get(1), kept.event.type,
+              said(() => kept.find()), f.contentDocument].join()"
+        ),
+        "2,4,a.example,2,x,null,"
+    );
+    // Its last reference gone, so is the window.
+    text(&page, "kept = null; ''");
+    page.collect_garbage();
+    page.collect_garbage();
+    assert_eq!((live_runtimes(), live_realms()), (2, 2));
+}
+
+/// Frames come and go, each leaving behind the cycles that pages leave: they
+/// pass through Rust, where the collector cannot see them.
+#[test]
+fn frames_that_come_and_go_leave_nothing() {
+    let page = page_around("");
+    let one_more = "{
+        const g = document.createElement('iframe'); document.body.append(g);
+        const d = g.contentDocument, b = d.body;
+        const s = d.createElement('script');
+        s.textContent = `
+            const x = new XMLHttpRequest(); x.onload = () => x;
+            document.body.addEventListener('click', () => document.body);
+            const o = new MutationObserver(() => o); o.observe(document, { subtree: true, childList: true });
+            const r = new ResizeObserver(() => r); r.observe(document.body);
+            const m = matchMedia('print'); m.onchange = () => m;
+            const a = new AbortController(); a.signal.onabort = () => a;
+            const t = new EventTarget(); t.addEventListener('x', () => t);
+            setInterval(() => x, 1e6); document.body.kept = { x, o, r, m, a, t };
+            window.onresize = () => window;`;
+        b.append(s);
+        b.addEventListener('x', () => b); document.addEventListener('y', () => b, { once: true });
+        document.dispatchEvent(new Event('y'));
+        g.remove(); } ''";
+    for _ in 0..20 {
+        text(&page, one_more);
+        page.settle(Duration::from_millis(20));
+    }
+    assert_eq!((live_runtimes(), live_realms()), (1, 2));
+    page.collect_garbage();
+    let before = page.js_heap_used();
+    for _ in 0..100 {
+        text(&page, one_more);
+        page.settle(Duration::from_millis(20));
+    }
+    page.collect_garbage();
+    let after = page.js_heap_used();
+    assert_eq!((live_runtimes(), live_realms()), (1, 2));
+    assert!(
+        after < before + before / 10,
+        "{before} bytes became {after}"
+    );
+}

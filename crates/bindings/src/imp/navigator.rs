@@ -135,6 +135,9 @@ pub(crate) fn send_beacon(
     url: String,
     data: JsValue,
 ) -> Result<bool, JsThrow> {
+    if cx.window_is_gone() {
+        return Ok(false);
+    }
     let base = cx.state.dom.borrow().base_url_of(cx.state.frame.document());
     let url = url::Url::parse(&base)
         .and_then(|base| base.join(&url))

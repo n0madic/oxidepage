@@ -5,10 +5,14 @@
 //! `fetch()`/XHR round-trip; and a `Set-Cookie` from a load reaches
 //! `document.cookie`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use oxidepage_page::{NavigatorProfile, Page, PageOptions, ResourcePolicy, WaitUntil};
+use oxidepage_page::{
+    NavigatorProfile, NetworkEvent, Page, PageOptions, PageRecord, ResourcePolicy, WaitUntil,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -1119,8 +1123,7 @@ fn fetch_init_headers_are_validated_before_a_request_is_made() {
 }
 
 /// Regression: a script-initiated `fetch` that is still in flight when the page
-/// navigates must be abandoned. The realm survives the navigation, so otherwise
-/// the old document's `.then()` would run against the new document.
+/// navigates must be abandoned: the old document's `.then()` must never run.
 #[test]
 fn navigation_abandons_a_scripts_in_flight_fetch() {
     let port = spawn_server();
@@ -1131,10 +1134,25 @@ fn navigation_abandons_a_scripts_in_flight_fetch() {
     )
     .unwrap();
 
-    page.eval_to_string(
-        "window.__fetched = 0; fetch('/slow').then(function(){ window.__fetched = 1; }); 'ok'",
-    )
-    .unwrap();
+    let log = Rc::<RefCell<Vec<String>>>::default();
+    let sink = Rc::clone(&log);
+    page.set_event_sink(Some(Rc::new(move |record| {
+        sink.borrow_mut().push(match record {
+            PageRecord::Console(message) => message.message,
+            PageRecord::Error(error) => error.message,
+            PageRecord::Network {
+                event: NetworkEvent::Failed { error, .. },
+                ..
+            } => format!("failed: {error}"),
+            PageRecord::Network {
+                event: NetworkEvent::Finished { .. },
+                ..
+            } => "finished".to_owned(),
+            _ => return,
+        });
+    })));
+    page.eval_to_string("fetch('/slow').then(function(){ console.log('fetched'); }); 'ok'")
+        .unwrap();
 
     // Navigate while `/slow` is still being served.
     page.load_html("<!DOCTYPE html><body>second</body>")
@@ -1145,11 +1163,8 @@ fn navigation_abandons_a_scripts_in_flight_fetch() {
     std::thread::sleep(Duration::from_millis(400));
     page.run_until_stalled();
 
-    assert_eq!(
-        page.eval_to_string("window.__fetched").unwrap(),
-        "0",
-        "the previous document's fetch must not resolve into the new one"
-    );
+    // The request is over, not merely unheard.
+    assert_eq!(*log.borrow(), ["failed: net::ERR_ABORTED"]);
 }
 
 #[test]

@@ -181,7 +181,7 @@ pub fn install_worker<R: JsRealm>(
         navigator,
         ScreenData::from_viewport(viewport),
     );
-    let state = Rc::new(WorldState::new_worker(frame, MAIN_WORLD, scope));
+    let state = WorldState::new_worker(frame, MAIN_WORLD, scope);
     crate::install_realm(realm, state, |cx| {
         crate::generated::register_interfaces(cx, GlobalKind::Worker)?;
         cx.install_value_iterator(&cx.interface_proto("FileList")?)?;
@@ -224,7 +224,7 @@ pub fn deliver_worker_error(cx: &BindCx<'_>, worker: WorkerId, error: &ScriptErr
         return false;
     };
     // The exception stayed in the worker's runtime, so there is none to show.
-    [target, EventTargetKey::Window].into_iter().any(|target| {
+    [target, cx.window_key()].into_iter().any(|target| {
         let event = fire_error(cx, target, error, JsValue::Null);
         // Nothing of the page's is on the stack, so what a listener left to a
         // promise runs before anyone asks whether the event was handled.
@@ -259,7 +259,7 @@ fn event_target(cx: &BindCx<'_>, worker: WorkerId) -> Option<EventTargetKey> {
 
 /// Fires `message` at the worker's global object for something the page posted.
 pub fn deliver_to_worker(cx: &BindCx<'_>, data: &Arc<SerializedValue>) {
-    events::fire_message(cx, EventTargetKey::Window, data, String::new(), None);
+    events::fire_message(cx, cx.window_key(), data, String::new(), None);
 }
 
 /// HTML's "report an exception" for a global object: an `error` event there
@@ -280,7 +280,7 @@ pub fn report_exception(cx: &BindCx<'_>, kind: ScriptErrorKind, error: &JsError)
             } => value.clone(),
             _ => JsValue::Undefined,
         };
-        let event = fire_error(cx, EventTargetKey::Window, &report, value);
+        let event = fire_error(cx, cx.window_key(), &report, value);
         cx.state.reporting_exception.set(false);
         if event.borrow().canceled {
             return;

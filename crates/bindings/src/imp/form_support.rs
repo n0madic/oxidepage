@@ -59,7 +59,7 @@ pub(crate) fn form_action(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThr
         let dom = cx.state.dom.borrow();
         let doc = dom
             .containing_document(this)
-            .unwrap_or_else(|| dom.document());
+            .unwrap_or_else(|| cx.state.frame.document());
         return Ok(dom.document_url_of(doc).to_owned());
     }
     Ok(super::reflect::reflect_url(cx, this, "formaction"))

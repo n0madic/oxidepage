@@ -8,8 +8,8 @@
     "use strict";
 
     const {
-        native, global, scriptedInterfaces, viewCtors, errorCtorByName, isDomException, DOMException,
-        MapCtor, mapGet, mapSet, mapHas, mapForEach, SetCtor, setAdd, setHas, setForEach,
+        native, global, isScriptedInterface, viewCtors, errorCtorByName, isDomException, DOMException,
+        MapCtor, mapGet, mapSet, mapHas, mapForEach, SetCtor, setAdd, setForEach,
         ObjectCtor, ObjectProto, ArrayProto, getPrototypeOf, objectKeys, defineProp,
         getOwnPropDesc, hasOwn, arrayIsArray, arrayFrom, jsonStringify, jsonParse,
         DateCtor, dateGetTime, RegExpCtor, reSourceGet, reFlagsGet, ErrorCtor, errorStackGet,
@@ -238,7 +238,7 @@
                 // An instance of a class of the page's own is ordinary data: its
                 // own properties travel, its prototype does not.
                 for (let p = proto; p !== null; p = getPrototypeOf(p)) {
-                    if (setHas.call(scriptedInterfaces, p)) throw cloneError("This object");
+                    if (isScriptedInterface(p)) throw cloneError("This object");
                 }
                 const keys = objectKeys(value);
                 return openPlain(s, value, keys, keys.length, {});

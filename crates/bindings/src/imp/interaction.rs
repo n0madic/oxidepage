@@ -16,6 +16,7 @@ use oxidepage_js::JsThrow;
 
 use crate::cx::BindCx;
 use crate::events::{EventData, EventTargetKey, dispatch_event};
+use crate::origin::DocumentOrigin;
 use crate::state::PendingNavigation;
 use crate::window_open::OpenWindowRequest;
 
@@ -415,6 +416,9 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     if resolved.is_empty() {
         return;
     }
+    // Following a link is the business of the document it is in, whoever
+    // clicked it.
+    let frame = cx.frame_for(node);
     // `<a download>` makes the response a download regardless of what the
     // server said, which is HTML's rule and Chrome's behaviour (ADR-0032 D13).
     //
@@ -431,8 +435,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     // the link navigates, so a page cannot use the attribute to make another
     // site's response land on disk under a filename of its choosing.
     let download = download.filter(|_| {
-        let current = cx.state.dom.borrow().document_url().to_owned();
-        if crate::imp::history::same_origin(&resolved, &current) {
+        if DocumentOrigin::of_url(&resolved) == frame.document_origin() {
             return true;
         }
         cx.warn(&format!(
@@ -446,10 +449,9 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     // `javascript:void 0` and every `javascript:doSomething()` handler return
     // undefined and must leave the page alone.
     if let Some(encoded) = resolved.strip_prefix("javascript:") {
-        cx.state
-            .request_navigation(PendingNavigation::JavaScriptUrl {
-                source: percent_decode(encoded),
-            });
+        frame.request_navigation(PendingNavigation::JavaScriptUrl {
+            source: percent_decode(encoded),
+        });
         return;
     }
     // `_self`, `_parent`, `_top` and a name all resolve to a real browsing
@@ -458,7 +460,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     //
     // The initiator is the document the link is in, which for `target="side"`
     // is not the context the navigation is queued on.
-    let mut initiator = cx.state.frame.initiator();
+    let mut initiator = frame.initiator();
     let is_noreferrer = |token: &str| token.eq_ignore_ascii_case("noreferrer");
     if rel.is_some_and(|rel| rel.split_ascii_whitespace().any(is_noreferrer)) {
         initiator = initiator.without_referrer();
@@ -472,7 +474,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
         initiator: Some(initiator.clone()),
     };
     let target = target.unwrap_or_default();
-    if let Some(context) = crate::window_open::resolve_target(&cx.state.frame, &target) {
+    if let Some(context) = crate::window_open::resolve_target(&frame, &target) {
         context.request_navigation(navigate);
         return;
     }
@@ -487,7 +489,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
         cx.warn(&format!(
             "link activation: target=`{target}` names no browsing context; navigating in place"
         ));
-        cx.state.request_navigation(navigate);
+        frame.request_navigation(navigate);
         return;
     }
     // `_blank` genuinely asks for a fresh one — same hook, same plain-data
@@ -502,7 +504,7 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
     });
     if opened.is_none() {
         cx.warn("link activation: target=`_blank` could not open a page; navigating in place");
-        cx.state.request_navigation(navigate);
+        frame.request_navigation(navigate);
     }
 }
 
@@ -611,7 +613,7 @@ fn fire_focus(
     // stores no wrapper — see `MouseFields::related`.
     let related = related.map(|id| crate::events::PinnedNode::new(&cx.state.dom, id));
     let mut payload = crate::events::UiPayload::new(crate::events::UiKind::Focus { related });
-    payload.has_view = true;
+    payload.view = Some(cx.frame_for(target).frame());
     data.ui = Some(Box::new(payload));
     let data = cx.new_event_data("FocusEvent", data);
     crate::events::dispatch_event(cx, crate::events::EventTargetKey::Node(target), &data)?;

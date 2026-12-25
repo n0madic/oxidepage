@@ -63,48 +63,8 @@ pub(crate) fn content_window(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, J
         return Ok(JsValue::Null);
     };
     match cx.state.frame.global.frame_of_document(document) {
-        Some(state) if cx.live_frame(state.frame()).is_some() => cx.new_frame_proxy(state.frame()),
+        Some(state) if cx.live_frame(state.frame()).is_some() => cx.window_to_js(state.frame()),
         _ => Ok(JsValue::Null),
-    }
-}
-
-/// Whether two document URLs share an origin, compared as
-/// `(scheme, host, port)`.
-///
-/// Deliberately not `Url::origin()`: that yields an *opaque* origin for
-/// `file:`, so two files of the same directory would read as cross-origin and
-/// a `file://` page could not reach its own frames — the same reason
-/// `pushState` compares by parts (ADR-0022 §4).
-///
-/// `about:blank` and `srcdoc` frames inherit the embedder's origin at load, so
-/// by the time this runs their URL is already the right one to compare.
-pub(crate) fn same_origin(a: &str, b: &str) -> bool {
-    match (parse_for_origin(a), parse_for_origin(b)) {
-        (Some(a), Some(b)) => urls_share_an_origin(&a, &b),
-        _ => a == b,
-    }
-}
-
-/// The comparison itself, for two URLs taken at face value.
-///
-/// A URL with no host names no origin, so two of them agreeing on having none
-/// is not agreement (ADR-0047): each `data:` document has an origin of its own.
-/// It shares it only with a document that inherited it, and that one has its
-/// URL as well — the fragment aside, which either may have changed since.
-/// `file:` is the exception this engine makes on purpose.
-pub(crate) fn urls_share_an_origin(a: &url::Url, b: &url::Url) -> bool {
-    use url::Position::{AfterQuery, BeforeScheme};
-    if a.scheme() != b.scheme() {
-        return false;
-    }
-    match (a.host_str(), b.host_str()) {
-        (Some(ours), Some(theirs)) => {
-            ours == theirs && a.port_or_known_default() == b.port_or_known_default()
-        }
-        (None, None) => {
-            a.scheme() == "file" || a[BeforeScheme..AfterQuery] == b[BeforeScheme..AfterQuery]
-        }
-        _ => false,
     }
 }
 

@@ -193,6 +193,10 @@ ones" are answered per frame rather than by comparing against a constant.
 Leaving the constant to mean both is the kind of thing that reads fine and
 installs `customElements` in exactly one frame.
 
+**Amended (2026-12-25, ADR-0054).** A frame's main world has a runtime of its own
+only when no window of its origin is live. The heap limit and the stack budget
+are then one for all the windows that share it.
+
 ### D4 — Cross-frame DOM is real; cross-frame JS object graphs are not
 
 The shared arena makes `iframe.contentDocument` a real Document the parent realm
@@ -264,10 +268,22 @@ it is stated as a limit rather than approximated silently. Delivery is a
 **task**, never a synchronous entry into the other realm, or a two-frame
 ping-pong would ride the native stack until `MAX_WORLD_DEPTH` caught it.
 
+**Amended (2026-12-25, ADR-0053).** A message is for the window its target had
+when it was sent. It is dropped if that context has another document by the time
+it would be delivered.
+
 **Amended (2026-12-25, ADR-0049).** The JSON subset is gone: `postMessage` and
 `history.state` carry a full structured clone, and an `ArrayBuffer` can be
 transferred. Serializing in one realm and deserializing in the other, and
 delivery as a task, are unchanged.
+
+**Amended (2026-12-25, ADR-0054). The fork is reopened, and the other branch
+taken.** Windows of one origin share a `Runtime`, with the `unsafe` in
+`crates/js` that this section declined. `contentWindow` forwards to the frame's
+window, its globals included; an object has the prototypes of the window that
+made it, and a node those of the window of its document. What decided it is that
+real pages depend on it, and that proxies between runtimes, the only other way,
+can neither call back nor free a cycle. Between origins all of the above stands.
 
 ### D5 — A frame load is a task source, and teardown is a checklist
 
@@ -402,6 +418,18 @@ An event's propagation path ends at its own frame's `Window`, per spec;
 `Window(FrameId)`; the listener registry turned out to be per *world*, and a
 frame has its own worlds, so entering the target's world already disambiguates.
 The frame in the key would have been ceremony.
+
+**Amended (2026-12-25): it is `Window(FrameId)` after all.** Entering the
+target's world does not disambiguate when the dispatch starts in another one.
+`contentDocument` hands a page the nodes of its frame, and an event at such a
+node went to the worlds of whoever dispatched it: a page clicking a button in
+its frame reached none of the frame's listeners and ended at the page's own
+window, and a listener the page had put on that button never heard the frame's
+clicks. An event is now offered to the worlds of its *target's* document, then to
+those of other contexts that listen for its type. The path ends at the window of
+the target's document. A link followed or a form submitted that way navigates the
+frame it is in. A content attribute (`onclick="…"`) is compiled and run in the
+window of its element's document only.
 
 Input is the other half, and it has a second step that is easy to miss: finding
 the right node is not enough. A hit that crossed into a frame must be
@@ -610,8 +638,9 @@ driver suite exercises it, which is exactly why it is written down.
   replace-only (D10).
 - **No scrollbars in frames**, as nowhere else (design §12). A frame's overflow
   scrolls through the same clamped offsets the document does.
-- **Events do not cross a document boundary** (D8), so a listener on the parent
-  sees nothing a child dispatches. `postMessage` is the crossing that exists.
+- **Events do not cross a document boundary** (D8): what happens in a frame does
+  not bubble to its `<iframe>`. A page that wants it listens at the frame's
+  nodes, or gets a `postMessage`.
 - **An `about:blank` or `srcdoc` frame reports its embedder's URL** as its
   `location.href` / `document.URL`, where a browser says `about:blank` and
   `about:srcdoc`. Origin inheritance and base-URL inheritance are both spelled

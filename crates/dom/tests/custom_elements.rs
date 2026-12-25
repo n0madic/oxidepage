@@ -50,7 +50,7 @@ fn plain_element_is_uncustomized() {
 #[test]
 fn define_before_create_enqueues_upgrade_on_create() {
     let mut tree = DomTree::new();
-    tree.define_custom_element("x-foo".to_owned());
+    tree.define_custom_element(tree.document(), "x-foo".to_owned());
     let el = tree.create_element(ce_name("x-foo"), vec![]);
     let reactions = tree.take_custom_element_reactions();
     assert_eq!(reactions, vec![CustomElementReaction::Upgrade(el)]);
@@ -64,7 +64,7 @@ fn late_define_upgrades_existing_element() {
     // Nothing queued yet — no definition.
     assert!(tree.take_custom_element_reactions().is_empty());
 
-    tree.define_custom_element("x-foo".to_owned());
+    tree.define_custom_element(tree.document(), "x-foo".to_owned());
     let reactions = tree.take_custom_element_reactions();
     assert_eq!(reactions, vec![CustomElementReaction::Upgrade(foo)]);
 }
@@ -73,7 +73,7 @@ fn late_define_upgrades_existing_element() {
 fn connect_undefined_defined_enqueues_upgrade() {
     let mut tree = parse("<body></body>");
     let body = body(&tree);
-    tree.define_custom_element("x-foo".to_owned());
+    tree.define_custom_element(tree.document(), "x-foo".to_owned());
     let foo = tree.create_element(ce_name("x-foo"), vec![]);
     // create enqueued an Upgrade already; drain it.
     let _ = tree.take_custom_element_reactions();
@@ -143,9 +143,9 @@ fn attribute_change_only_for_custom_state() {
 #[test]
 fn clear_custom_elements_resets() {
     let mut tree = DomTree::new();
-    tree.define_custom_element("x-foo".to_owned());
-    assert!(tree.is_custom_element_defined("x-foo"));
+    tree.define_custom_element(tree.document(), "x-foo".to_owned());
+    assert!(tree.is_custom_element_defined(tree.document(), "x-foo"));
     tree.clear_custom_elements();
-    assert!(!tree.is_custom_element_defined("x-foo"));
+    assert!(!tree.is_custom_element_defined(tree.document(), "x-foo"));
     assert!(tree.take_custom_element_reactions().is_empty());
 }

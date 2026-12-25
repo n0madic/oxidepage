@@ -183,7 +183,6 @@ fn mouse_payload(
         pointer: pointer.then(crate::imp::pointer_event::mouse_pointer),
     })));
     payload.detail = input.click_count;
-    payload.has_view = true;
     payload.modifiers = input.modifiers;
     Ok(payload)
 }
@@ -200,7 +199,7 @@ fn fire_at(
     event_type: &str,
     bubbles: bool,
     cancelable: bool,
-    payload: UiPayload,
+    mut payload: UiPayload,
 ) -> Result<bool, JsThrow> {
     if !cx
         .state
@@ -219,6 +218,7 @@ fn fire_at(
     );
     data.is_trusted = true;
     data.time_stamp = cx.now_ms();
+    payload.view = Some(cx.frame_for(target).frame());
     data.ui = Some(Box::new(payload));
     let data = cx.new_event_data(interface, data);
     let proceed = crate::events::dispatch_event(cx, EventTargetKey::Node(target), &data)?;
@@ -538,7 +538,6 @@ fn keyboard_payload(
         char_code,
         key_code: resolved.key_code,
     })));
-    payload.has_view = true;
     payload.modifiers = input.modifiers;
     payload
 }
@@ -552,12 +551,11 @@ fn fire_input_event(
     input_type: &str,
     data: Option<String>,
 ) -> Result<bool, JsThrow> {
-    let mut payload = UiPayload::new(UiKind::Input(Box::new(InputFields {
+    let payload = UiPayload::new(UiKind::Input(Box::new(InputFields {
         data,
         is_composing: false,
         input_type: input_type.to_owned(),
     })));
-    payload.has_view = true;
     fire_at(
         cx,
         target,

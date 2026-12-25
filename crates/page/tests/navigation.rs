@@ -233,7 +233,7 @@ fn route(path: &str) -> Vec<u8> {
              <input name='a' value='1'>\
              <button id='btn' type='submit'>go</button></form>\
              <script>document.getElementById('f').addEventListener('submit', e => {\
-                 e.preventDefault(); window.validated = true; e.target.submit();\
+                 e.preventDefault(); console.log('validated'); e.target.submit();\
              });</script>",
         ),
         "/form-reset.html" => html(
@@ -690,12 +690,11 @@ fn form_submit_method_fires_no_submit_event() {
     let at = server.mark();
     eval_and_settle(
         &page,
-        "window.fired = 0;\
-         document.getElementById('f').addEventListener('submit', () => window.fired++);\
+        "document.getElementById('f').addEventListener('submit', () => console.log('fired'));\
          document.getElementById('f').submit();",
     );
-    assert_eq!(eval(&page, "String(window.fired)"), "0");
     assert_eq!(server.since(at).len(), 1);
+    assert!(page.drain_console().is_empty(), "`submit` fired");
 }
 
 /// HTML's event handler processing algorithm: an **IDL-attribute** handler that
@@ -766,7 +765,7 @@ fn a_programmatic_submit_from_onsubmit_is_performed() {
     let at = server.mark();
     eval_and_settle(&page, "document.getElementById('btn').click();");
 
-    assert_eq!(eval(&page, "String(window.validated)"), "true");
+    assert_eq!(page.drain_console().len(), 1, "the validator runs once");
     let seen = server.since(at);
     assert_eq!(
         seen.len(),
@@ -863,15 +862,15 @@ fn settle_respects_its_budget_while_the_page_keeps_navigating() {
     let page = loopback_page();
     page.navigate(&server.url("/double-nav.html"), WaitUntil::Load)
         .unwrap();
-    let started = std::time::Instant::now();
-    page.settle(Duration::from_millis(100));
-    let elapsed = started.elapsed();
-    // Measured: ~170 ms with the check, ~2.25 s without it — a whole further
-    // chain of `MAX_CHAINED_NAVIGATIONS` document loads past the budget.
-    assert!(
-        elapsed < Duration::from_secs(1),
-        "settle(100ms) took {elapsed:?} on a page that never stops navigating"
-    );
+    page.drain_console();
+    // Spent by the time the first chain has ended, however fast the machine.
+    page.settle(Duration::from_millis(1));
+    let chains = page
+        .drain_console()
+        .iter()
+        .filter(|m| m.message.contains("consecutive script-driven navigations"))
+        .count();
+    assert_eq!(chains, 1, "chains the page got through in its budget");
 }
 
 /// `load_html` has no URL to fetch, but a script in it can still navigate.

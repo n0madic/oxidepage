@@ -7,7 +7,7 @@
 //! URL.
 //!
 //! The entry list lives in [`crate::state::SessionHistory`]; `this` here is
-//! only a brand token. Two halves, with different rules:
+//! only a brand token, checked to be of this window. Two halves, with different rules:
 //!
 //! * `pushState`/`replaceState` change the document URL **without** loading, so
 //!   they are same-origin-restricted and happen inline.
@@ -21,7 +21,7 @@
 
 use std::sync::Arc;
 
-use oxidepage_base::DomExceptionKind;
+use oxidepage_base::{DomExceptionKind, FrameId};
 use oxidepage_js::{JsThrow, JsValue};
 use url::Url;
 
@@ -29,11 +29,11 @@ use crate::clone::SerializedValue;
 use crate::cx::BindCx;
 use crate::state::PendingNavigation;
 
-pub(crate) fn length(cx: &BindCx<'_>, _this: u64) -> Result<f64, JsThrow> {
+pub(crate) fn length(cx: &BindCx<'_>, _this: FrameId) -> Result<f64, JsThrow> {
     Ok(cx.state.frame.history.borrow().len() as f64)
 }
 
-pub(crate) fn scroll_restoration(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
+pub(crate) fn scroll_restoration(cx: &BindCx<'_>, _this: FrameId) -> Result<String, JsThrow> {
     Ok(cx
         .state
         .frame
@@ -48,7 +48,7 @@ pub(crate) fn scroll_restoration(cx: &BindCx<'_>, _this: u64) -> Result<String, 
 /// honest where silently discarding it would not be.
 pub(crate) fn set_scroll_restoration(
     cx: &BindCx<'_>,
-    _this: u64,
+    _this: FrameId,
     value: String,
 ) -> Result<(), JsThrow> {
     cx.state
@@ -59,7 +59,7 @@ pub(crate) fn set_scroll_restoration(
     Ok(())
 }
 
-pub(crate) fn state(cx: &BindCx<'_>, _this: u64) -> Result<JsValue, JsThrow> {
+pub(crate) fn state(cx: &BindCx<'_>, _this: FrameId) -> Result<JsValue, JsThrow> {
     let serialized = cx
         .state
         .frame
@@ -94,9 +94,9 @@ pub(crate) fn materialize(
 
 /// `history.go(delta)`. `0` means "reload the current entry" — the one case
 /// that is a real navigation even though the index does not move.
-pub(crate) fn go(cx: &BindCx<'_>, _this: u64, delta: i32) -> Result<(), JsThrow> {
+pub(crate) fn go(cx: &BindCx<'_>, _this: FrameId, delta: i32) -> Result<(), JsThrow> {
     if delta == 0 {
-        return crate::imp::location::reload(cx, 0);
+        return crate::imp::location::reload(cx, cx.state.frame.frame());
     }
     // Out of range is a silent no-op, per HTML's "traverse the history by a
     // delta": if there is no such entry, return.
@@ -104,21 +104,22 @@ pub(crate) fn go(cx: &BindCx<'_>, _this: u64, delta: i32) -> Result<(), JsThrow>
         return Ok(());
     }
     cx.state
+        .frame
         .request_navigation(PendingNavigation::Traverse { delta });
     Ok(())
 }
 
-pub(crate) fn back(cx: &BindCx<'_>, this: u64) -> Result<(), JsThrow> {
+pub(crate) fn back(cx: &BindCx<'_>, this: FrameId) -> Result<(), JsThrow> {
     go(cx, this, -1)
 }
 
-pub(crate) fn forward(cx: &BindCx<'_>, this: u64) -> Result<(), JsThrow> {
+pub(crate) fn forward(cx: &BindCx<'_>, this: FrameId) -> Result<(), JsThrow> {
     go(cx, this, 1)
 }
 
 pub(crate) fn push_state(
     cx: &BindCx<'_>,
-    _this: u64,
+    _this: FrameId,
     data: JsValue,
     _unused: String,
     url: Option<String>,
@@ -128,7 +129,7 @@ pub(crate) fn push_state(
 
 pub(crate) fn replace_state(
     cx: &BindCx<'_>,
-    _this: u64,
+    _this: FrameId,
     data: JsValue,
     _unused: String,
     url: Option<String>,
@@ -155,22 +156,21 @@ fn shared_history_push(
     let target = match url {
         None => current.clone(),
         Some(url) => {
-            let resolved = Url::parse(&current)
-                .and_then(|base| base.join(&url))
+            let (from, to) = Url::parse(&current)
+                .and_then(|base| base.join(&url).map(|to| (base, to)))
                 .map_err(|_| {
                     cx.dom_throw(
                         DomExceptionKind::SecurityError,
                         &format!("Failed to execute '{method}' on 'History': invalid URL `{url}`"),
                     )
-                })?
-                .to_string();
-            if !same_origin(&resolved, &current) {
+                })?;
+            if !can_be_rewritten(&from, &to) {
                 return Err(cx.dom_throw(
                     DomExceptionKind::SecurityError,
                     &format!("Failed to execute '{method}' on 'History': cross-origin URL"),
                 ));
             }
-            resolved
+            to.to_string()
         }
     };
     // Serializing may throw (DataCloneError on a DOM node), and must do so
@@ -195,14 +195,22 @@ fn shared_history_push(
     Ok(())
 }
 
-/// The (scheme, host, port) tuple rather than `Url::origin()`: `file:` and
-/// other non-special schemes get a fresh *opaque* origin per parse, which would
-/// make every local test document fail its own same-origin check. A `data:`
-/// document may only change its fragment: the URL is what says which documents
-/// share its origin, so taking another's would be taking its origin.
-pub(crate) fn same_origin(a: &str, b: &str) -> bool {
-    match (Url::parse(a), Url::parse(b)) {
-        (Ok(a), Ok(b)) => crate::imp::htmli_frame_element::urls_share_an_origin(&a, &b),
+/// HTML's "can have its URL rewritten": whether a document at `from` may take
+/// the address `to` without a load. One whose address has no host may change the
+/// fragment only, `file:` aside: this engine lets it move among local files.
+fn can_be_rewritten(from: &Url, to: &Url) -> bool {
+    use url::Position::{AfterQuery, BeforeScheme};
+    if from.scheme() != to.scheme() {
+        return false;
+    }
+    match (from.host_str(), to.host_str()) {
+        (Some(ours), Some(theirs)) => {
+            ours == theirs && from.port_or_known_default() == to.port_or_known_default()
+        }
+        (None, None) => {
+            from.scheme() == "file"
+                || from[BeforeScheme..AfterQuery] == to[BeforeScheme..AfterQuery]
+        }
         _ => false,
     }
 }

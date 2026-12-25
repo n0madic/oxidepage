@@ -1,0 +1,180 @@
+# ADR-0054: Windows of one origin share a runtime
+
+- Status: accepted
+- Date: 2026-12-25
+- Amends: ADR-0033 D1, D2, D4, D6, D7; ADR-0035 D3, D4, D8; ADR-0050 D1
+
+## Context
+
+Every window had a JavaScript runtime of its own, and no value can pass from one
+runtime to another. So `iframe.contentWindow` was an object with a dozen members
+instead of the window: `contentWindow.eval`, `.Object`, `.getComputedStyle` and
+every global that the frame's script had made were missing.
+
+Pages count on them. A widely used idiom makes an empty `<iframe>` and takes the
+built-ins from it, because the page's own may have been replaced; frameworks
+render into a frame from outside; the suites this engine is measured with ask a
+frame's window for its `DOMException`.
+
+ADR-0035 D4 weighed proxies between runtimes and refused them: a callback cannot
+cross back, and a cycle that runs through two collectors is never freed. What it
+left open is the way browsers do it, with one heap for the windows that may reach
+each other.
+
+## Decision
+
+### D1 — Who shares
+
+The window of a frame is made in the runtime of a live window of the page that
+is of the same origin, or in a runtime of its own when there is none. "Of the
+same origin" is `DocumentOrigin` equality (ADR-0047), so two `data:` documents
+never share, and a sandboxed one without `allow-same-origin` never does.
+
+It is asked again for every document, as every document has a window of its own
+(ADR-0053). An origin does not change while the document lives, so windows that
+share a runtime never come to be of two origins.
+
+A driver's isolated worlds and workers have a runtime each, as before.
+
+### D2 — What is shared, and what is the window's own
+
+What is keyed by an object, or told of its end by the one collector, exists once
+per runtime (`RealmGroup`): the node wrappers, the slab of host objects with its
+finalization queue, the `[SameObject]` cache, the "mutation observer microtask
+queued" flag, the marks that tell a `DOMException` and a scripted interface. The
+job queue, the stack budget and the memory limit are the runtime's too.
+
+Everything else is the window's: listeners, handlers, observers, timers,
+requests, the hold on wrappers with expandos, adopted sheets, remote handles, and
+the registry of custom elements, whose names now count per document.
+
+A listener or a handler at a window is kept by *that* window, whoever put it
+there. Kept by the one that called, it would outlive the frame's window and hear
+the frame's next document, which may be another site's.
+
+### D3 — A node has one wrapper, made by the window of its document
+
+So `contentDocument === contentWindow.document`, and `contentDocument.body` is an
+instance of the *frame's* `HTMLElement` and not of the page's, as in a browser. A
+document without a window is wrapped by whoever asks first.
+
+Every node of a page lives in one arena, whatever its frame. `node_to_js`
+therefore refuses to wrap a node of a document that another origin's window
+shows, whichever member came up with it.
+
+### D4 — `contentWindow` stays a `Proxy`, and forwards to the window
+
+`contentWindow` must outlive the window: the frame navigates and the object is
+the same, with another window behind it. On each access the proxy asks for the
+window the frame has *now*, and gets it if the reader is of its origin and shares
+its runtime. Then every operation is that window's. If not, what ADR-0050 D1 says
+holds: the few members any origin sees, `SecurityError` for the others.
+
+Because the check is made on each access, a reference that was kept while the
+frame was of our origin opens nothing once it is not. The same goes for
+`Location`, which names the frame, and asks for the origin each time.
+
+A window is its global object to its own script and a proxy to everybody else's.
+Members that answer with a window (`parent`, `defaultView`, `event.source`,
+`event.view`) ask which window's script is calling. So do those for which HTML
+says "the incumbent": who is the source of a message, whose address resolves a
+relative URL given to another window's `location`. As `this`, a window is
+accepted in both forms.
+
+A frame of another origin is found by name (`frames["name"]`) only if its
+`<iframe name>` says so. It can rename itself, and would otherwise choose what
+its embedder's script finds under a name. HTML hides every such frame; browsers
+do not, and pages count on `frames["name"].postMessage(…)`.
+
+### D5 — A window that is gone
+
+A window goes when its frame is removed or moves to another document. Script may
+go on holding what it got from it. For script it goes with the `<iframe>`, though
+the page takes the window apart a turn later (ADR-0050 D2). Then:
+
+- Ordinary JavaScript of that window works: functions, classes, intrinsics.
+- The engine's own functions run for the window that calls them, for making and
+  reading things. They start nothing and change no window: no timer, frame
+  callback, request, worker, message, dialog or navigation comes of them. Where
+  the standard has an error for a document that is not active they throw it, and
+  otherwise answer as for a window with nothing in it.
+- The proxy says `closed`, and still leads to the last window for the rest.
+
+### D6 — A context is freed only when no job can name it
+
+QuickJS puts jobs in a queue with a pointer to their context, and does not count
+it. A `FinalizationRegistry` does the same. While each window had a runtime that
+could not matter; with a shared one, script that removes a frame with a promise
+job outstanding would make the engine read freed memory.
+
+So a context whose window is gone is held (`Gone` in `crates/js`), and let go only
+in a collection made while no job is queued and no scope is open. The function
+that a `FinalizationRegistry` is given is always wrapped by one of its own realm,
+which holds the context for it. The page makes such a collection when sixteen
+windows are waiting, or when it has nothing else to do.
+
+### D7 — Entering a window that is on the stack
+
+Within a runtime a scope may be opened inside another, of whichever window: the
+engine is entered once, and its lock is not taken again. Between runtimes the rule
+of ADR-0033 D4 stays: a world that is on the stack is refused. The depth limit
+counts changes of runtime.
+
+A microtask checkpoint runs only when no script of the runtime is on the stack.
+This is what the standard says, and it was wrong before within one window too:
+`el.click()` ran the page's promise reactions before it returned.
+
+### D8 — `unsafe`
+
+Three operations in `crates/js/src/quickjs.rs`, none elsewhere:
+
+- making a context in a runtime that is running (`new_sibling`);
+- using the lock that the outer scope holds (`enter_nested`), asserted in release
+  builds as well;
+- copying a reference to a value from one context to another of the same runtime
+  (`rehome`).
+
+An embedder's handle to a value (`JsObject`) holds its runtime, so one that is
+forgotten costs memory and not the process.
+
+## Costs
+
+Release builds on one machine, against the commit before (`26c5cca`):
+
+| | before | now |
+|---|---|---|
+| a page's call of the engine (`getAttribute`) | 290 ns | 270 ns |
+| the same with eight frames in the page | 770 ns | 270 ns |
+| reading a member of `contentWindow` | — | 440 ns |
+| making an `<iframe>` and reaching its window | 2.0 ms | 2.0 ms |
+| memory of an empty frame | 960 KiB | 830 KiB |
+
+Calls became faster because the frames of a window are looked over only when one
+has changed; it used to be done after each call.
+
+## Consequences
+
+- `contentWindow` and `window.parent` give what they give in a browser.
+- An endless loop, or a heap that is full, in one window of an origin is one for
+  all of them. That is so in a browser.
+- What keeps windows of different origins apart is what it was: a runtime each.
+
+## Deliberate limits
+
+- `contentWindow.eval("window") === contentWindow` is `false`. The left side is
+  the global object itself, which stays with the old document when the frame
+  moves on. The two are the same to every built-in that takes a window.
+- `this` in a listener that a page put on a frame's window is that global object
+  too. In a sloppy function called as `contentWindow.f()` it is the other way
+  round: the proxy, where a browser has the two as one.
+- `contentWindow.document.open()` and `write()` take effect as a task, as for the
+  page itself, and not at once.
+- An object with work under way (`XMLHttpRequest`, `Worker`, an observer) stops
+  working with its window. `navigator` of a window that is gone is the caller's.
+- An isolated world cannot listen at the window of another frame. A driver has a
+  world in that frame for it.
+- `Reflect.apply` and `f.call` of another window hide who is calling. Script gains
+  nothing by it, as the two windows are of one origin.
+- A context that is gone is freed after the task, not in it. A loop that makes and
+  removes frames without returning meets the limit of 64 frames for a page
+  first (ADR-0035 D3), which counts those not taken apart yet.

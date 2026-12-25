@@ -221,7 +221,7 @@ fn freeing_host_subtree_frees_shadow_tree() {
 #[test]
 fn hooks_follow_a_host_attached_after_its_shadow_tree_was_built() {
     let mut tree = parse("<body></body>");
-    tree.define_custom_element("x-in".to_owned());
+    tree.define_custom_element(tree.document(), "x-in".to_owned());
     let body = find_element(&tree, "body");
     let outer = new_element(&mut tree, "div");
     let root = tree.attach_shadow(outer, ShadowMode::Closed).unwrap();

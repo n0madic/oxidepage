@@ -161,7 +161,11 @@ pub(crate) fn event_handler(
     name: &str,
 ) -> JsValue {
     let key = crate::handlers::handler_key(cx, this.into(), name);
-    crate::handlers::resolve(cx, key, name).unwrap_or(JsValue::Null)
+    cx.in_member(&cx.world_handling_at(key), |cx| {
+        crate::handlers::resolve(cx, key, name)
+    })
+    .flatten()
+    .unwrap_or(JsValue::Null)
 }
 
 /// Writes an event-handler IDL attribute. Assigning a primitive removes the
@@ -174,20 +178,24 @@ pub(crate) fn set_event_handler(
     value: JsValue,
 ) {
     let target = crate::handlers::handler_key(cx, this.into(), name);
-    let key = (target, name.to_owned());
-    if matches!(value, JsValue::Object(_)) {
-        cx.state.event_handlers.borrow_mut().insert(key, value);
-    } else {
-        cx.state.event_handlers.borrow_mut().remove(&key);
-    }
-    // The assignment supersedes the content attribute as it currently stands;
-    // only a later edit of that attribute may replace this handler again.
-    crate::handlers::mark_reflects_current_attribute(cx, target, name);
+    cx.in_member(&cx.world_handling_at(target), |cx| {
+        let key = (target, name.to_owned());
+        if matches!(value, JsValue::Object(_)) {
+            cx.note_listening(&cx.state, target, name);
+            cx.state.event_handlers.borrow_mut().insert(key, value);
+        } else {
+            cx.state.event_handlers.borrow_mut().remove(&key);
+        }
+        // The assignment supersedes the content attribute as it currently
+        // stands; only a later edit of that attribute may replace this handler
+        // again.
+        crate::handlers::mark_reflects_current_attribute(cx, target, name);
+    });
 }
 
 /// Resolves a collection slab key to its data snapshot items.
 pub(crate) fn collection_items(cx: &BindCx<'_>, key: u64) -> Vec<NodeId> {
-    let slab = cx.state.slab.borrow();
+    let slab = cx.state.group.slab.borrow();
     match slab.get(key) {
         Some(crate::state::HostData::Collection(data)) => data.items(&cx.state.dom.borrow()),
         _ => Vec::new(),
@@ -199,7 +207,7 @@ pub(crate) fn token_list_parts(
     cx: &BindCx<'_>,
     key: u64,
 ) -> Result<(NodeId, oxidepage_dom::LocalName), JsThrow> {
-    let slab = cx.state.slab.borrow();
+    let slab = cx.state.group.slab.borrow();
     match slab.get(key) {
         Some(crate::state::HostData::Collection(CollectionData::TokenList { element, attr })) => {
             Ok((*element, attr.clone()))
@@ -210,7 +218,7 @@ pub(crate) fn token_list_parts(
 
 /// Resolves a `DOMTokenList` slab key to its current tokens.
 pub(crate) fn token_list_tokens(cx: &BindCx<'_>, key: u64) -> Vec<String> {
-    let slab = cx.state.slab.borrow();
+    let slab = cx.state.group.slab.borrow();
     match slab.get(key) {
         Some(crate::state::HostData::Collection(data)) => data.tokens(&cx.state.dom.borrow()),
         _ => Vec::new(),

@@ -3,9 +3,10 @@
 // is reachable from page script except the globals installed explicitly
 // (DOMException, queueMicrotask).
 //
-// `native` is what the script itself needs from Rust while it runs: see
+// `native` is what the script itself needs from Rust while it runs, and `kin`
+// what an earlier window of this runtime returned as such, if there is one: see
 // `install_bootstrap`.
-((native) => {
+((native, kin) => {
     "use strict";
 
     // === Pristine built-in references ===
@@ -23,6 +24,8 @@
     const WeakMapCtor = WeakMap;
     const weakMapGet = WeakMap.prototype.get;
     const weakMapSet = WeakMap.prototype.set;
+    const weakSetAdd = WeakSet.prototype.add;
+    const weakSetHas = WeakSet.prototype.has;
     const promiseThen = Promise.prototype.then;
     const reflectGet = Reflect.get;
     const reflectSet = Reflect.set;
@@ -31,6 +34,7 @@
     const reflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
     const reflectDefineProperty = Reflect.defineProperty;
     const reflectDeleteProperty = Reflect.deleteProperty;
+    const reflectConstruct = Reflect.construct;
     const arrayIsArray = Array.isArray;
     const arrayFrom = Array.from;
     const arrayMap = Array.prototype.map;
@@ -51,6 +55,7 @@
     const ObjectProto = Object.prototype;
     const getPrototypeOf = Object.getPrototypeOf;
     const objectCreate = Object.create;
+    const objectSetPrototypeOf = Object.setPrototypeOf;
     const objectKeys = Object.keys;
     const defineProp = Object.defineProperty;
     const getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -106,6 +111,22 @@
         Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError,
     };
 
+    // What the windows that share a runtime know of each other's objects: which
+    // node has what wrapper (weakly: node-slot index → WeakRef), and which
+    // objects are of a kind that only JavaScript here can tell.
+    //
+    // Nothing in it may refer to the window that put it there, as a prototype
+    // of its does: that would keep the window for as long as the others live.
+    const strip = (object) => objectSetPrototypeOf(object, null);
+    const shared = kin ?? strip({
+        wrappers: strip(new MapCtor()),
+        exceptions: strip(new WeakSet()),
+        // Prototypes of the interfaces written in JavaScript. To the engine
+        // their instances are ordinary objects; to a page they are platform
+        // objects, which cannot be cloned.
+        interfaces: strip(new WeakSet()),
+    });
+
     // === DOMException (WebIDL: inherits Error) ===
     const legacyCodes = {
         IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4,
@@ -117,13 +138,13 @@
         QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24,
         DataCloneError: 25,
     };
-    let isDomException;
+    const isDomException = (value) => weakSetHas.call(shared.exceptions, value);
     class DOMException extends Error {
         #name;
-        static { isDomException = (value) => #name in value; }
         constructor(message = "", name = "Error") {
             super(String(message));
             this.#name = String(name);
+            weakSetAdd.call(shared.exceptions, this);
         }
         get name() { return this.#name; }
         get code() { return legacyCodes[this.#name] ?? 0; }
@@ -166,8 +187,9 @@
 
     // === Helpers returned to the Rust side ===
 
-    // Weak wrapper cache: node-slot index → WeakRef(wrapper).
-    const newWrapperMap = () => new MapCtor();
+    const DetachedRef = function () {};
+    DetachedRef.prototype = objectCreate(null);
+    const detachedRef = (value) => reflectConstruct(WeakRefCtor, [value], DetachedRef);
     const cacheGet = (map, key) => {
         const ref = mapGet.call(map, key);
         if (ref === undefined) return undefined;
@@ -175,7 +197,7 @@
         if (value === undefined) mapDelete.call(map, key);
         return value;
     };
-    const cacheSet = (map, key, value) => { mapSet.call(map, key, new WeakRefCtor(value)); };
+    const cacheSet = (map, key, value) => { mapSet.call(map, key, detachedRef(value)); };
     // A lone weak reference, for a Rust-held back-pointer that must not keep
     // its target alive (a constructed sheet's wrapper, seen from its rules).
     const newWeakRef = (value) => new WeakRefCtor(value);
@@ -259,6 +281,10 @@
     const ITSELF = nameSet("window", "self", "frames");
     const SHOWN_TO_ALL = nameSet("closed", "close", "focus", "blur", "location",
         "postMessage", "parent", "top", "opener", "length");
+    // What a removed frame's proxy says of the frame, not of the window.
+    const SHOWN_WHEN_GONE = nameSet("window", "self", "frames", "closed", "close", "focus",
+        "blur", "location", "postMessage", "parent", "top", "opener", "length", "name",
+        "frameElement", "origin", "isSecureContext");
     const UNKNOWN_OF_SIBLING = nameSet("opener", "length", "name", "frameElement",
         "origin", "isSecureContext");
     const REPLACED_BY_READER = nameSet("self", "frames", "parent", "length", "opener",
@@ -266,13 +292,31 @@
     const { toStringTag, hasInstance, isConcatSpreadable } = Symbol;
 
     // `iframe.contentWindow` and its kind: a Proxy over the `WindowProxy` host
-    // object. `reach(target)` says what the reader may see of that window and
-    // `child(target, key)` is its child window at an index or, for a string, of
-    // that name. The checks here decide what reads as absent, refused or
-    // `undefined`; the members themselves check again, so nothing rests on this
-    // layer (ADR-0035 D4).
-    const OPEN = 0, OTHER_ORIGIN = 1, SIBLING = 2;
+    // object. `reach(target)` is the window itself, which the frame has at this
+    // moment, for a reader who may have it; else it says why not. Everything is
+    // then the window's to answer (ADR-0054). `child(target, key)` is its child
+    // window at an index or, for a string, of that name.
+    //
+    // Without the window the checks here decide what reads as absent, refused
+    // or `undefined`; the members of the host object themselves check again, so
+    // nothing rests on this layer (ADR-0035 D4).
+    const OPEN = 0, OTHER_ORIGIN = 1, SIBLING = 2, DISCARDED = 3;
     const windowProxies = (reach, child) => (target) => {
+        // The window that script of its own origin works with through this, as
+        // if it held it; and once the frame is gone, the last one it had.
+        let last;
+        // That window, or the constant that says why there is none.
+        const windowOf = (t, prop) => {
+            const how = reach(t);
+            if (typeof how === "object") {
+                last = how;
+            } else if (how !== DISCARDED) {
+                last = undefined;
+            } else if (last !== undefined && !(prop in SHOWN_WHEN_GONE)) {
+                return last;
+            }
+            return how;
+        };
         const refused = (prop) => new DOMException(
             `Failed to access '${StringCtor(prop)}' on 'Window': blocked a frame `
             + "from accessing a cross-origin frame", "SecurityError");
@@ -280,14 +324,26 @@
         const setOwn = (t, prop, value) => reflectDefineProperty(t, prop, {
             value, writable: true, enumerable: true, configurable: true,
         });
-        const isAbsent = (t, prop) => reach(t) === SIBLING && prop in UNKNOWN_OF_SIBLING;
+        // Whether script of another origin is told anything of the member at
+        // all, be it only that there is none.
+        const isShown = (prop) => prop in SHOWN_TO_ALL || prop in ITSELF || prop === "then"
+            || prop === toStringTag || prop === hasInstance || prop === isConcatSpreadable
+            || indexOf(prop) !== null;
+        const isAbsent = (how, prop) => how === SIBLING && prop in UNKNOWN_OF_SIBLING;
         const isOwn = (t, prop) => reflectGetOwnPropertyDescriptor(t, prop) !== undefined;
         const named = (t, prop) => (typeof prop === "string" ? child(t, prop) : undefined);
         const proxy = new Proxy(target, {
             get(t, prop) {
-                if (prop in ITSELF && !isOwn(t, prop)) return proxy;
-                const how = reach(t);
+                const how = windowOf(t, prop);
                 const i = indexOf(prop);
+                if (typeof how === "object") {
+                    if (i !== null) return child(t, i);
+                    const value = reflectGet(how, prop, how);
+                    if (value === undefined && !reflectHas(how, prop)) return named(t, prop);
+                    // A window calls itself what others call by its proxy.
+                    return value === how ? proxy : value;
+                }
+                if (prop in ITSELF && !isOwn(t, prop)) return proxy;
                 if (i !== null && how !== SIBLING) {
                     const found = child(t, i);
                     if (found === undefined && how === OTHER_ORIGIN) throw refused(prop);
@@ -297,8 +353,7 @@
                     if (prop in ITSELF) return proxy;
                     const found = named(t, prop);
                     if (found !== undefined) return found;
-                    if (prop === "then" || prop === toStringTag || prop === hasInstance
-                        || prop === isConcatSpreadable) return undefined;
+                    if (isShown(prop)) return undefined;
                     throw refused(prop);
                 }
                 if (isOwn(t, prop)) return reflectGet(t, prop, t);
@@ -312,28 +367,77 @@
                 return reflectHas(t, prop) ? reflectGet(t, prop, t) : named(t, prop);
             },
             set(t, prop, value) {
-                const how = reach(t);
+                const how = windowOf(t, prop);
                 if (how === OTHER_ORIGIN && prop !== "location") throw refused(prop);
                 if (prop === "window" || indexOf(prop) !== null) return false;
-                if (prop in REPLACED_BY_READER || isAbsent(t, prop)) {
+                if (typeof how === "object") {
+                    return reflectSet(how, prop, value === proxy ? how : value, how);
+                }
+                if (prop in REPLACED_BY_READER || isAbsent(how, prop)) {
                     return setOwn(t, prop, value);
                 }
                 return reflectSet(t, prop, value, t);
             },
             has(t, prop) {
                 if (prop in ITSELF) return true;
-                const how = reach(t);
+                const how = windowOf(t, prop);
                 const i = indexOf(prop);
                 if (i !== null && how !== SIBLING) return child(t, i) !== undefined;
+                if (typeof how === "object") {
+                    return reflectHas(how, prop) || named(t, prop) !== undefined;
+                }
                 if (how === OTHER_ORIGIN && !(prop in SHOWN_TO_ALL)) {
                     if (named(t, prop) !== undefined) return true;
                     if (prop === "then") return false;
                     throw refused(prop);
                 }
-                if (isAbsent(t, prop)) return isOwn(t, prop);
+                if (isAbsent(how, prop)) return isOwn(t, prop);
                 return reflectHas(t, prop) || named(t, prop) !== undefined;
             },
+            deleteProperty(t, prop) {
+                const how = windowOf(t, prop);
+                if (how === OTHER_ORIGIN) throw refused(prop);
+                if (typeof how !== "object") return reflectDeleteProperty(t, prop);
+                return indexOf(prop) === null && reflectDeleteProperty(how, prop);
+            },
+            defineProperty(t, prop, desc) {
+                const how = windowOf(t, prop);
+                if (how === OTHER_ORIGIN) throw refused(prop);
+                if (typeof how !== "object") return reflectDefineProperty(t, prop, desc);
+                return indexOf(prop) === null && reflectDefineProperty(how, prop, desc);
+            },
+            getOwnPropertyDescriptor(t, prop) {
+                const how = windowOf(t, prop);
+                if (how === OTHER_ORIGIN && !isShown(prop) && named(t, prop) === undefined) {
+                    throw refused(prop);
+                }
+                if (typeof how !== "object") return reflectGetOwnPropertyDescriptor(t, prop);
+                const desc = reflectGetOwnPropertyDescriptor(how, prop);
+                if (desc !== undefined) {
+                    if (desc.value === how) desc.value = proxy;
+                    // A proxy may not claim that of a property its target lacks.
+                    desc.configurable = true;
+                }
+                return desc;
+            },
+            ownKeys(t) {
+                const how = windowOf(t, "document");
+                return reflectOwnKeys(typeof how === "object" ? how : t);
+            },
+            getPrototypeOf(t) {
+                const how = windowOf(t, "document");
+                if (how === OTHER_ORIGIN) return null;
+                return getPrototypeOf(typeof how === "object" ? how : t);
+            },
+            // HTML makes the prototype immutable, and the object extensible.
+            setPrototypeOf(t, proto) {
+                return proto === getPrototypeOf(proxy);
+            },
+            preventExtensions() {
+                return false;
+            },
         });
+        windowOf(target, "document");
         return proxy;
     };
 
@@ -622,17 +726,14 @@
     // file again (ADR-0049). It gets the built-ins captured above, not the ones
     // the page may have replaced by then.
     //
-    // `scriptedInterfaces`: prototypes of the interfaces written in JavaScript.
-    // To the engine their instances are ordinary objects; to a page they are
-    // platform objects, which cannot be cloned.
-    const scriptedInterfaces = new SetCtor();
-    const markInterface = (ctor) => { setAdd.call(scriptedInterfaces, ctor.prototype); };
+    const markInterface = (ctor) => { weakSetAdd.call(shared.interfaces, ctor.prototype); };
+    const isScriptedInterface = (proto) => weakSetHas.call(shared.interfaces, proto);
     let loadedCloner = null;
     const cloner = () => {
         if (loadedCloner === null) {
             loadedCloner = native.loadCloner()({
-                native, global: globalThis, scriptedInterfaces, viewCtors, errorCtorByName, isDomException, DOMException,
-                MapCtor, mapGet, mapSet, mapHas, mapForEach, SetCtor, setAdd, setHas, setForEach,
+                native, global: globalThis, isScriptedInterface, viewCtors, errorCtorByName, isDomException, DOMException,
+                MapCtor, mapGet, mapSet, mapHas, mapForEach, SetCtor, setAdd, setForEach,
                 ObjectCtor, ObjectProto, ArrayProto, getPrototypeOf, objectKeys, defineProp,
                 getOwnPropDesc, hasOwn, arrayIsArray, arrayFrom, jsonStringify, jsonParse,
                 DateCtor, dateGetTime, RegExpCtor, reSourceGet, reFlagsGet, ErrorCtor, errorStackGet,
@@ -872,7 +973,6 @@
         const performance = globalThis.performance;
         const Performance = globalThis.Performance;
         const nativeResourceTimings = globalThis.__oxide_resourceTimings;
-        const nativeDocumentEpoch = globalThis.__oxide_documentEpoch;
         const nativeQueuePerformanceTask = globalThis.__oxide_queuePerformanceTask;
         const nativeObserveResources = globalThis.__oxide_observeResources;
         if (performance && typeof Performance === "function") {
@@ -1053,25 +1153,8 @@
             // entries of each type the timeline had no room for.
             let observers = [];
             let dropped = { mark: 0, measure: 0, resource: 0 };
-            // The realm survives navigation, so the timeline and its observers
-            // must be reset per document — before anything reads or adds to
-            // them. The epoch changes with every document.
-            let lastEpoch = nativeDocumentEpoch();
-            const navigationStart = () =>
-                (isWindow ? performance.timing.navigationStart : performance.timeOrigin);
-            let lastNav = navigationStart();
-            const maybeReset = () => {
-                const epoch = nativeDocumentEpoch();
-                if (epoch !== lastEpoch) {
-                    userEntries = [];
-                    marksByName = new MapCtor();
-                    resources = [];
-                    observers = [];
-                    dropped = { mark: 0, measure: 0, resource: 0 };
-                    lastEpoch = epoch;
-                    lastNav = navigationStart();
-                }
-            };
+            const navigationStart =
+                isWindow ? performance.timing.navigationStart : performance.timeOrigin;
             // Hands a new entry to every observer of its type. Delivery is a
             // task of its own, never part of the call that made the entry.
             const publish = (entry) => {
@@ -1090,10 +1173,9 @@
             // replaced; one past the buffer limit is dropped, as Resource
             // Timing does once the buffer is full.
             const pullResources = () => {
-                maybeReset();
                 if (typeof nativeResourceTimings !== "function") return;
                 const fresh = nativeResourceTimings(resourceCursor);
-                const navRel = lastNav - performance.timeOrigin - 1;
+                const navRel = navigationStart - performance.timeOrigin - 1;
                 for (let i = 0; i < fresh.length; i++) {
                     const r = fresh[i];
                     resourceCursor = r.seq;
@@ -1150,7 +1232,6 @@
                     throw new TypeError("Failed to execute 'mark' on 'Performance': "
                         + "1 argument required, but only 0 present.");
                 }
-                maybeReset();
                 const entry = new PerformanceMark(name, options);
                 publish(entry);
                 userEntries.push(entry);
@@ -1162,7 +1243,6 @@
                     throw new TypeError("Failed to execute 'measure' on 'Performance': "
                         + "1 argument required, but only 0 present.");
                 }
-                maybeReset();
                 let startTime = 0;
                 let endTime = performance.now();
                 let detail = null;
@@ -1202,7 +1282,6 @@
                     e.name === n && (type === undefined || e.entryType === String(type)));
             });
             const clearBy = (entryType, name) => {
-                maybeReset();
                 for (let i = userEntries.length - 1; i >= 0; i--) {
                     const e = userEntries[i];
                     if (e.entryType === entryType && (name === undefined || e.name === String(name))) {
@@ -1342,7 +1421,6 @@
                 }
                 disconnect() {
                     const record = this.#record;
-                    maybeReset();
                     observers = observers.filter((o) => o !== record);
                     record.types = [];
                     record.buffer = [];
@@ -2016,7 +2094,6 @@
         reflectDeleteProperty(globalThis, "__oxide_createObjectURL");
         reflectDeleteProperty(globalThis, "__oxide_revokeObjectURL");
         reflectDeleteProperty(globalThis, "__oxide_resourceTimings");
-        reflectDeleteProperty(globalThis, "__oxide_documentEpoch");
         reflectDeleteProperty(globalThis, "__oxide_queuePerformanceTask");
         reflectDeleteProperty(globalThis, "__oxide_observeResources");
     };
@@ -2129,7 +2206,7 @@
     const newStorageEvent = (init) => new StorageEventCtor("storage", init);
 
     return {
-        newWrapperMap, cacheGet, cacheSet, newWeakRef, derefWeakRef,
+        kin: shared, wrapperMap: shared.wrappers, cacheGet, cacheSet, newWeakRef, derefWeakRef,
         collectionProxy, windowProxies, installIterable, installValueIterator, adoptedSheetsProxy,
         setToStringTag, setUnscopables, makeDomException,
         jsonParse, serialize, detach, deserialize, transferOf,

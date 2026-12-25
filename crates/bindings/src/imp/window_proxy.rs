@@ -7,10 +7,10 @@
 //! a round trip would deadlock the first time two pages opened each other.
 //!
 //! For a **frame** of this page the members are real and synchronous — same
-//! thread, same event loop. Even so no `JsValue` crosses: the proxy is an
-//! object of the *accessing* realm, and reaching the child's global would mean
-//! sharing a `Runtime`, which is what would make nested delivery a
-//! `BorrowMutError` (ADR-0033 D1).
+//! thread, same event loop. If the frame is of this window's origin, the `Proxy`
+//! around the handle forwards to the frame's window itself (ADR-0054 D4), and
+//! the members here serve the rest: another origin, which sees a few of them, a
+//! frame that is gone, and an isolated world, whose runtime is its own.
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -69,15 +69,23 @@ fn read_open<T>(
 }
 
 /// The two questions the bootstrap's `Proxy` around every `WindowProxy` asks
-/// (`windowProxies`): how much of the window the reader may see, as its
-/// `OPEN`, `OTHER_ORIGIN` or `SIBLING`.
+/// (`windowProxies`): the window, if the reader is of its origin and shares its
+/// runtime, or how much of it there is to see, as its `OPEN`, `OTHER_ORIGIN`,
+/// `SIBLING` or `DISCARDED`.
+///
+/// A driver's isolated world has the origin and not the runtime.
 pub(crate) fn reach_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window_proxy(&call.arg(0))?;
-    Ok(JsValue::Number(match reach(cx, &this) {
-        Reach::Open(_) | Reach::Discarded => 0.0,
+    let why_not = match reach(cx, &this) {
+        Reach::Open(state) => match cx.global_of(state.frame()) {
+            Some(window) => return Ok(window),
+            None => 0.0,
+        },
         Reach::OtherOrigin => 1.0,
         Reach::Sibling => 2.0,
-    }))
+        Reach::Discarded => 3.0,
+    };
+    Ok(JsValue::Number(why_not))
 }
 
 /// And its child window at an index or of a name, or `undefined`. An origin
@@ -91,12 +99,10 @@ pub(crate) fn child_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, Js
         (WindowProxyData::Frame(frame), JsValue::String(name)) => named_child(cx, *frame, &name),
         _ => None,
     };
-    child.map_or(Ok(JsValue::Undefined), |frame| cx.new_frame_proxy(frame))
+    child.map_or(Ok(JsValue::Undefined), |frame| cx.window_to_js(frame))
 }
 
-/// The child window of `frame` called `name`: the first of that name, and only
-/// if it is of the window's own origin. HTML leaves any other out of the names,
-/// as a frame may rename itself to whatever its embedder is about to look up.
+/// The child window that is found in `frame`'s by `name`.
 fn named_child(
     cx: &BindCx<'_>,
     frame: oxidepage_base::FrameId,
@@ -105,21 +111,16 @@ fn named_child(
     if name.is_empty() {
         return None;
     }
-    let child = cx
-        .live_child_frames(frame)
-        .into_iter()
-        .filter_map(|child| cx.frame_state(child))
-        .find(|child| child.name() == name)?;
-    let window = cx.frame_state(frame)?;
-    cx.same_origin_frames(&window, &child)
-        .then(|| child.frame())
+    let children = cx.named_child_frames(frame);
+    let (child, _) = children.into_iter().find(|(_, known)| known == name)?;
+    Some(child)
 }
 
 /// `window.document` through the proxy: a same-origin frame's current
 /// document, wrapped in the accessing realm as `iframe.contentDocument` is.
 /// Anything else is the cross-origin case and throws, as a browser does for a
-/// `WindowProxy` whose `document` it may not read. The frame's *other* globals
-/// stay out of reach: they live in another runtime (ADR-0035 D4).
+/// `WindowProxy` whose `document` it may not read. A page that shares the
+/// frame's runtime reads the window's own `document` instead.
 ///
 /// A context that has left the page keeps its document until the page discards
 /// it, which is a task; after that there is none to give.
@@ -154,7 +155,7 @@ pub(crate) fn parent(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsVal
         return Ok(JsValue::Null);
     };
     match cx.live_frame(*frame) {
-        Some(state) => cx.new_frame_proxy(state.parent_frame().unwrap_or(*frame)),
+        Some(state) => cx.window_to_js(state.parent_frame().unwrap_or(*frame)),
         None => Ok(JsValue::Null),
     }
 }
@@ -170,7 +171,7 @@ pub(crate) fn top(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsValue,
     while let Some(parent) = state.parent_frame().and_then(|id| cx.frame_state(id)) {
         state = parent;
     }
-    cx.new_frame_proxy(state.frame())
+    cx.window_to_js(state.frame())
 }
 
 pub(crate) fn opener(_cx: &BindCx<'_>, _this: Rc<WindowProxyData>) -> Result<JsValue, JsThrow> {
@@ -305,12 +306,9 @@ pub(crate) fn set_location(
         return Ok(());
     }
     // Resolved against the accessing realm's **current** document, read now —
-    // not against a snapshot taken when `window.open` returned. The realm
-    // outlives a navigation, so a proxy captured before one would otherwise
-    // keep resolving against a URL this context has left, and send its sibling
-    // to a different origin than the script asked for. The realm's *own*
-    // document, not the page's: a frame that opened a window resolves against
-    // itself (ADR-0035 D1).
+    // not against a snapshot taken when `window.open` returned:
+    // `history.pushState` moves it. The realm's *own* document, not the page's:
+    // a frame that opened a window resolves against itself (ADR-0035 D1).
     let base = cx
         .state
         .dom
@@ -448,6 +446,9 @@ pub(crate) fn post_to_frame(
         },
     };
     let data = cx.serialize_transfer(&message, &transfer)?.detach(cx)?;
+    // The method is of the window posted to when script gets it from there.
+    let asking = cx.asking();
+    let sender = &asking.frame;
     let Some(state) = cx.frame_state(target) else {
         return Ok(()); // the context is gone; HTML drops the message
     };
@@ -461,7 +462,7 @@ pub(crate) fn post_to_frame(
     // else is parsed (a `SyntaxError` if it will not) and compared at delivery.
     // A mismatch **drops the message silently** — telling the sender would leak
     // the target's origin to a page not entitled to it.
-    let own = target == cx.state.frame.frame();
+    let own = target == sender.frame();
     if target_origin == "/" {
         // "The sender's own origin" — asked of the engine's own same-origin
         // test rather than of the printed origin, so two documents that share
@@ -470,7 +471,7 @@ pub(crate) fn post_to_frame(
         // A window posting to itself is one document: even an opaque origin
         // is the same origin as itself, so a sandboxed frame still reaches
         // its own listeners.
-        if !own && !cx.same_origin_frame(&state) {
+        if !own && !sender.is_same_origin(&state) {
             return Ok(());
         }
     } else if let Some(wanted) = wanted {
@@ -487,8 +488,8 @@ pub(crate) fn post_to_frame(
         .global
         .queue_message(crate::state::PendingMessage {
             target,
-            source: cx.state.frame.frame(),
-            origin: cx.state.frame.origin(),
+            source: sender.frame(),
+            origin: sender.origin(),
             data,
         });
     Ok(())
