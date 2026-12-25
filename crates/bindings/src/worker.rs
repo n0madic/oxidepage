@@ -92,6 +92,10 @@ pub trait WorkerScopeHost {
     /// `close()`: no further task runs in this worker. The current one does.
     fn close(&self);
 
+    /// Whether the worker was stopped from outside, so that no more of its
+    /// script may run. Asked after every call into the engine.
+    fn is_stopped(&self) -> bool;
+
     /// Fetches one `importScripts` script, waiting for it.
     /// `Err` says why, for the embedder only: script must not see it.
     fn import_script(&self, url: &str) -> Result<ImportedScript, String>;

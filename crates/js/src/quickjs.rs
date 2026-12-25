@@ -405,7 +405,22 @@ impl<'js> QuickScope<'js> {
                 Ok(value) => self.ctx.throw(value),
                 Err(e) => e,
             },
+            JsThrow::Interrupt => self.throw_interrupt(),
         }
+    }
+
+    /// Raises what the engine itself raises when the interrupt callback says
+    /// to stop.
+    #[allow(unsafe_code)]
+    fn throw_interrupt(&self) -> rquickjs::Error {
+        let error = match Exception::from_message(self.ctx.clone(), "interrupted") {
+            Ok(error) => error.into_value(),
+            Err(e) => return e,
+        };
+        // SAFETY: `error` is alive and belongs to this context. The call only
+        // sets a flag on it.
+        unsafe { qjs::JS_SetUncatchableError(self.ctx.as_raw().as_ptr(), error.as_raw()) };
+        self.ctx.throw(error)
     }
 
     /// Builds the host-function trampoline shared by functions and

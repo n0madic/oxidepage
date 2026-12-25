@@ -521,6 +521,11 @@ impl WorkerScopeHost for WorkerHooks {
         self.closing.set(true);
     }
 
+    fn is_stopped(&self) -> bool {
+        // Not while its globals are being installed: see `run`.
+        self.context.get().is_some() && self.link.stop.is_raised()
+    }
+
     fn import_script(&self, url: &str) -> Result<ImportedScript, String> {
         let request = NetRequest::subresource(url, self.initiator()?).of_type(ResourceType::Script);
         let load = self.load_script(request)?;

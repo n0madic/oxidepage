@@ -215,6 +215,11 @@ pub enum JsThrow {
     Range(String),
     /// Throw this exact value.
     Value(JsValue),
+    /// End the script. It cannot catch this, exactly as when the interrupt
+    /// callback asks for it ([`JsRealm::set_interrupt`]).
+    ///
+    /// [`JsRealm::set_interrupt`]: crate::JsRealm::set_interrupt
+    Interrupt,
 }
 
 impl From<JsError> for JsThrow {

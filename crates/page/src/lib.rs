@@ -8820,6 +8820,7 @@ fn report_throw(hooks: &LoopHooks, throw: oxidepage_js::JsThrow) {
     let message = match throw {
         oxidepage_js::JsThrow::Type(m) | oxidepage_js::JsThrow::Range(m) => m,
         oxidepage_js::JsThrow::Value(_) => "exception while firing a lifecycle event".to_owned(),
+        oxidepage_js::JsThrow::Interrupt => "interrupted".to_owned(),
     };
     hooks.report_error(ScriptError::engine(
         ScriptErrorKind::Callback,

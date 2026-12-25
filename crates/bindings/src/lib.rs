@@ -93,6 +93,7 @@ fn engine_error(throw: JsThrow) -> JsError {
     match throw {
         JsThrow::Type(m) | JsThrow::Range(m) => JsError::Engine(m),
         JsThrow::Value(_) => JsError::Engine("exception during bindings install".into()),
+        JsThrow::Interrupt => JsError::Engine("interrupted during bindings install".into()),
     }
 }
 
@@ -1569,6 +1570,7 @@ fn install_fetch(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
             let reason = match thrown {
                 JsThrow::Value(value) => value,
                 JsThrow::Type(message) | JsThrow::Range(message) => cx.type_error_value(&message),
+                JsThrow::Interrupt => return Err(thrown),
             };
             cx.rejected_promise(reason)
         })

@@ -106,6 +106,8 @@ impl WorkerHost for FakeWorkers {
 struct FakePage {
     posted: RefCell<Vec<Arc<SerializedValue>>>,
     closed: Cell<bool>,
+    /// Whether the worker is stopped by the first message it posts.
+    stops: Cell<bool>,
     scripts: RefCell<HashMap<String, ImportedScript>>,
     imported: RefCell<Vec<String>>,
 }
@@ -116,6 +118,9 @@ impl WorkerScopeHost for FakePage {
     }
     fn close(&self) {
         self.closed.set(true);
+    }
+    fn is_stopped(&self) -> bool {
+        self.stops.get() && !self.posted.borrow().is_empty()
     }
     fn import_script(&self, url: &str) -> Result<ImportedScript, String> {
         self.imported.borrow_mut().push(url.to_owned());
@@ -370,6 +375,36 @@ fn location_and_navigator_describe_the_worker() {
         ),
         "true,true,true,false,false"
     );
+}
+
+/// The interpreter asks whether to stop only every so many steps, and a step
+/// may copy a large buffer. So the call during which a worker is stopped is the
+/// last thing its script does, whatever the script makes of it.
+#[test]
+fn a_stopped_worker_does_not_return_from_a_call() {
+    for script in [
+        "for (let i = 0; i < 9; i++) { postMessage(i); }",
+        "for (let i = 0; i < 9; i++) { try { postMessage(i); } catch {} }",
+        "try { postMessage(0); } finally { postMessage(1); }",
+        "[0, 1].forEach((i) => postMessage(i))",
+    ] {
+        let (worker, page) = worker();
+        page.stops.set(true);
+        let error = worker
+            .with_cx(|cx| cx.scope.eval(script, "test.js"))
+            .expect_err(script);
+        assert_eq!(error.message(), "interrupted", "{script}");
+        assert_eq!(page.posted.borrow().len(), 1, "{script}");
+    }
+    // Any call into the engine will do, a getter included.
+    let (worker, page) = worker();
+    page.stops.set(true);
+    let script = "postMessage(0)";
+    let _ = worker.with_cx(|cx| cx.scope.eval(script, "test.js"));
+    let script = "globalThis.n = 0; for (; n < 9; n++) { try { self.name; } catch {} }";
+    let _ = worker.with_cx(|cx| cx.scope.eval(script, "test.js"));
+    page.stops.set(false);
+    assert_eq!(worker.string("String(n)"), "0");
 }
 
 #[test]

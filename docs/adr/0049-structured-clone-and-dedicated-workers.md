@@ -138,6 +138,11 @@ declare a variable of that name.
   what a driver's utility world hears from its worker is not the page's to read.
 - A worker ends by `terminate()`, `close()`, or with the document that owns it.
   Nothing it sent is delivered after `terminate()`.
+- A stopped worker's script does not return from the call into the engine it is
+  in. The interpreter looks at the flag only every ten thousand steps, and a
+  `postMessage` of a large buffer in a loop would copy it many times over by
+  then. A loop that copies without such a call, as `slice` does, still runs until
+  the interpreter looks.
 - `document.open()` ends the document's workers, where HTML would keep them. It
   drops the page's timers and listeners already, and a worker nobody can hear is
   not worth its thread.

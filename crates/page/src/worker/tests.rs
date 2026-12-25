@@ -63,6 +63,8 @@ fn dropping_a_page_ends_its_workers_cleanly() {
         "postMessage(1); while (true) {}",
         "onmessage = () => {}; new FileReader().readAsText(new Blob(['x'])); postMessage(1)",
         "const big = new ArrayBuffer(40 << 20); postMessage(1); for (;;) postMessage(big);",
+        "const big = new ArrayBuffer(40 << 20); postMessage(1);
+         for (;;) try { postMessage(big); } catch {}",
         "postMessage(1)",
     ] {
         let page = page();
@@ -267,11 +269,21 @@ fn everything_a_worker_sends_is_held_back() {
             ),
         );
         page.eval("w.postMessage(0)").expect("evaluates");
-        // The page does not turn its loop, so nothing makes room.
+        // The page does not turn its loop, so nothing makes room. How long the
+        // first takes tells how long to wait for another.
         let events = &page.hooks.workers.events_rx;
+        let posted = Instant::now();
+        while events.is_empty() {
+            assert!(
+                posted.elapsed() < Duration::from_secs(60),
+                "{what}: nothing came"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let long_enough = Duration::from_millis(300).max(posted.elapsed() * 3);
         let mut seen = 0;
         let mut quiet = Instant::now();
-        while quiet.elapsed() < Duration::from_millis(300) {
+        while quiet.elapsed() < long_enough {
             if events.len() != seen {
                 seen = events.len();
                 quiet = Instant::now();

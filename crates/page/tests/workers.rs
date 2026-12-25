@@ -1244,7 +1244,8 @@ fn a_page_with_workers_parks() {
         page.eval_to_string(
             "new Worker(blob('onmessage = () => {}'));
              new Worker(blob('while (true) {}'));
-             globalThis.chatty = log(new Worker(blob('onmessage = () => setInterval(() => postMessage(1), 1)')));
+             globalThis.chatty = log(new Worker(blob(
+                 'let n = 0; onmessage = () => setInterval(() => postMessage(n++), 1)')));
              0",
         )
         .expect("evaluates");
@@ -1277,17 +1278,27 @@ fn a_page_with_workers_parks() {
         page.eval_to_string("chatty.postMessage(0)")
             .expect("evaluates")
     });
-    std::thread::sleep(Duration::from_millis(50));
+    let count = || -> u64 {
+        ask(|page| page.eval_to_string("seen.length").expect("evaluates"))
+            .parse()
+            .expect("a number")
+    };
+    let hear = |least: u64| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while count() < least {
+            assert!(Instant::now() < deadline, "the worker is not heard");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    hear(1);
     ask(|page| {
         page.suspend();
-        page.eval_to_string("seen.length = 0").expect("evaluates")
+        page.eval_to_string("globalThis.last = seen.at(-1); seen.length = 0")
+            .expect("evaluates")
     });
     std::thread::sleep(Duration::from_millis(200));
     let turns = waits();
-    assert_eq!(
-        ask(|page| page.eval_to_string("seen.length").expect("evaluates")),
-        "0"
-    );
+    assert_eq!(count(), 0);
     std::thread::sleep(Duration::from_millis(200));
     // One per message at most: about one a millisecond, not thousands.
     assert!(waits() - turns <= 1000, "a suspended page is spinning");
@@ -1295,13 +1306,14 @@ fn a_page_with_workers_parks() {
         page.resume();
         String::new()
     });
-    std::thread::sleep(Duration::from_millis(50));
-    let delivered: u64 = ask(|page| page.eval_to_string("seen.length").expect("evaluates"))
-        .parse()
-        .expect("a number");
-    assert!(
-        delivered > 20,
-        "only {delivered} messages survived the pause"
+    // How many came meanwhile is up to the machine; none may be missing.
+    hear(20);
+    assert_eq!(
+        ask(|page| {
+            page.eval_to_string("seen.every((n, i) => n === last + 1 + i)")
+                .expect("evaluates")
+        }),
+        "true"
     );
 
     tx.send(PageJob::control(Page::request_close)).unwrap();

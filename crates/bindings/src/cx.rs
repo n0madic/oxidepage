@@ -79,6 +79,14 @@ fn native_inner(f: NativeFn, ce: bool) -> HostFn {
         // `[CEReactions]` call marks above ours, so the slices cannot interleave.
         let mark = ce.then(|| cx.state.dom.borrow().custom_reaction_mark());
         let result = f(&cx, &call);
+        // The interpreter asks whether to stop only every so many steps, and
+        // each may be a call that copies a large buffer. Only a worker is
+        // stopped from outside; on a page this is one check of an `Option`.
+        if let Some(worker) = &cx.state.worker_scope
+            && worker.host.is_stopped()
+        {
+            return Err(JsThrow::Interrupt);
+        }
         if result.is_ok() {
             // A DOM mutation may have added or removed element ids; the names
             // must be visible to the script that resumes after this call, and
