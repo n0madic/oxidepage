@@ -1,8 +1,13 @@
 //! A minimal in-process HTTP test server (design doc §9, Phase 3) for the
 //! WPT `url/` subset: it serves vendored files over loopback and generates
-//! `.any.html`/`.window.html` harness wrappers on the fly, so the engine
-//! loads and runs those tests over the *real* network stack (navigation +
-//! external scripts + `fetch()` of the test's JSON resources).
+//! `.any.html`/`.window.html`/`.worker.html` harness wrappers on the fly, so
+//! the engine loads and runs those tests over the *real* network stack
+//! (navigation + external scripts + `fetch()` of the test's JSON resources).
+//!
+//! A file's `.headers` sibling is honoured as WPT's own server does: it is how a
+//! test gives an extensionless script its type. So is `?pipe=header(Name,Value)`,
+//! which is how one asks for a CORS header. The other pipes, `.sub.` substitution
+//! and Python handlers are not implemented.
 //!
 //! Raw HTTP/1.1 with `Connection: close` per request — enough for the runner,
 //! and it needs no hyper server dependency.
@@ -114,9 +119,17 @@ async fn serve(mut sock: tokio::net::TcpStream, root: &std::path::Path, report_h
         behavioural(&method, &path, &head, &body_bytes)
     } else {
         let (status, content_type, body) = respond(&path, root, report_hook);
+        let mut headers = declared_headers(&path, root);
+        headers.extend(piped_headers(raw_path));
+        if !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        {
+            headers.push((String::from("Content-Type"), content_type.to_owned()));
+        }
         Response {
             status: status.to_owned(),
-            headers: vec![(String::from("Content-Type"), content_type.to_owned())],
+            headers,
             body,
         }
     };
@@ -290,21 +303,15 @@ fn respond(
     if path.ends_with("testharnessreport.js") {
         return ("200 OK", "text/javascript", report_hook.as_bytes().to_vec());
     }
-    // Generate `.any.html` / `.window.html` harness wrappers on the fly.
-    if let Some(stem) = path
-        .strip_suffix(".any.html")
-        .or_else(|| path.strip_suffix(".window.html"))
-    {
-        let js_rel = format!("{stem}{}", any_or_window(path));
-        let Some(file) = resolve_within(root, &js_rel) else {
+    // Generate the harness wrappers on the fly.
+    if let Some((script, wrapper)) = Wrapper::for_path(path) {
+        let Some(file) = resolve_within(root, &script) else {
             return traversal_rejected();
         };
         return match std::fs::read_to_string(&file) {
-            Ok(source) => (
-                "200 OK",
-                "text/html",
-                wrapper(&js_rel, &source).into_bytes(),
-            ),
+            Ok(source) => ("200 OK", content_type(path), {
+                wrapper.build(&script, &source).into_bytes()
+            }),
             Err(_) => (
                 "404 Not Found",
                 "text/plain",
@@ -343,16 +350,112 @@ fn traversal_rejected() -> (&'static str, &'static str, Vec<u8>) {
     ("400 Bad Request", "text/plain", b"invalid path".to_vec())
 }
 
-fn any_or_window(html_path: &str) -> &'static str {
-    if html_path.ends_with(".window.html") {
-        ".window.js"
-    } else {
-        ".any.js"
+/// The headers a vendored file's `.headers` sibling gives it, one `Name: value`
+/// per line.
+fn declared_headers(path: &str, root: &std::path::Path) -> Vec<(String, String)> {
+    let declared = resolve_within(root, &format!("{path}.headers"))
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    declared
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .collect()
+}
+
+/// The headers a request asks for itself: `?pipe=header(Name,Value)`, several
+/// joined with `|`.
+fn piped_headers(raw_path: &str) -> Vec<(String, String)> {
+    let Some((_, query)) = raw_path.split_once('?') else {
+        return Vec::new();
+    };
+    url::form_urlencoded::parse(query.as_bytes())
+        .filter(|(name, _)| name == "pipe")
+        .flat_map(|(_, pipes)| {
+            pipes
+                .split('|')
+                .filter_map(|pipe| pipe.strip_prefix("header(")?.strip_suffix(')'))
+                .filter_map(|arguments| arguments.split_once(','))
+                .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A resource WPT's server makes out of a test script.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wrapper {
+    /// `x.any.html`, `x.window.html`: the test in a window.
+    Window,
+    /// `x.any.worker.html`, `x.worker.html`: a page that runs the test in a
+    /// dedicated worker and collects its results.
+    WorkerPage,
+    /// `x.any.worker.js`: what that worker runs. A `x.worker.js` is written for
+    /// a worker and does the same by itself.
+    WorkerScript,
+}
+
+impl Wrapper {
+    /// What to answer a request for `path` with, and the test script it is made
+    /// from.
+    fn for_path(path: &str) -> Option<(String, Wrapper)> {
+        if let Some(stem) = path.strip_suffix(".any.worker.js") {
+            return Some((format!("{stem}.any.js"), Wrapper::WorkerScript));
+        }
+        if let Some(stem) = path.strip_suffix(".any.worker.html") {
+            return Some((format!("{stem}.any.js"), Wrapper::WorkerPage));
+        }
+        if let Some(stem) = path.strip_suffix(".worker.html") {
+            return Some((format!("{stem}.worker.js"), Wrapper::WorkerPage));
+        }
+        let stem = path
+            .strip_suffix(".html")
+            .filter(|stem| stem.ends_with(".any") || stem.ends_with(".window"))?;
+        Some((format!("{stem}.js"), Wrapper::Window))
+    }
+
+    fn build(self, script: &str, source: &str) -> String {
+        match self {
+            Wrapper::Window => window_wrapper(script, source),
+            Wrapper::WorkerPage => worker_page(script),
+            Wrapper::WorkerScript => worker_script(script, source),
+        }
     }
 }
 
+/// The page that runs `script` in a dedicated worker.
+fn worker_page(script: &str) -> String {
+    let worker = match script.strip_suffix(".any.js") {
+        Some(stem) => format!("{stem}.any.worker.js"),
+        None => script.to_owned(),
+    };
+    format!(
+        "<!doctype html>\n<meta charset=utf-8>\n\
+         <script src=\"/resources/testharness.js\"></script>\n\
+         <script src=\"/resources/testharnessreport.js\"></script>\n\
+         <div id=log></div>\n\
+         <script>fetch_tests_from_worker(new Worker(\"{worker}\" + location.search));</script>\n"
+    )
+}
+
+/// The worker script that runs a `.any.js` test.
+fn worker_script(script: &str, source: &str) -> String {
+    let mut out = String::from(
+        "self.GLOBAL={isWindow(){return false},isWorker(){return true},isShadowRealm(){return false}};\n\
+         importScripts(\"/resources/testharness.js\");\n",
+    );
+    for url in meta_scripts(source, script)
+        .into_iter()
+        .chain([script.to_owned()])
+    {
+        out.push_str(&format!("importScripts(\"{url}\");\n"));
+    }
+    out.push_str("done();\n");
+    out
+}
+
 /// Builds the `.any.html` harness wrapper for a `.any.js`/`.window.js` test.
-fn wrapper(js_url: &str, source: &str) -> String {
+fn window_wrapper(js_url: &str, source: &str) -> String {
     let mut scripts = String::new();
     for meta_script in meta_scripts(source, js_url) {
         scripts.push_str(&format!("<script src=\"{meta_script}\"></script>\n"));
@@ -366,13 +469,51 @@ fn wrapper(js_url: &str, source: &str) -> String {
     )
 }
 
-/// Extracts `// META: script=X` directives, resolving each to a server path.
-fn meta_scripts(source: &str, js_url: &str) -> Vec<String> {
-    let dir = js_url.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+/// The values a test script gives `// META: <key>=…`, in order.
+fn meta_values<'a>(source: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
     source
         .lines()
         .take_while(|l| l.starts_with("//") || l.trim().is_empty())
-        .filter_map(|l| l.trim().strip_prefix("// META: script="))
+        .filter_map(move |l| {
+            // Spaces are optional, and some files leave them out.
+            let directive = l.trim().strip_prefix("//")?.trim_start();
+            directive
+                .strip_prefix("META:")?
+                .trim_start()
+                .strip_prefix(key)?
+                .strip_prefix('=')
+        })
+}
+
+/// The kinds of global object a `.any.js` test runs in, of those there are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AnyGlobals {
+    pub window: bool,
+    pub dedicated_worker: bool,
+}
+
+/// Reads a `.any.js` test's `// META: global=…`. A test without one runs in a
+/// window and in a dedicated worker, as upstream has it.
+#[must_use]
+pub fn any_globals(source: &str) -> AnyGlobals {
+    let Some(value) = meta_values(source, "global").next() else {
+        return AnyGlobals {
+            window: true,
+            dedicated_worker: true,
+        };
+    };
+    let names = || value.split(',').map(str::trim);
+    AnyGlobals {
+        window: names().any(|name| name == "window"),
+        // `worker` is every kind of them.
+        dedicated_worker: names().any(|name| matches!(name, "worker" | "dedicatedworker")),
+    }
+}
+
+/// Extracts `// META: script=X` directives, resolving each to a server path.
+fn meta_scripts(source: &str, js_url: &str) -> Vec<String> {
+    let dir = js_url.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    meta_values(source, "script")
         .map(|s| {
             if s.starts_with('/') {
                 s.to_owned()
@@ -437,6 +578,98 @@ mod tests {
             resolve_within(root, "/./resources/x.js"),
             Some(root.join("./resources/x.js"))
         );
+    }
+
+    #[test]
+    fn a_request_can_ask_for_headers() {
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            piped_headers("/a.js?pipe=header(Access-Control-Allow-Origin,%20*)"),
+            [header("Access-Control-Allow-Origin", "*")]
+        );
+        assert_eq!(
+            piped_headers("/a.js?x=1&pipe=header(A,1)|sub|header(B,2)"),
+            [header("A", "1"), header("B", "2")]
+        );
+        assert!(piped_headers("/a.js?pipe=sub").is_empty());
+        assert!(piped_headers("/a.js").is_empty());
+    }
+
+    #[test]
+    fn wrappers_name_the_script_they_are_made_from() {
+        for (path, expected) in [
+            ("/a/x.any.html", Some(("/a/x.any.js", Wrapper::Window))),
+            (
+                "/a/x.window.html",
+                Some(("/a/x.window.js", Wrapper::Window)),
+            ),
+            (
+                "/a/x.any.worker.html",
+                Some(("/a/x.any.js", Wrapper::WorkerPage)),
+            ),
+            (
+                "/a/x.any.worker.js",
+                Some(("/a/x.any.js", Wrapper::WorkerScript)),
+            ),
+            (
+                "/a/x.worker.html",
+                Some(("/a/x.worker.js", Wrapper::WorkerPage)),
+            ),
+            ("/a/x.worker.js", None),
+            ("/a/x.any.js", None),
+            ("/a/x.html", None),
+            ("/a/any.html", None),
+        ] {
+            let expected = expected.map(|(script, kind)| (script.to_owned(), kind));
+            assert_eq!(Wrapper::for_path(path), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_worker_runs_the_harness_the_meta_scripts_and_the_test() {
+        let source = "// META: global=worker\n// META: script=helper.js\n\ntest();";
+        let script = worker_script("/a/x.any.js", source);
+        let imports: Vec<&str> = script
+            .lines()
+            .filter_map(|line| line.strip_prefix("importScripts(\"")?.strip_suffix("\");"))
+            .collect();
+        assert_eq!(
+            imports,
+            ["/resources/testharness.js", "/a/helper.js", "/a/x.any.js"]
+        );
+        assert!(worker_page("/a/x.any.js").contains("new Worker(\"/a/x.any.worker.js\""));
+        assert!(worker_page("/a/x.worker.js").contains("new Worker(\"/a/x.worker.js\""));
+    }
+
+    #[test]
+    fn a_test_says_which_globals_it_is_for() {
+        let globals = |window, dedicated_worker| AnyGlobals {
+            window,
+            dedicated_worker,
+        };
+        for (source, expected) in [
+            ("test();", globals(true, true)),
+            ("// META: title=x\ntest();", globals(true, true)),
+            ("// META: global=window", globals(true, false)),
+            ("// META: global=worker", globals(false, true)),
+            ("//META: global=worker", globals(false, true)),
+            (
+                "// META: title=x\n// META: global=window, dedicatedworker",
+                globals(true, true),
+            ),
+            (
+                "// META: global=sharedworker,serviceworker",
+                globals(false, false),
+            ),
+            (
+                "// META: global=dedicatedworker-module",
+                globals(false, false),
+            ),
+            // Only the head of the file is metadata.
+            ("test();\n// META: global=window", globals(true, true)),
+        ] {
+            assert_eq!(any_globals(source), expected, "{source}");
+        }
     }
 
     #[test]

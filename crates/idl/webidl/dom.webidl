@@ -17,6 +17,7 @@ dictionary EventInit {
   boolean composed = false;
 };
 
+[Exposed=(Window,Worker)]
 interface Event {
   constructor(DOMString type, optional EventInit eventInitDict = {});
 
@@ -53,6 +54,7 @@ dictionary CustomEventInit : EventInit {
   any detail = null;
 };
 
+[Exposed=(Window,Worker)]
 interface CustomEvent : Event {
   constructor(DOMString type, optional CustomEventInit eventInitDict = {});
 
@@ -63,6 +65,7 @@ interface CustomEvent : Event {
 
 typedef double DOMHighResTimeStamp;
 
+[Exposed=(Window,Worker)]
 interface EventTarget {
   constructor();
 
@@ -90,12 +93,14 @@ dictionary AddEventListenerOptions : EventListenerOptions {
 // Abort primitives (DOM §3.2). The static `AbortSignal.abort()` /
 // `AbortSignal.timeout()` are hand-installed (`installLateGlobals`); the
 // codegen supports neither static operations nor `AbortSignal.any`.
+[Exposed=(Window,Worker)]
 interface AbortController {
   constructor();
   [SameObject] readonly attribute AbortSignal signal;
   undefined abort(optional any reason);
 };
 
+[Exposed=(Window,Worker)]
 interface AbortSignal : EventTarget {
   readonly attribute boolean aborted;
   readonly attribute any reason;

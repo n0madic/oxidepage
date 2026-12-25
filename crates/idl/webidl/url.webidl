@@ -2,6 +2,7 @@
 // `url` crate. `searchParams` is typed as a pass-through interface (Raw); the
 // static `URL.parse`/`URL.canParse` are hand-registered in `install_url`.
 
+[Exposed=(Window,Worker)]
 interface URL {
   constructor(USVString url, optional USVString base);
 
@@ -21,6 +22,7 @@ interface URL {
   USVString toJSON();
 };
 
+[Exposed=(Window,Worker)]
 interface URLSearchParams {
   constructor(optional any init = "");
 

@@ -8,6 +8,7 @@
 // (like `URL.parse`). `toJSON()` is expressed as `any` — the imp returns a
 // finished plain object with all eight members.
 
+[Exposed=(Window,Worker)]
 interface DOMRectReadOnly {
   constructor(optional unrestricted double x = 0, optional unrestricted double y = 0,
               optional unrestricted double width = 0, optional unrestricted double height = 0);
@@ -24,6 +25,7 @@ interface DOMRectReadOnly {
   any toJSON();
 };
 
+[Exposed=(Window,Worker)]
 interface DOMRect : DOMRectReadOnly {
   constructor(optional unrestricted double x = 0, optional unrestricted double y = 0,
               optional unrestricted double width = 0, optional unrestricted double height = 0);

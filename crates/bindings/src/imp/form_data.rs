@@ -133,7 +133,7 @@ pub(crate) fn construct_the_entry_list(
                                         // buffer: building the entry list for a
                                         // form post must not copy the upload.
                                         data: Rc::new(crate::filedata::BlobData::shared_file(
-                                            Rc::clone(&file.bytes),
+                                            std::sync::Arc::clone(&file.bytes),
                                             file.content_type.clone(),
                                             file.name.clone(),
                                             file.last_modified,

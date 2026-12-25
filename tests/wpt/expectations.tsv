@@ -2670,8 +2670,11 @@ custom-elements/upgrading.html	Infinite constructor recursion with upgrade(this)
 custom-elements/upgrading.html	Inserting an unresolved custom element into the document of an iframe must enqueue a custom element upgrade reaction	FAIL
 custom-elements/upgrading.html	__harness__	OK
 dom/events/AddEventListenerOptions-once.any.js	__harness__	OK
+dom/events/AddEventListenerOptions-once.any.worker.html	__harness__	OK
 dom/events/AddEventListenerOptions-passive.any.js	__harness__	OK
+dom/events/AddEventListenerOptions-passive.any.worker.html	__harness__	OK
 dom/events/AddEventListenerOptions-signal.any.js	__harness__	OK
+dom/events/AddEventListenerOptions-signal.any.worker.html	__harness__	OK
 dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onblur to Window	FAIL
 dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onblur	FAIL
 dom/events/Body-FrameSet-Event-Handlers.html	Set HTMLFrameSetElement.onblur	FAIL
@@ -2681,6 +2684,7 @@ dom/events/CustomEvent.html	initCustomEvent's default parameter values.	FAIL
 dom/events/Event-cancelBubble.html	__harness__	OK
 dom/events/Event-constants.html	__harness__	OK
 dom/events/Event-constructors.any.js	__harness__	OK
+dom/events/Event-constructors.any.worker.html	__harness__	OK
 dom/events/Event-defaultPrevented-after-dispatch.html	__harness__	OK
 dom/events/Event-defaultPrevented.html	__harness__	OK
 dom/events/Event-dispatch-bubble-canceled.html	__harness__	OK
@@ -2775,6 +2779,8 @@ dom/events/Event-init-while-dispatching.html	__harness__	OK
 dom/events/Event-initEvent.html	__harness__	OK
 dom/events/Event-isTrusted.any.js	Event-isTrusted	FAIL
 dom/events/Event-isTrusted.any.js	__harness__	OK
+dom/events/Event-isTrusted.any.worker.html	Event-isTrusted	FAIL
+dom/events/Event-isTrusted.any.worker.html	__harness__	OK
 dom/events/Event-propagation.html	__harness__	OK
 dom/events/Event-returnValue.html	__harness__	OK
 dom/events/Event-stopImmediatePropagation.html	__harness__	OK
@@ -2808,8 +2814,11 @@ dom/events/EventListenerOptions-capture.html	Supports capture option	FAIL
 dom/events/EventListenerOptions-capture.html	__harness__	OK
 dom/events/EventTarget-add-listener-platform-object.html	__harness__	OK
 dom/events/EventTarget-add-remove-listener.any.js	__harness__	OK
+dom/events/EventTarget-add-remove-listener.any.worker.html	__harness__	OK
 dom/events/EventTarget-addEventListener.any.js	__harness__	OK
+dom/events/EventTarget-addEventListener.any.worker.html	__harness__	OK
 dom/events/EventTarget-constructible.any.js	__harness__	OK
+dom/events/EventTarget-constructible.any.worker.html	__harness__	OK
 dom/events/EventTarget-dispatchEvent-returnvalue.html	__harness__	OK
 dom/events/EventTarget-dispatchEvent.html	Capturing event listeners should be called before non-capturing ones	FAIL
 dom/events/EventTarget-dispatchEvent.html	If the event's initialized flag is not set, an InvalidStateError must be thrown (BeforeUnloadEvent).	FAIL
@@ -2820,6 +2829,7 @@ dom/events/EventTarget-dispatchEvent.html	If the event's initialized flag is not
 dom/events/EventTarget-dispatchEvent.html	If the event's initialized flag is not set, an InvalidStateError must be thrown (StorageEvent).	FAIL
 dom/events/EventTarget-dispatchEvent.html	__harness__	OK
 dom/events/EventTarget-removeEventListener.any.js	__harness__	OK
+dom/events/EventTarget-removeEventListener.any.worker.html	__harness__	OK
 dom/events/EventTarget-this-of-listener.html	__harness__	OK
 dom/events/KeyEvent-initKeyEvent.html	__harness__	OK
 dom/events/click-on-absolute-pseudo.html	Click on pseudo-element that disappears on mousedown	FAIL
@@ -2847,6 +2857,7 @@ dom/events/event-global.html	window.event is set to the current event, which is 
 dom/events/event-global.html	window.event is undefined if the target is in a shadow tree (event dispatched inside shadow tree)	FAIL
 dom/events/event-global.html	window.event is undefined if the target is in a shadow tree (event dispatched outside shadow tree)	FAIL
 dom/events/event-global.html	window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)	FAIL
+dom/events/event-global.worker.html	__harness__	OK
 dom/events/event-handler-attribute-replace-preserves-passive.html	__harness__	OK
 dom/events/event-src-element-nullable.html	__harness__	OK
 dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	TIMEOUT
@@ -4935,6 +4946,40 @@ dom/nodes/attributes.html	xmlns should be allowed as local name	FAIL
 dom/nodes/attributes.html	xmlns should be allowed as prefix in the XMLNS namespace	FAIL
 dom/nodes/attributes.html	xmlns should be allowed as qualified name in the XMLNS namespace	FAIL
 dom/nodes/case.html	__harness__	OK
+dom/nodes/getElementsByClassName-01.htm	__harness__	OK
+dom/nodes/getElementsByClassName-02.htm	__harness__	OK
+dom/nodes/getElementsByClassName-03.htm	__harness__	OK
+dom/nodes/getElementsByClassName-04.htm	__harness__	OK
+dom/nodes/getElementsByClassName-05.htm	__harness__	OK
+dom/nodes/getElementsByClassName-06.htm	__harness__	OK
+dom/nodes/getElementsByClassName-07.htm	__harness__	OK
+dom/nodes/getElementsByClassName-08.htm	__harness__	OK
+dom/nodes/getElementsByClassName-09.htm	__harness__	OK
+dom/nodes/getElementsByClassName-12.htm	__harness__	OK
+dom/nodes/getElementsByClassName-13.htm	__harness__	OK
+dom/nodes/getElementsByClassName-14.htm	__harness__	OK
+dom/nodes/getElementsByClassName-14.htm	document.getElementsByClassName(): case-insensitive (quirks mode)	FAIL
+dom/nodes/getElementsByClassName-15.htm	__harness__	OK
+dom/nodes/getElementsByClassName-16.htm	__harness__	OK
+dom/nodes/getElementsByClassName-17.htm	__harness__	OK
+dom/nodes/getElementsByClassName-18.htm	__harness__	OK
+dom/nodes/getElementsByClassName-19.htm	__harness__	OK
+dom/nodes/getElementsByClassName-20.htm	__harness__	OK
+dom/nodes/getElementsByClassName-20.htm	get elements in document then add element to collection	FAIL
+dom/nodes/getElementsByClassName-21.htm	__harness__	OK
+dom/nodes/getElementsByClassName-21.htm	delete element from collection	FAIL
+dom/nodes/getElementsByClassName-22.htm	__harness__	OK
+dom/nodes/getElementsByClassName-22.htm	move item in collection order	FAIL
+dom/nodes/getElementsByClassName-23.htm	__harness__	OK
+dom/nodes/getElementsByClassName-24.htm	__harness__	OK
+dom/nodes/getElementsByClassName-25.htm	__harness__	OK
+dom/nodes/getElementsByClassName-25.htm	verify spacing is handled correctly	FAIL
+dom/nodes/getElementsByClassName-26.htm	__harness__	OK
+dom/nodes/getElementsByClassName-27.htm	__harness__	OK
+dom/nodes/getElementsByClassName-28.htm	__harness__	OK
+dom/nodes/getElementsByClassName-29.htm	__harness__	OK
+dom/nodes/getElementsByClassName-30.htm	__harness__	OK
+dom/nodes/getElementsByClassName-31.htm	__harness__	OK
 dom/nodes/getElementsByClassName-32.html	__harness__	OK
 dom/nodes/getElementsByClassName-empty-set.html	Passing a space to getElementsByClassName should return an empty HTMLCollection	FAIL
 dom/nodes/getElementsByClassName-empty-set.html	Passing an empty string to getElementsByClassName should return an empty HTMLCollection	FAIL
@@ -4988,71 +5033,147 @@ html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-sp
 html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=true	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html	__harness__	OK
+html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Array instance	FAIL
+html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Date instance	FAIL
+html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Object instance	FAIL
+html/webappapis/structured-clone/structured-clone-cross-realm-method.html	RegExp instance	FAIL
+html/webappapis/structured-clone/structured-clone-cross-realm-method.html	__harness__	OK
+html/webappapis/structured-clone/structured-clone.any.js	A detached platform object cannot be transferred	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	A subclass instance will be received as its closest transferable superclass	PRECONDITION_FAILED
+html/webappapis/structured-clone/structured-clone.any.js	An object whose interface is deleted from the global object must still be received	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Array ImageBitmap object, ImageBitmap 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Array ImageBitmap object, ImageBitmap 1x1 transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Array ImageData object, ImageData 1x1 non-transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Array ImageData object, ImageData 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Growable SharedArrayBuffer	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	ImageBitmap	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	ImageBitmap 1x1 non-transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	ImageBitmap 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	ImageData 1x1 non-transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	ImageData 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	MessagePort	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Object ImageBitmap object, ImageBitmap 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Object ImageBitmap object, ImageBitmap 1x1 transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Object ImageData object, ImageData 1x1 non-transparent non-black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	Object ImageData object, ImageData 1x1 transparent black	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	OffscreenCanvas	FAIL
+html/webappapis/structured-clone/structured-clone.any.js	__harness__	OK
+html/webappapis/structured-clone/structured-clone.any.worker.html	A detached platform object cannot be transferred	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	A subclass instance will be received as its closest transferable superclass	PRECONDITION_FAILED
+html/webappapis/structured-clone/structured-clone.any.worker.html	An object whose interface is deleted from the global object must still be received	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	Growable SharedArrayBuffer	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	ImageBitmap	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	MessagePort	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	OffscreenCanvas	FAIL
+html/webappapis/structured-clone/structured-clone.any.worker.html	__harness__	OK
 performance-timeline/buffered-does-not-sync-invoke.html	__harness__	OK
 performance-timeline/buffered-flag-after-timeout.any.js	__harness__	OK
+performance-timeline/buffered-flag-after-timeout.any.worker.html	__harness__	OK
 performance-timeline/buffered-flag-observer.any.js	__harness__	OK
+performance-timeline/buffered-flag-observer.any.worker.html	__harness__	OK
 performance-timeline/buffered-flag-with-entryTypes-observer.tentative.any.js	__harness__	OK
+performance-timeline/buffered-flag-with-entryTypes-observer.tentative.any.worker.html	__harness__	OK
 performance-timeline/case-sensitivity.any.js	__harness__	OK
 performance-timeline/case-sensitivity.any.js	getEntriesByName values are case sensitive	FAIL
+performance-timeline/case-sensitivity.any.worker.html	__harness__	OK
+performance-timeline/case-sensitivity.any.worker.html	getEntriesByName values are case sensitive	FAIL
 performance-timeline/droppedentriescount.any.js	__harness__	OK
-performance-timeline/get-invalid-entries.html	Get invalid entries from worker and window.	FAIL
+performance-timeline/droppedentriescount.any.worker.html	__harness__	OK
 performance-timeline/get-invalid-entries.html	__harness__	OK
 performance-timeline/idlharness.any.js	__harness__	OK
 performance-timeline/idlharness.any.js	idl_test setup	FAIL
+performance-timeline/idlharness.any.worker.html	__harness__	ERROR
 performance-timeline/multiple-buffered-flag-observers.any.js	__harness__	OK
+performance-timeline/multiple-buffered-flag-observers.any.worker.html	__harness__	OK
 performance-timeline/navigation-id-worker-created-entries.html	Navigation id of performance entries created by workers should be 0.	FAIL
 performance-timeline/navigation-id-worker-created-entries.html	__harness__	OK
 performance-timeline/not-clonable.html	Test that a postMessage of a performance entry fails	FAIL
 performance-timeline/not-clonable.html	__harness__	OK
 performance-timeline/observer-buffered-false.any.js	__harness__	OK
+performance-timeline/observer-buffered-false.any.worker.html	__harness__	OK
 performance-timeline/performanceentry-tojson.any.js	__harness__	OK
+performance-timeline/performanceentry-tojson.any.worker.html	__harness__	OK
 performance-timeline/po-callback-mutate.any.js	__harness__	OK
+performance-timeline/po-callback-mutate.any.worker.html	__harness__	OK
 performance-timeline/po-disconnect-removes-observed-types.any.js	__harness__	OK
+performance-timeline/po-disconnect-removes-observed-types.any.worker.html	__harness__	OK
 performance-timeline/po-disconnect.any.js	__harness__	OK
+performance-timeline/po-disconnect.any.worker.html	__harness__	OK
 performance-timeline/po-entries-sort.any.js	__harness__	OK
+performance-timeline/po-entries-sort.any.worker.html	__harness__	OK
 performance-timeline/po-getentries.any.js	__harness__	OK
+performance-timeline/po-getentries.any.worker.html	__harness__	OK
 performance-timeline/po-mark-measure.any.js	__harness__	OK
+performance-timeline/po-mark-measure.any.worker.html	__harness__	OK
 performance-timeline/po-observe-repeated-type.any.js	__harness__	OK
+performance-timeline/po-observe-repeated-type.any.worker.html	__harness__	OK
 performance-timeline/po-observe-type.any.js	__harness__	OK
+performance-timeline/po-observe-type.any.worker.html	__harness__	OK
 performance-timeline/po-observe.any.js	__harness__	OK
+performance-timeline/po-observe.any.worker.html	__harness__	OK
 performance-timeline/po-observe.html	PerformanceObserverInit.buffered should retrieve previously buffered entries	TIMEOUT
 performance-timeline/po-observe.html	__harness__	TIMEOUT
 performance-timeline/po-resource.html	__harness__	OK
 performance-timeline/po-takeRecords.any.js	__harness__	OK
+performance-timeline/po-takeRecords.any.worker.html	__harness__	OK
 performance-timeline/supportedEntryTypes-cross-realm-access.html	__harness__	OK
 performance-timeline/supportedEntryTypes.any.js	__harness__	OK
+performance-timeline/supportedEntryTypes.any.worker.html	__harness__	OK
 performance-timeline/timing-removed-iframe.html	Test that a removed iframe which timing is accessed does not crash the renderer.	FAIL
 performance-timeline/timing-removed-iframe.html	__harness__	OK
 performance-timeline/webtiming-resolution.any.js	Verifies the resolution of performance.now() is at least 5 microseconds.	FAIL
 performance-timeline/webtiming-resolution.any.js	__harness__	OK
-performance-timeline/worker-with-performance-observer.html	Worker: Test Performance Observer inside a worker.	FAIL
+performance-timeline/webtiming-resolution.any.worker.html	Verifies the resolution of performance.now() is at least 5 microseconds.	FAIL
+performance-timeline/webtiming-resolution.any.worker.html	__harness__	OK
 performance-timeline/worker-with-performance-observer.html	__harness__	OK
 streams/idlharness.any.js	__harness__	OK
 streams/idlharness.any.js	idl_test setup	FAIL
+streams/idlharness.any.worker.html	__harness__	ERROR
 streams/piping/abort.any.js	__harness__	OK
 streams/piping/abort.any.js	pipeTo on a teed readable byte stream should only be aborted when both branches are aborted	FAIL
+streams/piping/abort.any.worker.html	__harness__	OK
+streams/piping/abort.any.worker.html	pipeTo on a teed readable byte stream should only be aborted when both branches are aborted	FAIL
 streams/piping/close-propagation-backward.any.js	__harness__	OK
+streams/piping/close-propagation-backward.any.worker.html	__harness__	OK
 streams/piping/close-propagation-forward.any.js	__harness__	OK
+streams/piping/close-propagation-forward.any.worker.html	__harness__	OK
 streams/piping/error-propagation-backward.any.js	__harness__	OK
+streams/piping/error-propagation-backward.any.worker.html	__harness__	OK
 streams/piping/error-propagation-forward.any.js	__harness__	OK
+streams/piping/error-propagation-forward.any.worker.html	__harness__	OK
 streams/piping/flow-control.any.js	__harness__	OK
+streams/piping/flow-control.any.worker.html	__harness__	OK
 streams/piping/general-addition.any.js	__harness__	OK
+streams/piping/general-addition.any.worker.html	__harness__	OK
 streams/piping/general.any.js	__harness__	OK
+streams/piping/general.any.worker.html	__harness__	OK
 streams/piping/multiple-propagation.any.js	__harness__	OK
+streams/piping/multiple-propagation.any.worker.html	__harness__	OK
 streams/piping/pipe-through.any.js	__harness__	OK
+streams/piping/pipe-through.any.worker.html	__harness__	OK
 streams/piping/then-interception.any.js	__harness__	OK
 streams/piping/then-interception.any.js	tee should not be observable	FAIL
+streams/piping/then-interception.any.worker.html	__harness__	OK
+streams/piping/then-interception.any.worker.html	tee should not be observable	FAIL
 streams/piping/throwing-options.any.js	__harness__	OK
 streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventAbort throws	FAIL
 streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventCancel throws	FAIL
 streams/piping/throwing-options.any.js	pipeThrough should stop after getting preventClose throws	FAIL
 streams/piping/throwing-options.any.js	pipeThrough should stop after getting signal throws	FAIL
+streams/piping/throwing-options.any.worker.html	__harness__	OK
+streams/piping/throwing-options.any.worker.html	pipeThrough should stop after getting preventAbort throws	FAIL
+streams/piping/throwing-options.any.worker.html	pipeThrough should stop after getting preventCancel throws	FAIL
+streams/piping/throwing-options.any.worker.html	pipeThrough should stop after getting preventClose throws	FAIL
+streams/piping/throwing-options.any.worker.html	pipeThrough should stop after getting signal throws	FAIL
 streams/piping/transform-streams.any.js	Piping through an identity transform stream should close the destination when the source closes	FAIL
 streams/piping/transform-streams.any.js	__harness__	OK
+streams/piping/transform-streams.any.worker.html	Piping through an identity transform stream should close the destination when the source closes	FAIL
+streams/piping/transform-streams.any.worker.html	__harness__	OK
 streams/queuing-strategies-size-function-per-global.window.js	ByteLengthQueuingStrategy size should be different for objects in different realms	FAIL
 streams/queuing-strategies-size-function-per-global.window.js	CountQueuingStrategy size should be different for objects in different realms	FAIL
 streams/queuing-strategies-size-function-per-global.window.js	__harness__	OK
 streams/queuing-strategies.any.js	__harness__	OK
+streams/queuing-strategies.any.worker.html	__harness__	OK
 streams/readable-streams/async-iterator.any.js	Acquiring a reader after exhaustively async-iterating a stream	FAIL
 streams/readable-streams/async-iterator.any.js	Acquiring a reader after partially async-iterating a stream	FAIL
 streams/readable-streams/async-iterator.any.js	Acquiring a reader after return()ing from a stream that errors	FAIL
@@ -5095,15 +5216,64 @@ streams/readable-streams/async-iterator.any.js	return(); next() with delayed can
 streams/readable-streams/async-iterator.any.js	return(); return()	FAIL
 streams/readable-streams/async-iterator.any.js	return(); return() [no awaiting]	FAIL
 streams/readable-streams/async-iterator.any.js	values() throws if there's already a lock	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Acquiring a reader after exhaustively async-iterating a stream	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Acquiring a reader after partially async-iterating a stream	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Acquiring a reader after return()ing from a stream that errors	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Acquiring a reader and reading the remaining chunks after partially async-iterating a stream with preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async iterator instances should have the correct list of properties	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a closed stream never executes the loop body, but works fine	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a partially consumed stream	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a pull source	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a pull source manually	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a pull source with undefined values	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a push source	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating a push source with undefined values	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating an empty but not closed/errored stream never executes the loop body and stalls the async function	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Async-iterating an errored stream throws	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when breaking inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when breaking inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when manually calling return(); preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when manually calling return(); preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when returning inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when returning inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when throwing inside loop body; preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.worker.html	Cancellation behavior when throwing inside loop body; preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	__harness__	OK
+streams/readable-streams/async-iterator.any.worker.html	close() while next() is pending	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() rejects if the stream errors	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); next() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); return()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; next() that reports an error; next()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; return()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	next() that succeeds; return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return() does not rejects if the stream has not errored yet	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return() rejects if the stream has errored	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return() should unlock the stream synchronously when preventCancel = false	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return() should unlock the stream synchronously when preventCancel = true	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); next()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); next() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); next() with delayed cancel()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); next() with delayed cancel() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); return()	FAIL
+streams/readable-streams/async-iterator.any.worker.html	return(); return() [no awaiting]	FAIL
+streams/readable-streams/async-iterator.any.worker.html	values() throws if there's already a lock	FAIL
 streams/readable-streams/bad-strategies.any.js	__harness__	OK
+streams/readable-streams/bad-strategies.any.worker.html	__harness__	OK
 streams/readable-streams/bad-underlying-sources.any.js	__harness__	OK
+streams/readable-streams/bad-underlying-sources.any.worker.html	__harness__	OK
 streams/readable-streams/cancel.any.js	__harness__	OK
+streams/readable-streams/cancel.any.worker.html	__harness__	OK
 streams/readable-streams/constructor.any.js	__harness__	OK
+streams/readable-streams/constructor.any.worker.html	__harness__	OK
 streams/readable-streams/count-queuing-strategy-integration.any.js	__harness__	OK
+streams/readable-streams/count-queuing-strategy-integration.any.worker.html	__harness__	OK
 streams/readable-streams/cross-realm-crash.window.js	__harness__	OK
 streams/readable-streams/cross-realm-crash.window.js	should not crash on reading from stream cancelled in destroyed realm	FAIL
 streams/readable-streams/default-reader.any.js	__harness__	OK
+streams/readable-streams/default-reader.any.worker.html	__harness__	OK
 streams/readable-streams/floating-point-total-queue-size.any.js	__harness__	OK
+streams/readable-streams/floating-point-total-queue-size.any.worker.html	__harness__	OK
 streams/readable-streams/from.any.js	ReadableStream.from accepts a ReadableStream	FAIL
 streams/readable-streams/from.any.js	ReadableStream.from accepts a ReadableStream async iterator	FAIL
 streams/readable-streams/from.any.js	ReadableStream.from accepts a Set	FAIL
@@ -5142,8 +5312,48 @@ streams/readable-streams/from.any.js	ReadableStream.from: stream errors when nex
 streams/readable-streams/from.any.js	ReadableStream.from: stream errors when next() throws synchronously	FAIL
 streams/readable-streams/from.any.js	ReadableStream.from: stream stalls when next() never settles	FAIL
 streams/readable-streams/from.any.js	__harness__	OK
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a ReadableStream	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a ReadableStream async iterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a Set	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a Set iterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a string	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a sync generator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a sync iterable of promises	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a sync iterable of values	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts a sync iterable with a function iterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an array iterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an array of promises	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an array of values	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an async generator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an async iterable	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an async iterable with a function iterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from accepts an empty iterable	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from ignores @@iterator if @@asyncIterator exists	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from ignores a null @@asyncIterator	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from re-throws errors from calling the @@asyncIterator method	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from re-throws errors from calling the @@iterator method	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from(array), push() to array while reading	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: calls next() after first read()	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancel() rejects when return() fulfills with a non-object	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancel() rejects when return() is not a method	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancel() rejects when return() rejects	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancel() rejects when return() throws synchronously	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancel() resolves when return() method is missing	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: cancelling the returned stream calls and awaits return()	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: reader.cancel() inside next()	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: reader.cancel() inside return()	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: reader.read() inside next()	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: return() is not called when iterator completes normally	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: stream errors when next() fulfills with a non-object	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: stream errors when next() rejects	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: stream errors when next() returns a non-object	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: stream errors when next() throws synchronously	FAIL
+streams/readable-streams/from.any.worker.html	ReadableStream.from: stream stalls when next() never settles	FAIL
+streams/readable-streams/from.any.worker.html	__harness__	OK
 streams/readable-streams/garbage-collection.any.js	__harness__	OK
+streams/readable-streams/garbage-collection.any.worker.html	__harness__	OK
 streams/readable-streams/general.any.js	__harness__	OK
+streams/readable-streams/general.any.worker.html	__harness__	OK
 streams/readable-streams/global.html	Can enqueue chunks from multiple globals	FAIL
 streams/readable-streams/global.html	Cancel promise is created in same global as stream	FAIL
 streams/readable-streams/global.html	Closed Promise in correct global	FAIL
@@ -5157,26 +5367,48 @@ streams/readable-streams/global.html	__harness__	OK
 streams/readable-streams/owning-type-message-port.tentative.any.js	Second branch of owning ReadableStream tee should end up into errors with transfer only values	FAIL
 streams/readable-streams/owning-type-message-port.tentative.any.js	Transferred MessageChannel works as expected	FAIL
 streams/readable-streams/owning-type-message-port.tentative.any.js	__harness__	OK
+streams/readable-streams/owning-type-message-port.tentative.any.worker.html	Second branch of owning ReadableStream tee should end up into errors with transfer only values	FAIL
+streams/readable-streams/owning-type-message-port.tentative.any.worker.html	Transferred MessageChannel works as expected	FAIL
+streams/readable-streams/owning-type-message-port.tentative.any.worker.html	__harness__	OK
 streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should clone JS Objects with serializables when teeing	FAIL
 streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should clone serializable objects when teeing	FAIL
 streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should close serialized chunks	FAIL
 streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should error when trying to enqueue not serializable values	FAIL
 streams/readable-streams/owning-type-video-frame.tentative.any.js	ReadableStream of type owning should transfer JS chunks with transferred values	FAIL
 streams/readable-streams/owning-type-video-frame.tentative.any.js	__harness__	OK
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	ReadableStream of type owning should clone JS Objects with serializables when teeing	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	ReadableStream of type owning should clone serializable objects when teeing	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	ReadableStream of type owning should close serialized chunks	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	ReadableStream of type owning should error when trying to enqueue not serializable values	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	ReadableStream of type owning should transfer JS chunks with transferred values	FAIL
+streams/readable-streams/owning-type-video-frame.tentative.any.worker.html	__harness__	OK
 streams/readable-streams/owning-type.tentative.any.js	ReadableStream can be constructed with owning type	FAIL
 streams/readable-streams/owning-type.tentative.any.js	ReadableStream of type owning should call start with a ReadableStreamDefaultController	FAIL
 streams/readable-streams/owning-type.tentative.any.js	ReadableStream of type owning should transfer enqueued chunks	FAIL
 streams/readable-streams/owning-type.tentative.any.js	ReadableStream should be able to call enqueue with an empty transfer list	FAIL
 streams/readable-streams/owning-type.tentative.any.js	ReadableStream should check transfer parameter	FAIL
 streams/readable-streams/owning-type.tentative.any.js	__harness__	OK
+streams/readable-streams/owning-type.tentative.any.worker.html	ReadableStream can be constructed with owning type	FAIL
+streams/readable-streams/owning-type.tentative.any.worker.html	ReadableStream of type owning should call start with a ReadableStreamDefaultController	FAIL
+streams/readable-streams/owning-type.tentative.any.worker.html	ReadableStream of type owning should transfer enqueued chunks	FAIL
+streams/readable-streams/owning-type.tentative.any.worker.html	ReadableStream should be able to call enqueue with an empty transfer list	FAIL
+streams/readable-streams/owning-type.tentative.any.worker.html	ReadableStream should check transfer parameter	FAIL
+streams/readable-streams/owning-type.tentative.any.worker.html	__harness__	OK
 streams/readable-streams/patched-global.any.js	ReadableStream async iterator should use the original values of getReader() and ReadableStreamDefaultReader methods	FAIL
 streams/readable-streams/patched-global.any.js	ReadableStream tee() should not call the global ReadableStream	FAIL
 streams/readable-streams/patched-global.any.js	ReadableStream tee() should not touch Object.prototype properties	FAIL
 streams/readable-streams/patched-global.any.js	__harness__	OK
 streams/readable-streams/patched-global.any.js	tee() should not call Promise.prototype.then()	FAIL
+streams/readable-streams/patched-global.any.worker.html	ReadableStream async iterator should use the original values of getReader() and ReadableStreamDefaultReader methods	FAIL
+streams/readable-streams/patched-global.any.worker.html	ReadableStream tee() should not call the global ReadableStream	FAIL
+streams/readable-streams/patched-global.any.worker.html	ReadableStream tee() should not touch Object.prototype properties	FAIL
+streams/readable-streams/patched-global.any.worker.html	__harness__	OK
+streams/readable-streams/patched-global.any.worker.html	tee() should not call Promise.prototype.then()	FAIL
 streams/readable-streams/read-task-handling.window.js	__harness__	OK
 streams/readable-streams/reentrant-strategies.any.js	__harness__	OK
 streams/readable-streams/reentrant-strategies.any.js	tee() inside size() should work	FAIL
+streams/readable-streams/reentrant-strategies.any.worker.html	__harness__	OK
+streams/readable-streams/reentrant-strategies.any.worker.html	tee() inside size() should work	FAIL
 streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches in reverse order should aggregate the cancel reasons into an array	FAIL
 streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches in sequence with delay	FAIL
 streams/readable-streams/tee.any.js	ReadableStream teeing: canceling both branches should aggregate the cancel reasons into an array	FAIL
@@ -5203,23 +5435,66 @@ streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when origina
 streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when original stream errors while branch 1 is reading	FAIL
 streams/readable-streams/tee.any.js	ReadableStreamTee stops pulling when original stream errors while branch 2 is reading	FAIL
 streams/readable-streams/tee.any.js	__harness__	OK
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling both branches in reverse order should aggregate the cancel reasons into an array	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling both branches in sequence with delay	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling both branches should aggregate the cancel reasons into an array	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling branch1 should finish when branch2 reads until end of stream	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling branch1 should finish when original stream errors	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling branch1 should not impact branch2	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: canceling branch2 should not impact branch1	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: closing the original should immediately close the branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: enqueue() and close() while both branches are pulling	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: erroring a teed stream should error both branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: erroring a teed stream should properly handle canceled branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: erroring the original should immediately error the branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: errors in the source should propagate to both branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: failing to cancel the original stream should cause cancel() to reject on branches	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: failing to cancel when canceling both branches in sequence with delay	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: rs.tee() returns an array of two ReadableStreams	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: should be able to read one branch to the end without affecting the other	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStream teeing: values should be equal across each branch	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee should not pull more chunks than can fit in the branch queue	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee should not pull when original is already errored	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee should not use a modified ReadableStream constructor from the global object	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee should only pull enough to fill the emptiest queue	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while both branches are reading	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while branch 1 is reading	FAIL
+streams/readable-streams/tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while branch 2 is reading	FAIL
+streams/readable-streams/tee.any.worker.html	__harness__	OK
 streams/readable-streams/templated.any.js	ReadableStream (empty): instances have the correct methods and properties	FAIL
 streams/readable-streams/templated.any.js	__harness__	OK
+streams/readable-streams/templated.any.worker.html	ReadableStream (empty): instances have the correct methods and properties	FAIL
+streams/readable-streams/templated.any.worker.html	__harness__	OK
 streams/writable-streams/aborting.any.js	__harness__	OK
+streams/writable-streams/aborting.any.worker.html	__harness__	OK
 streams/writable-streams/bad-strategies.any.js	__harness__	OK
+streams/writable-streams/bad-strategies.any.worker.html	__harness__	OK
 streams/writable-streams/bad-underlying-sinks.any.js	__harness__	OK
+streams/writable-streams/bad-underlying-sinks.any.worker.html	__harness__	OK
 streams/writable-streams/byte-length-queuing-strategy.any.js	__harness__	OK
+streams/writable-streams/byte-length-queuing-strategy.any.worker.html	__harness__	OK
 streams/writable-streams/close.any.js	__harness__	OK
+streams/writable-streams/close.any.worker.html	__harness__	OK
 streams/writable-streams/constructor.any.js	__harness__	OK
+streams/writable-streams/constructor.any.worker.html	__harness__	OK
 streams/writable-streams/count-queuing-strategy.any.js	__harness__	OK
+streams/writable-streams/count-queuing-strategy.any.worker.html	__harness__	OK
 streams/writable-streams/error.any.js	__harness__	OK
+streams/writable-streams/error.any.worker.html	__harness__	OK
 streams/writable-streams/floating-point-total-queue-size.any.js	__harness__	OK
+streams/writable-streams/floating-point-total-queue-size.any.worker.html	__harness__	OK
 streams/writable-streams/garbage-collection.any.js	__harness__	OK
+streams/writable-streams/garbage-collection.any.worker.html	__harness__	OK
 streams/writable-streams/general.any.js	__harness__	OK
+streams/writable-streams/general.any.worker.html	__harness__	OK
 streams/writable-streams/properties.any.js	__harness__	OK
+streams/writable-streams/properties.any.worker.html	__harness__	OK
 streams/writable-streams/reentrant-strategy.any.js	__harness__	OK
+streams/writable-streams/reentrant-strategy.any.worker.html	__harness__	OK
 streams/writable-streams/start.any.js	__harness__	OK
+streams/writable-streams/start.any.worker.html	__harness__	OK
 streams/writable-streams/write.any.js	__harness__	OK
+streams/writable-streams/write.any.worker.html	__harness__	OK
 url/javascript-urls.window.js	__harness__	OK
 url/javascript-urls.window.js	javascript: URL that fails to parse due to invalid host	FAIL
 url/percent-encoding.window.js	Input A with encoding big5	FAIL
@@ -5363,6 +5638,66 @@ url/url-constructor.any.js	Parsing: <non-special:opaque     #hi> without base	FA
 url/url-constructor.any.js	Parsing: <non-special:opaque  #hi> without base	FAIL
 url/url-constructor.any.js	Parsing: <non-special:opaque  ?hi> without base	FAIL
 url/url-constructor.any.js	__harness__	OK
+url/url-constructor.any.worker.html	Parsing: <..> against <abc://x/y/z/C:/>	FAIL
+url/url-constructor.any.worker.html	Parsing: </..//localhost//pig> against <file://lion/>	FAIL
+url/url-constructor.any.worker.html	Parsing: </////mouse> against <file:///elephant>	FAIL
+url/url-constructor.any.worker.html	Parsing: <////one/two> against <file:///>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///\//\//test> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///example.org/../../> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///example.org/../path/../../> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///example.org/../path/../../path> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///example.org/../path> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///example.org/path> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <///test> against <http://example.org/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <//localhost//pig> against <file://lion/>	FAIL
+url/url-constructor.any.worker.html	Parsing: </> against <file://h/C:/a/b>	FAIL
+url/url-constructor.any.worker.html	Parsing: </C:/> against <file://host/>	FAIL
+url/url-constructor.any.worker.html	Parsing: </\//\/a/../> against <file:///>	FAIL
+url/url-constructor.any.worker.html	Parsing: </c:/foo/bar> against <file://host/path>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C| /> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|#> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|/> against <file://host/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|/> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|> against <file://host/D:/dir1/dir2/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|?> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <C|\> against <file://host/dir/file>	FAIL
+url/url-constructor.any.worker.html	Parsing: <\/a> against <foo://foo/a>	FAIL
+url/url-constructor.any.worker.html	Parsing: <\/localhost//pig> against <file://lion/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <\\a> against <foo://foo/a>	FAIL
+url/url-constructor.any.worker.html	Parsing: <\a> against <foo://foo/a>	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:.//p> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:/.//p> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:///.//> against <file:////>	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:////foo> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:////one/two> against <file:///>	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:///w|/m> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://\/localhost//cat> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://localhost////foo> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://localhost//a//../..//> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://localhost//a//../..//foo> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://spider///> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file://xn--/p> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:/C:/> against <file://host/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:C:/> against <file://host/>	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:\\//> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:\\\\#guppy> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:\\\\> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:\\\\?fox> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <file:\\localhost//> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://10.0.0.XN--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://10.0.0.xN--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://10.0.0.xn--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://a.b.c.XN--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://a.b.c.Xn--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <http://a.b.c.xn--pokxncvks> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <https://xn--/> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <non-special:opaque      #hi> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <non-special:opaque      #hi> without base #2	FAIL
+url/url-constructor.any.worker.html	Parsing: <non-special:opaque     #hi> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <non-special:opaque  #hi> without base	FAIL
+url/url-constructor.any.worker.html	Parsing: <non-special:opaque  ?hi> without base	FAIL
+url/url-constructor.any.worker.html	__harness__	OK
 url/url-origin.any.js	Origin parsing: <http://10.0.0.XN--pokxncvks> without base	FAIL
 url/url-origin.any.js	Origin parsing: <http://10.0.0.xN--pokxncvks> without base	FAIL
 url/url-origin.any.js	Origin parsing: <http://10.0.0.xn--pokxncvks> without base	FAIL
@@ -5371,7 +5706,16 @@ url/url-origin.any.js	Origin parsing: <http://a.b.c.Xn--pokxncvks> without base	
 url/url-origin.any.js	Origin parsing: <http://a.b.c.xn--pokxncvks> without base	FAIL
 url/url-origin.any.js	Origin parsing: <https://xn--/> without base	FAIL
 url/url-origin.any.js	__harness__	OK
+url/url-origin.any.worker.html	Origin parsing: <http://10.0.0.XN--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <http://10.0.0.xN--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <http://10.0.0.xn--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <http://a.b.c.XN--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <http://a.b.c.Xn--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <http://a.b.c.xn--pokxncvks> without base	FAIL
+url/url-origin.any.worker.html	Origin parsing: <https://xn--/> without base	FAIL
+url/url-origin.any.worker.html	__harness__	OK
 url/url-searchparams.any.js	__harness__	OK
+url/url-searchparams.any.worker.html	__harness__	OK
 url/url-setters-a-area.window.js	<a>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters-a-area.window.js	<a>: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL
@@ -5410,6 +5754,7 @@ url/url-setters-a-area.window.js	<area>: Setting <sc:space  ?query#fragment>.sea
 url/url-setters-a-area.window.js	<area>: Setting <sc:space ?query>.search = ''	FAIL
 url/url-setters-a-area.window.js	__harness__	OK
 url/url-setters-stripping.any.js	__harness__	OK
+url/url-setters-stripping.any.worker.html	__harness__	OK
 url/url-setters.any.js	URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters.any.js	URL: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
 url/url-setters.any.js	URL: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL
@@ -5432,9 +5777,34 @@ url/url-setters.any.js	URL: Setting <sc:space  ?query#fragment>.hash = ''	FAIL
 url/url-setters.any.js	URL: Setting <sc:space  ?query#fragment>.search = ''	FAIL
 url/url-setters.any.js	URL: Setting <sc:space ?query>.search = ''	FAIL
 url/url-setters.any.js	__harness__	OK
+url/url-setters.any.worker.html	URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths	FAIL
+url/url-setters.any.worker.html	URL: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths	FAIL
+url/url-setters.any.worker.html	URL: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths	FAIL
+url/url-setters.any.worker.html	URL: Setting <data:space ?query>.search = '' Trailing spaces and opaque paths	FAIL
+url/url-setters.any.worker.html	URL: Setting <file:///unicorn>.pathname = '//\/' File URLs and (back)slashes	FAIL
+url/url-setters.any.worker.html	URL: Setting <file:///unicorn>.pathname = '//monkey/..//' File URLs and (back)slashes	FAIL
+url/url-setters.any.worker.html	URL: Setting <file://monkey/>.pathname = '\\' File URLs and (back)slashes	FAIL
+url/url-setters.any.worker.html	URL: Setting <https://example.com/>.host = 'xn--'	FAIL
+url/url-setters.any.worker.html	URL: Setting <https://example.com/>.hostname = 'xn--'	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/.//>.pathname = 'p' Drop /. from path	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/.//p>.hostname = ''	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/.//p>.hostname = 'h' Drop /. from path	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/>.pathname = '/..//p'	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/>.pathname = '/.//p' Serialize /. in path	FAIL
+url/url-setters.any.worker.html	URL: Setting <non-spec:/>.pathname = '//p'	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc://example.net>.pathname = '#' # needs to be encoded, non-special scheme	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc://example.net>.pathname = '?' ? needs to be encoded, non-special scheme	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc:space    #fragment>.hash = ''	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc:space  ?query#fragment>.hash = ''	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc:space  ?query#fragment>.search = ''	FAIL
+url/url-setters.any.worker.html	URL: Setting <sc:space ?query>.search = ''	FAIL
+url/url-setters.any.worker.html	__harness__	OK
 url/url-statics-canparse.any.js	__harness__	OK
+url/url-statics-canparse.any.worker.html	__harness__	OK
 url/url-statics-parse.any.js	__harness__	OK
+url/url-statics-parse.any.worker.html	__harness__	OK
 url/url-tojson.any.js	__harness__	OK
+url/url-tojson.any.worker.html	__harness__	OK
 url/urlencoded-parser.any.js	__harness__	OK
 url/urlencoded-parser.any.js	request.formData() with input: 	FAIL
 url/urlencoded-parser.any.js	request.formData() with input: %61+%4d%4D=	FAIL
@@ -5506,48 +5876,157 @@ url/urlencoded-parser.any.js	response.formData() with input: id=0&value=%	FAIL
 url/urlencoded-parser.any.js	response.formData() with input: test	FAIL
 url/urlencoded-parser.any.js	response.formData() with input: †&†=x	FAIL
 url/urlencoded-parser.any.js	response.formData() with input: ﻿test=﻿	FAIL
+url/urlencoded-parser.any.worker.html	__harness__	OK
+url/urlencoded-parser.any.worker.html	request.formData() with input: 	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %61+%4d%4D=	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %61=a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %=a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %C2	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %C2x	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %EF%BB%BFtest=%EF%BB%BF	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %EF%BF%BF=%EF%BF%BF	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %FE%FF	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %FF%FE	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %a=a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: %a_=a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: &	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: &&&a=b&&&&c=d&	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: &a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: =b	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: _charset_=windows-1252&test=%C2x	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a&	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a&a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a&b&c	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a==a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=a&a=b&a=c	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=a+b+c+d	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=b	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=b&c=d	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: a=b&c=d&	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: b=%%2a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: b=%2%2af%2a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: b=%2sf%2a	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: id=0&value=%	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: test	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: †&†=x	FAIL
+url/urlencoded-parser.any.worker.html	request.formData() with input: ﻿test=﻿	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: 	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %61+%4d%4D=	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %61=a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %=a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %C2	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %C2x	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %EF%BB%BFtest=%EF%BB%BF	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %EF%BF%BF=%EF%BF%BF	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %FE%FF	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %FF%FE	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %a=a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: %a_=a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: &	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: &&&a=b&&&&c=d&	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: &a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: =b	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: _charset_=windows-1252&test=%C2x	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a&	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a&a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a&b&c	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a==a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=a&a=b&a=c	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=a+b+c+d	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=b	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=b&c=d	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: a=b&c=d&	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: b=%%2a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: b=%2%2af%2a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: b=%2sf%2a	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: id=0&value=%	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: test	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: †&†=x	FAIL
+url/urlencoded-parser.any.worker.html	response.formData() with input: ﻿test=﻿	FAIL
 url/urlsearchparams-append.any.js	__harness__	OK
+url/urlsearchparams-append.any.worker.html	__harness__	OK
 url/urlsearchparams-constructor.any.js	Construct with 2 unpaired surrogates (no trailing)	FAIL
 url/urlsearchparams-constructor.any.js	Construct with 3 unpaired surrogates (no leading)	FAIL
 url/urlsearchparams-constructor.any.js	Constructor with sequence of sequences of strings	FAIL
 url/urlsearchparams-constructor.any.js	Custom [Symbol.iterator]	FAIL
 url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	FAIL
 url/urlsearchparams-constructor.any.js	__harness__	OK
+url/urlsearchparams-constructor.any.worker.html	Construct with 2 unpaired surrogates (no trailing)	FAIL
+url/urlsearchparams-constructor.any.worker.html	Construct with 3 unpaired surrogates (no leading)	FAIL
+url/urlsearchparams-constructor.any.worker.html	Constructor with sequence of sequences of strings	FAIL
+url/urlsearchparams-constructor.any.worker.html	Custom [Symbol.iterator]	FAIL
+url/urlsearchparams-constructor.any.worker.html	URLSearchParams constructor, DOMException as argument	FAIL
+url/urlsearchparams-constructor.any.worker.html	__harness__	OK
 url/urlsearchparams-delete.any.js	Changing the query of a URL with an opaque path with trailing spaces	FAIL
 url/urlsearchparams-delete.any.js	Changing the query of a URL with an opaque path with trailing spaces and a fragment	FAIL
 url/urlsearchparams-delete.any.js	__harness__	OK
+url/urlsearchparams-delete.any.worker.html	Changing the query of a URL with an opaque path with trailing spaces	FAIL
+url/urlsearchparams-delete.any.worker.html	Changing the query of a URL with an opaque path with trailing spaces and a fragment	FAIL
+url/urlsearchparams-delete.any.worker.html	__harness__	OK
 url/urlsearchparams-foreach.any.js	For-of Check	FAIL
 url/urlsearchparams-foreach.any.js	__harness__	OK
 url/urlsearchparams-foreach.any.js	delete current param during iteration	FAIL
 url/urlsearchparams-foreach.any.js	delete every param seen during iteration	FAIL
 url/urlsearchparams-foreach.any.js	delete next param during iteration	FAIL
+url/urlsearchparams-foreach.any.worker.html	For-of Check	FAIL
+url/urlsearchparams-foreach.any.worker.html	__harness__	OK
+url/urlsearchparams-foreach.any.worker.html	delete current param during iteration	FAIL
+url/urlsearchparams-foreach.any.worker.html	delete every param seen during iteration	FAIL
+url/urlsearchparams-foreach.any.worker.html	delete next param during iteration	FAIL
 url/urlsearchparams-get.any.js	__harness__	OK
+url/urlsearchparams-get.any.worker.html	__harness__	OK
 url/urlsearchparams-getall.any.js	__harness__	OK
+url/urlsearchparams-getall.any.worker.html	__harness__	OK
 url/urlsearchparams-has.any.js	__harness__	OK
+url/urlsearchparams-has.any.worker.html	__harness__	OK
 url/urlsearchparams-set.any.js	__harness__	OK
+url/urlsearchparams-set.any.worker.html	__harness__	OK
 url/urlsearchparams-size.any.js	__harness__	OK
+url/urlsearchparams-size.any.worker.html	__harness__	OK
 url/urlsearchparams-sort.any.js	Parse and sort: ﬃ&🌈	FAIL
 url/urlsearchparams-sort.any.js	URL parse and sort: ﬃ&🌈	FAIL
 url/urlsearchparams-sort.any.js	__harness__	OK
+url/urlsearchparams-sort.any.worker.html	Parse and sort: ﬃ&🌈	FAIL
+url/urlsearchparams-sort.any.worker.html	URL parse and sort: ﬃ&🌈	FAIL
+url/urlsearchparams-sort.any.worker.html	__harness__	OK
 url/urlsearchparams-stringifier.any.js	__harness__	OK
+url/urlsearchparams-stringifier.any.worker.html	__harness__	OK
 user-timing/buffered-flag.any.js	__harness__	OK
+user-timing/buffered-flag.any.worker.html	__harness__	OK
 user-timing/case-sensitivity.any.js	__harness__	OK
+user-timing/case-sensitivity.any.worker.html	__harness__	OK
 user-timing/clearMarks.html	__harness__	OK
 user-timing/clearMeasures.html	__harness__	OK
 user-timing/clear_all_marks.any.js	__harness__	OK
+user-timing/clear_all_marks.any.worker.html	__harness__	OK
 user-timing/clear_all_measures.any.js	__harness__	OK
+user-timing/clear_all_measures.any.worker.html	__harness__	OK
 user-timing/clear_non_existent_mark.any.js	__harness__	OK
+user-timing/clear_non_existent_mark.any.worker.html	__harness__	OK
 user-timing/clear_non_existent_measure.any.js	__harness__	OK
+user-timing/clear_non_existent_measure.any.worker.html	__harness__	OK
 user-timing/clear_one_mark.any.js	__harness__	OK
+user-timing/clear_one_mark.any.worker.html	__harness__	OK
 user-timing/clear_one_measure.any.js	__harness__	OK
+user-timing/clear_one_measure.any.worker.html	__harness__	OK
 user-timing/entry_type.any.js	Validate the user timing entry type PerformanceMark	FAIL
 user-timing/entry_type.any.js	Validate the user timing entry type PerformanceMeasure	FAIL
 user-timing/entry_type.any.js	__harness__	OK
+user-timing/entry_type.any.worker.html	Validate the user timing entry type PerformanceMark	FAIL
+user-timing/entry_type.any.worker.html	Validate the user timing entry type PerformanceMeasure	FAIL
+user-timing/entry_type.any.worker.html	__harness__	OK
 user-timing/idlharness.any.js	__harness__	OK
 user-timing/idlharness.any.js	idl_test setup	FAIL
+user-timing/idlharness.any.worker.html	__harness__	ERROR
 user-timing/invoke_with_timing_attributes.html	__harness__	OK
+user-timing/invoke_with_timing_attributes.worker.html	__harness__	OK
 user-timing/invoke_without_parameter.html	__harness__	OK
 user-timing/mark-entry-constructor.any.js	__harness__	OK
+user-timing/mark-entry-constructor.any.worker.html	__harness__	OK
 user-timing/mark-errors.any.js	[new PerformanceMark]: Infinity should be rejected as the mark-options.	FAIL
 user-timing/mark-errors.any.js	[new PerformanceMark]: NaN should be rejected as the mark-options.	FAIL
 user-timing/mark-errors.any.js	[new PerformanceMark]: Number should be rejected as the mark-options.	FAIL
@@ -5557,10 +6036,22 @@ user-timing/mark-errors.any.js	[performance.mark]: NaN should be rejected as the
 user-timing/mark-errors.any.js	[performance.mark]: Number should be rejected as the mark-options.	FAIL
 user-timing/mark-errors.any.js	[performance.mark]: String should be rejected as the mark-options.	FAIL
 user-timing/mark-errors.any.js	__harness__	OK
+user-timing/mark-errors.any.worker.html	[new PerformanceMark]: Infinity should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[new PerformanceMark]: NaN should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[new PerformanceMark]: Number should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[new PerformanceMark]: String should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[performance.mark]: Infinity should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[performance.mark]: NaN should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[performance.mark]: Number should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	[performance.mark]: String should be rejected as the mark-options.	FAIL
+user-timing/mark-errors.any.worker.html	__harness__	OK
 user-timing/mark-l3.any.js	__harness__	OK
+user-timing/mark-l3.any.worker.html	__harness__	OK
 user-timing/mark-measure-feature-detection.html	__harness__	OK
 user-timing/mark-measure-return-objects.any.js	__harness__	OK
+user-timing/mark-measure-return-objects.any.worker.html	__harness__	OK
 user-timing/mark.any.js	__harness__	OK
+user-timing/mark.any.worker.html	__harness__	OK
 user-timing/mark.html	__harness__	OK
 user-timing/mark_exceptions.html	__harness__	OK
 user-timing/measure-exceptions.html	Passing 'domComplete' as a mark to measure API should cause error when the mark is empty.	FAIL
@@ -5578,9 +6069,14 @@ user-timing/measure-exceptions.html	Passing 51.15 as a mark to measure API shoul
 user-timing/measure-exceptions.html	__harness__	OK
 user-timing/measure-l3.any.js	When the end mark is given and the start is unprovided, the end time of the measure entry should be the end mark's time, the start time should be 0.	FAIL
 user-timing/measure-l3.any.js	__harness__	OK
+user-timing/measure-l3.any.worker.html	When the end mark is given and the start is unprovided, the end time of the measure entry should be the end mark's time, the start time should be 0.	FAIL
+user-timing/measure-l3.any.worker.html	__harness__	OK
 user-timing/measure-with-dict.any.js	__harness__	OK
 user-timing/measure-with-dict.any.js	measure entries' detail and start/end are customizable	FAIL
 user-timing/measure-with-dict.any.js	measure should throw a TypeError when passed an invalid argument combination	FAIL
+user-timing/measure-with-dict.any.worker.html	__harness__	OK
+user-timing/measure-with-dict.any.worker.html	measure entries' detail and start/end are customizable	FAIL
+user-timing/measure-with-dict.any.worker.html	measure should throw a TypeError when passed an invalid argument combination	FAIL
 user-timing/measure.html	__harness__	OK
 user-timing/measure_associated_with_navigation_timing.html	Measure from most recent mark to navigationStart should have longer duration.	FAIL
 user-timing/measure_associated_with_navigation_timing.html	Measure of current mark to navigationStart should be negative value.	FAIL
@@ -5599,8 +6095,462 @@ user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("
 user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_nav_end")[0].startTime is correct	FAIL
 user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_no_end")[0].startTime is correct	FAIL
 user-timing/measure_syntax_err.any.js	__harness__	OK
+user-timing/measure_syntax_err.any.worker.html	__harness__	OK
 user-timing/measures.html	__harness__	OK
+user-timing/performance-measure-invalid.worker.html	__harness__	OK
 user-timing/structured-serialize-detail.any.js	__harness__	OK
+user-timing/structured-serialize-detail.any.worker.html	__harness__	OK
 user-timing/supported-usertiming-types.any.js	__harness__	OK
+user-timing/supported-usertiming-types.any.worker.html	__harness__	OK
 user-timing/user-timing-tojson.html	__harness__	OK
 user-timing/user_timing_exists.any.js	__harness__	OK
+user-timing/user_timing_exists.any.worker.html	__harness__	OK
+workers/Worker-base64.any.worker.html	__harness__	OK
+workers/Worker-call.worker.html	__harness__	OK
+workers/Worker-constructor-proto.any.worker.html	__harness__	OK
+workers/Worker-creation-happens-in-parallel.https.html	Tests that creation of a "new Worker()" will occur in parallel	FAIL
+workers/Worker-creation-happens-in-parallel.https.html	__harness__	OK
+workers/Worker-custom-event.any.worker.html	__harness__	OK
+workers/Worker-formdata.any.worker.html	__harness__	OK
+workers/Worker-location.sub.any.worker.html	Test WorkerLocation properties.	FAIL
+workers/Worker-location.sub.any.worker.html	__harness__	OK
+workers/Worker-messageport.html	Test getting messages from a worker on a port.	FAIL
+workers/Worker-messageport.html	Test sending many messages to workers using ports.	FAIL
+workers/Worker-messageport.html	Test sending message to a worker on a port.	FAIL
+workers/Worker-messageport.html	Test sending messages to workers with no port.	FAIL
+workers/Worker-messageport.html	__harness__	OK
+workers/Worker-multi-port.html	Test postMessage on channel with previous failed postMessage calls.	FAIL
+workers/Worker-multi-port.html	Test postMessage with incorrect ports throws exception	FAIL
+workers/Worker-multi-port.html	Test postMessage with no port.	FAIL
+workers/Worker-multi-port.html	Test postMessage with no ports and empty array.	FAIL
+workers/Worker-multi-port.html	Test postMessage with null ports throws exception.	FAIL
+workers/Worker-multi-port.html	Test postMessage with two ports.	FAIL
+workers/Worker-multi-port.html	__harness__	OK
+workers/Worker-nested-importScripts-error.html	__harness__	OK
+workers/Worker-postMessage-happens-in-parallel.https.html	Tests that calling "worker.postMessage()" will occur truly in parallel to the main JS thread	TIMEOUT
+workers/Worker-postMessage-happens-in-parallel.https.html	__harness__	TIMEOUT
+workers/Worker-replace-event-handler.any.worker.html	__harness__	OK
+workers/Worker-replace-global-constructor.any.worker.html	__harness__	OK
+workers/Worker-replace-self.any.worker.html	__harness__	OK
+workers/Worker-simultaneous-errors.html	__harness__	OK
+workers/Worker-structure-message.html	__harness__	OK
+workers/Worker-terminate-forever-during-evaluation.html	__harness__	OK
+workers/Worker-terminate-forever.html	__harness__	OK
+workers/Worker-termination-with-port-messages.html	This test terminates a worker when there are many undelivered MessagePort messages still waiting to be dispatched into the Worker Context. This causes termination of JS execution and test should not try to dispatch the remaining messages. Test succeeds if it does not hang or crash (if worker thread is running in the separate process, that process could hang or crash).	FAIL
+workers/Worker-termination-with-port-messages.html	__harness__	OK
+workers/Worker-timeout-cancel-order.html	__harness__	OK
+workers/Worker-timeout-decreasing-order.html	__harness__	OK
+workers/Worker-timeout-increasing-order.html	__harness__	OK
+workers/WorkerGlobalScope-close.html	__harness__	OK
+workers/WorkerGlobalScope_ErrorEvent_colno.htm	__harness__	OK
+workers/WorkerGlobalScope_ErrorEvent_filename.htm	__harness__	OK
+workers/WorkerGlobalScope_ErrorEvent_lineno.htm	__harness__	OK
+workers/WorkerGlobalScope_ErrorEvent_message.htm	__harness__	OK
+workers/WorkerGlobalScope_importScripts.htm	__harness__	OK
+workers/WorkerGlobalScope_importScripts_NetworkErr.htm	__harness__	OK
+workers/WorkerGlobalScope_importScripts_NosniffErr.htm	__harness__	OK
+workers/WorkerGlobalScope_requestAnimationFrame.worker.html	WorkerGlobalScope_requestAnimationFrame	FAIL
+workers/WorkerGlobalScope_requestAnimationFrame.worker.html	__harness__	OK
+workers/WorkerGlobalScope_setInterval.htm	__harness__	OK
+workers/WorkerGlobalScope_setTimeout.htm	__harness__	OK
+workers/WorkerLocation-origin.sub.window.js	__harness__	TIMEOUT
+workers/WorkerLocation-origin.sub.window.js	workerLocation.origin must use ASCII code points	TIMEOUT
+workers/WorkerLocation.htm	__harness__	OK
+workers/WorkerLocation_hash.htm	__harness__	OK
+workers/WorkerLocation_hash_encoding.htm	__harness__	OK
+workers/WorkerLocation_hash_nonexist.htm	__harness__	OK
+workers/WorkerLocation_host.htm	__harness__	OK
+workers/WorkerLocation_hostname.htm	__harness__	OK
+workers/WorkerLocation_href.htm	__harness__	OK
+workers/WorkerLocation_pathname.htm	__harness__	OK
+workers/WorkerLocation_port.htm	__harness__	OK
+workers/WorkerLocation_protocol.htm	__harness__	OK
+workers/WorkerLocation_search.htm	__harness__	OK
+workers/WorkerLocation_search_empty.htm	__harness__	OK
+workers/WorkerLocation_search_fragment.htm	__harness__	OK
+workers/WorkerLocation_search_nonexist.htm	__harness__	OK
+workers/WorkerNavigator-hardware-concurrency.any.worker.html	__harness__	OK
+workers/WorkerNavigator.any.worker.html	__harness__	OK
+workers/WorkerNavigator_appName.htm	__harness__	OK
+workers/WorkerNavigator_appVersion.htm	__harness__	OK
+workers/WorkerNavigator_onLine.htm	__harness__	OK
+workers/WorkerNavigator_platform.htm	__harness__	OK
+workers/WorkerNavigator_userAgent.htm	__harness__	OK
+workers/WorkerNavigator_userAgentData.http.html	__harness__	OK
+workers/WorkerNavigator_userAgentData.https.html	Platform version and wow64-ness on Linux and Fuchsia should contain fixed values	FAIL
+workers/WorkerNavigator_userAgentData.https.html	Test that userAgentData is available in workers in secure contexts	FAIL
+workers/WorkerNavigator_userAgentData.https.html	__harness__	OK
+workers/WorkerPerformanceNow.html	__harness__	OK
+workers/Worker_ErrorEvent_bubbles_cancelable.htm	__harness__	OK
+workers/Worker_ErrorEvent_error.htm	__harness__	OK
+workers/Worker_ErrorEvent_filename.htm	__harness__	OK
+workers/Worker_ErrorEvent_lineno.htm	__harness__	OK
+workers/Worker_ErrorEvent_message.htm	__harness__	OK
+workers/Worker_ErrorEvent_type.htm	__harness__	OK
+workers/Worker_NosniffErr.htm	__harness__	OK
+workers/Worker_basic.htm	__harness__	OK
+workers/Worker_cross_origin_security_err.htm	__harness__	OK
+workers/Worker_dispatchEvent_ErrorEvent.htm	__harness__	OK
+workers/Worker_script_mimetype.htm	HTTP(S) URLs which respond with text/plain MIME type must not work on SharedWorkers	FAIL
+workers/Worker_script_mimetype.htm	__harness__	OK
+workers/Worker_terminate_event_queue.htm	__harness__	OK
+workers/abrupt-completion.html	DedicatedWorker should correctly handle abrupt completion	FAIL
+workers/abrupt-completion.html	SharedWorker should correctly handle abrupt completion	FAIL
+workers/abrupt-completion.html	__harness__	OK
+workers/constructors/Worker/AbstractWorker.onerror.html	__harness__	OK
+workers/constructors/Worker/Blob-url.html	__harness__	OK
+workers/constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	__harness__	OK
+workers/constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of onoffline	FAIL
+workers/constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of ononline	FAIL
+workers/constructors/Worker/Worker-constructor.html	__harness__	OK
+workers/constructors/Worker/constructor-utf16-bom.html	__harness__	OK
+workers/constructors/Worker/ctor-1.html	__harness__	OK
+workers/constructors/Worker/ctor-null.html	__harness__	OK
+workers/constructors/Worker/ctor-undefined.html	__harness__	OK
+workers/constructors/Worker/expected-self-properties.worker.html	__harness__	OK
+workers/constructors/Worker/expected-self-properties.worker.html	existence of EventSource	FAIL
+workers/constructors/Worker/expected-self-properties.worker.html	existence of MessageChannel	FAIL
+workers/constructors/Worker/expected-self-properties.worker.html	existence of WebSocket	FAIL
+workers/constructors/Worker/expected-self-properties.worker.html	existence of Worker	FAIL
+workers/constructors/Worker/same-origin.html	__harness__	OK
+workers/constructors/Worker/terminate.html	__harness__	OK
+workers/constructors/Worker/unexpected-self-properties.worker.html	__harness__	OK
+workers/constructors/Worker/use-base-url.html	__harness__	OK
+workers/data-url.html	__harness__	OK
+workers/data-url.html	indexedDB is present	FAIL
+workers/dedicated-worker-from-blob-url.window.js	__harness__	OK
+workers/dedicated-worker-in-data-url-context.window.js	Create a data url dedicated worker in a data url dedicated worker	FAIL
+workers/dedicated-worker-in-data-url-context.window.js	Create a data url dedicated worker in a data url frame	FAIL
+workers/dedicated-worker-in-data-url-context.window.js	Create a dedicated worker in a data url dedicated worker	FAIL
+workers/dedicated-worker-in-data-url-context.window.js	Create a dedicated worker in a data url frame	FAIL
+workers/dedicated-worker-in-data-url-context.window.js	__harness__	OK
+workers/dedicated-worker-parse-error-failure.html	__harness__	OK
+workers/dedicated-worker-runtime-error-is-not-parse-error.html	__harness__	OK
+workers/examples/fetch_tests_from_worker.html	__harness__	OK
+workers/examples/general.any.worker.html	__harness__	OK
+workers/examples/general.worker.html	__harness__	OK
+workers/importscripts_mime.any.worker.html	__harness__	OK
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: application/javascript is allowed.	FAIL
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/ecmascript is allowed.	FAIL
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/javascript is allowed.	FAIL
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/javascript; charset=utf-8 is allowed.	FAIL
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/javascript;bla;bla is allowed.	FAIL
+workers/importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/javascript;charset=utf-8 is allowed.	FAIL
+workers/importscripts_mime_local.any.worker.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/EventTarget.worker.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/onmessage.worker.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/event-ports-dedicated.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/event-ports-dedicated.html	e.ports in dedicated worker	FAIL
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/imagedata-cloned-canvas-in-array.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/imagedata-cloned-canvas-in-array.html	posting an imagedata (from a cloned canvas) in an array	FAIL
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html	Properties of the 'message' event	FAIL
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/return-value.worker.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-dictionary.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null-in-array.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-undefined.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/setting-postMessage.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-imagedata.html	__harness__	OK
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-imagedata.html	structured clone of ImageData	FAIL
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/close/incoming-message.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/close/sending-messages.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/close/setInterval.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/close/setTimeout.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/location/members.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/location/redirect-module.html	WorkerLocation with redirects: module dedicated workers	TIMEOUT
+workers/interfaces/WorkerGlobalScope/location/redirect-module.html	__harness__	TIMEOUT
+workers/interfaces/WorkerGlobalScope/location/redirect.html	WorkerLocation with redirects: classic dedicated workers	TIMEOUT
+workers/interfaces/WorkerGlobalScope/location/redirect.html	__harness__	TIMEOUT
+workers/interfaces/WorkerGlobalScope/location/returns-same-object.any.worker.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/location/setting-members.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/location/worker-separate-file.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/handled.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/message-module-DOMException.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/message-module-Error.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/not-handled.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/onerror/propagate-to-window-onerror.html	__harness__	OK
+workers/interfaces/WorkerGlobalScope/self.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/WindowTimers/001.html	__harness__	OK
+workers/interfaces/WorkerUtils/WindowTimers/002.html	__harness__	OK
+workers/interfaces/WorkerUtils/WindowTimers/003.html	__harness__	OK
+workers/interfaces/WorkerUtils/WindowTimers/004.html	__harness__	OK
+workers/interfaces/WorkerUtils/WindowTimers/005.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/001.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/002.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/003.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/004.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/005.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/006.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/007.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/008.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/009.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/010.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/011.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/012.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/blob-url.worker.html	Revoking a blob URL in an earlier script will not fail	FAIL
+workers/interfaces/WorkerUtils/importScripts/blob-url.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Cross-origin syntax error	FAIL
+workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Cross-origin throw	FAIL
+workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error	FAIL
+workers/interfaces/WorkerUtils/importScripts/report-error-cross-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error	FAIL
+workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-cross-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/002.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/003.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/004.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/005.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/006.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/007.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/008.worker.html	__harness__	OK
+workers/interfaces/WorkerUtils/navigator/language.html	__harness__	OK
+workers/modules/dedicated-worker-import-blob-url.any.js	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.js	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.js	__harness__	OK
+workers/modules/dedicated-worker-import-blob-url.any.js	eval(import()).	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Dynamic import and then static import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Dynamic import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Nested dynamic import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Nested static import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Static import and then dynamic import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	Static import.	FAIL
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	__harness__	OK
+workers/modules/dedicated-worker-import-blob-url.any.worker.html	eval(import()).	FAIL
+workers/modules/dedicated-worker-import-csp.html	__harness__	TIMEOUT
+workers/modules/dedicated-worker-import-csp.html	script-src 'self' directive should disallow cross origin dynamic import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	script-src 'self' directive should disallow cross origin static import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	script-src * directive should allow cross origin dynamic import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	script-src * directive should allow cross origin static import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	script-src-elem 'self' directive should disallow cross origin dynamic import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	script-src-elem 'self' directive should not take effect on static import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	worker-src 'self' directive should disallow cross origin static import.	TIMEOUT
+workers/modules/dedicated-worker-import-csp.html	worker-src 'self' directive should not take effect on dynamic import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	worker-src 'self' directive should override script-src * directive and disallow cross origin static import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	worker-src * directive should allow cross origin static import.	NOTRUN
+workers/modules/dedicated-worker-import-csp.html	worker-src * directive should override script-src 'self' directive and allow cross origin static import.	NOTRUN
+workers/modules/dedicated-worker-import-data-url-cross-origin.html	__harness__	OK
+workers/modules/dedicated-worker-import-data-url.any.js	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import-data-url.any.js	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import-data-url.any.js	__harness__	OK
+workers/modules/dedicated-worker-import-data-url.any.js	eval(import()).	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Dynamic import and then static import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Dynamic import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Nested dynamic import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Nested static import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Static import and then dynamic import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	Static import.	FAIL
+workers/modules/dedicated-worker-import-data-url.any.worker.html	__harness__	OK
+workers/modules/dedicated-worker-import-data-url.any.worker.html	eval(import()).	FAIL
+workers/modules/dedicated-worker-import-failure.html	__harness__	OK
+workers/modules/dedicated-worker-import-meta.html	__harness__	OK
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin dynamic import with "no-referrer" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin dynamic import with "origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin dynamic import with "same-origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin static import with "no-referrer" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin static import with "origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Cross-origin static import with "same-origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin dynamic import with "no-referrer" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin dynamic import with "origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin dynamic import with "same-origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin static import with "no-referrer" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin static import with "origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin static import with "same-origin" referrer policy.	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin top-level module script loading with "no-referrer" referrer policy	TIMEOUT
+workers/modules/dedicated-worker-import-referrer.html	Same-origin top-level module script loading with "origin" referrer policy	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	Same-origin top-level module script loading with "same-origin" referrer policy	NOTRUN
+workers/modules/dedicated-worker-import-referrer.html	__harness__	TIMEOUT
+workers/modules/dedicated-worker-import.any.js	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import.any.js	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import.any.js	__harness__	OK
+workers/modules/dedicated-worker-import.any.worker.html	Dynamic import and then static import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Dynamic import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Nested dynamic import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Nested static import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Static import (cross-origin).	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Static import (redirect).	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Static import and then dynamic import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	Static import.	FAIL
+workers/modules/dedicated-worker-import.any.worker.html	__harness__	OK
+workers/modules/dedicated-worker-import.any.worker.html	eval(import()).	FAIL
+workers/modules/dedicated-worker-options-credentials.html	Test initialization: setting up cross-origin cookie	FAIL
+workers/modules/dedicated-worker-options-credentials.html	__harness__	TIMEOUT
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type-module credentials=omit should not send the credentials for cross-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type-module credentials=omit should not send the credentials for cross-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials for same-origin dynamic imports regardless of the credentials option (default).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials for same-origin dynamic imports regardless of the credentials option (include).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials for same-origin dynamic imports regardless of the credentials option (omit).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials for same-origin dynamic imports regardless of the credentials option (same-origin).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials regardless of the credentials option (default).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials regardless of the credentials option (include).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials regardless of the credentials option (omit).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should always send the credentials regardless of the credentials option (same-origin).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should never send the credentials for cross-origin dynamic imports regardless of the credentials option (default).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should never send the credentials for cross-origin dynamic imports regardless of the credentials option (include).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should never send the credentials for cross-origin dynamic imports regardless of the credentials option (omit).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=classic should never send the credentials for cross-origin dynamic imports regardless of the credentials option (same-origin).	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=include should send the credentials	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=include should send the credentials for cross-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=include should send the credentials for cross-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=include should send the credentials for same-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=include should send the credentials for same-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=omit should not send the credentials	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=omit should not send the credentials for same-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=omit should not send the credentials for same-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=same-origin should not send the credentials for cross-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=same-origin should not send the credentials for cross-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=same-origin should send the credentials	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=same-origin should send the credentials for same-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and credentials=same-origin should send the credentials for same-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and not send the credentials for cross-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and not send the credentials for cross-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and send the credentials	TIMEOUT
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and send the credentials for same-origin dynamic imports	NOTRUN
+workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and send the credentials for same-origin static imports	NOTRUN
+workers/modules/dedicated-worker-options-type.html	__harness__	OK
+workers/modules/dedicated-worker-parse-error-failure.html	__harness__	OK
+workers/name-property.html	__harness__	TIMEOUT
+workers/nested_worker.worker.html	Nested worker	FAIL
+workers/nested_worker.worker.html	__harness__	OK
+workers/nested_worker_close_from_parent_worker.html	Test terminating a nested workers by calling terminate() from its parent worker	FAIL
+workers/nested_worker_close_from_parent_worker.html	__harness__	OK
+workers/nested_worker_close_self.worker.html	Nested work that closes itself	FAIL
+workers/nested_worker_close_self.worker.html	__harness__	OK
+workers/nested_worker_importScripts.worker.html	Nested worker that calls importScripts()	FAIL
+workers/nested_worker_importScripts.worker.html	__harness__	OK
+workers/nested_worker_sync_xhr.worker.html	Nested worker that issues a sync XHR	FAIL
+workers/nested_worker_sync_xhr.worker.html	__harness__	OK
+workers/nested_worker_terminate_from_document.html	Test terminating a chain of nested workers by calling terminate() from the owning document	FAIL
+workers/nested_worker_terminate_from_document.html	__harness__	OK
+workers/opaque-origin.html	__harness__	TIMEOUT
+workers/postMessage_DataCloneErr.htm	__harness__	OK
+workers/postMessage_block.https.html	__harness__	OK
+workers/postMessage_block.https.html	postMessage and block	FAIL
+workers/postMessage_clone_port.htm	 postMessage(): clone a port 	FAIL
+workers/postMessage_clone_port.htm	__harness__	OK
+workers/postMessage_clone_port_error.htm	 postMessage(): cloning source port 	FAIL
+workers/postMessage_clone_port_error.htm	__harness__	OK
+workers/postMessage_event_properties.htm	 postMessage(): MessageEvent properties 	FAIL
+workers/postMessage_event_properties.htm	__harness__	OK
+workers/postMessage_ports_readonly_array.htm	 postMessage(): read-only ports array 	FAIL
+workers/postMessage_ports_readonly_array.htm	__harness__	OK
+workers/postMessage_target_source.htm	 postMessage(): target port and source port 	FAIL
+workers/postMessage_target_source.htm	__harness__	OK
+workers/same-origin-check.sub.html	__harness__	OK
+workers/semantics/encodings/001.html	__harness__	OK
+workers/semantics/encodings/002.html	__harness__	OK
+workers/semantics/encodings/002.html	encoding, shared worker	FAIL
+workers/semantics/encodings/003.html	URL encoding, dedicated worker	TIMEOUT
+workers/semantics/encodings/003.html	__harness__	ERROR
+workers/semantics/encodings/004.html	URL encoding, shared worker	FAIL
+workers/semantics/encodings/004.html	__harness__	OK
+workers/semantics/interface-objects/001.worker.html	The BroadcastChannel interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The CanvasGradient interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The CanvasPattern interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The CloseEvent interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The EventSource interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The FileReaderSync interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBCursor interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBCursorWithValue interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBDatabase interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBFactory interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBIndex interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBKeyRange interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBObjectStore interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBOpenDBRequest interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBRequest interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBTransaction interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The IDBVersionChangeEvent interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The ImageBitmap interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The ImageData interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The MessageChannel interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The MessagePort interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The Path2D interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The PromiseRejectionEvent interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The TextMetrics interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The WebSocket interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	The Worker interface object should be exposed.	FAIL
+workers/semantics/interface-objects/001.worker.html	__harness__	OK
+workers/semantics/interface-objects/002.worker.html	__harness__	OK
+workers/semantics/multiple-workers/001.html	__harness__	OK
+workers/semantics/multiple-workers/001.html	shared	FAIL
+workers/semantics/multiple-workers/002.html	__harness__	OK
+workers/semantics/multiple-workers/003.html	__harness__	OK
+workers/semantics/multiple-workers/003.html	creating 3 nested dedicated workers	FAIL
+workers/semantics/multiple-workers/004.html	__harness__	TIMEOUT
+workers/semantics/multiple-workers/004.html	shared worker with multiple documents	NOTRUN
+workers/semantics/multiple-workers/008.html	__harness__	OK
+workers/semantics/multiple-workers/008.html	messagechannel in shared worker	FAIL
+workers/semantics/multiple-workers/exposure.any.js	SharedWorker exposure	FAIL
+workers/semantics/multiple-workers/exposure.any.js	__harness__	OK
+workers/semantics/multiple-workers/exposure.any.worker.html	Worker exposure	FAIL
+workers/semantics/multiple-workers/exposure.any.worker.html	__harness__	OK
+workers/semantics/navigation/001.html	__harness__	TIMEOUT
+workers/semantics/navigation/001.html	navigating	NOTRUN
+workers/semantics/navigation/002.html	__harness__	TIMEOUT
+workers/semantics/navigation/002.html	navigating 2	TIMEOUT
+workers/semantics/reporting-errors/001.html	__harness__	OK
+workers/semantics/reporting-errors/001.html	shared worker, not handled	FAIL
+workers/semantics/reporting-errors/002.html	__harness__	OK
+workers/semantics/reporting-errors/002.html	shared worker, addEventListener	FAIL
+workers/semantics/reporting-errors/003.html	__harness__	OK
+workers/semantics/reporting-errors/003.html	shared worker, no error event on worker or port	FAIL
+workers/semantics/reporting-errors/004.html	__harness__	OK
+workers/semantics/reporting-errors/004.html	shared worker in two documents and window.onerror	FAIL
+workers/semantics/run-a-worker/001.html	__harness__	OK
+workers/semantics/run-a-worker/002.html	__harness__	OK
+workers/semantics/run-a-worker/002.html	worker global scope, shared worker	FAIL
+workers/semantics/run-a-worker/003.html	__harness__	OK
+workers/semantics/run-a-worker/003.html	shared	FAIL
+workers/semantics/structured-clone/dedicated.html	A detached platform object cannot be transferred	FAIL
+workers/semantics/structured-clone/dedicated.html	A subclass instance will be received as its closest transferable superclass	PRECONDITION_FAILED
+workers/semantics/structured-clone/dedicated.html	An object whose interface is deleted from the global object must still be received	FAIL
+workers/semantics/structured-clone/dedicated.html	Array ImageBitmap object, ImageBitmap 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	Array ImageBitmap object, ImageBitmap 1x1 transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 non-transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	Growable SharedArrayBuffer	FAIL
+workers/semantics/structured-clone/dedicated.html	ImageBitmap	FAIL
+workers/semantics/structured-clone/dedicated.html	ImageBitmap 1x1 non-transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	ImageBitmap 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	ImageData 1x1 non-transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	ImageData 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	MessagePort	FAIL
+workers/semantics/structured-clone/dedicated.html	Object ImageBitmap object, ImageBitmap 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	Object ImageBitmap object, ImageBitmap 1x1 transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 non-transparent non-black	FAIL
+workers/semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 transparent black	FAIL
+workers/semantics/structured-clone/dedicated.html	OffscreenCanvas	FAIL
+workers/semantics/structured-clone/dedicated.html	__harness__	OK
+workers/semantics/structured-clone/shared.html	__harness__	TIMEOUT
+workers/semantics/xhr/001.html	__harness__	OK
+workers/semantics/xhr/002.html	__harness__	ERROR
+workers/semantics/xhr/002.html	sync XMLHttpRequest in dedicated worker	TIMEOUT
+workers/semantics/xhr/003.html	__harness__	OK
+workers/semantics/xhr/003.html	async XMLHttpRequest in shared worker	FAIL
+workers/semantics/xhr/004.html	__harness__	OK
+workers/semantics/xhr/004.html	sync XMLHttpRequest in shared worker	FAIL
+workers/semantics/xhr/005.html	__harness__	ERROR
+workers/semantics/xhr/005.html	base url, dedicated worker	TIMEOUT
+workers/semantics/xhr/006.html	__harness__	OK
+workers/semantics/xhr/006.html	base url, shared worker	FAIL
+workers/worker-performance.worker.html	Resource timing seems to work in workers	FAIL
+workers/worker-performance.worker.html	__harness__	OK
+workers/worker-performance.worker.html	performance.setResourceTimingBufferSize in workers	FAIL
+workers/worker-performance.worker.html	performance.toJSON is available in workers	FAIL
+workers/worker-request-animation-frame.html	__harness__	ERROR
+workers/worker-request-animation-frame.html	requestAnimationTime reports frame time relative to worker load	TIMEOUT
+workers/worker-url-encoding.html	Worker URL is parsed using document encoding	FAIL
+workers/worker-url-encoding.html	__harness__	OK

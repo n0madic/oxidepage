@@ -19,10 +19,13 @@
 //! `HistoryEntry::document_seq` is what tells the two cases apart: an entry
 //! stamped with the current document's sequence is reachable without a load.
 
+use std::sync::Arc;
+
 use oxidepage_base::DomExceptionKind;
 use oxidepage_js::{JsThrow, JsValue};
 use url::Url;
 
+use crate::clone::SerializedValue;
 use crate::cx::BindCx;
 use crate::state::PendingNavigation;
 
@@ -64,7 +67,10 @@ pub(crate) fn state(cx: &BindCx<'_>, _this: u64) -> Result<JsValue, JsThrow> {
         .borrow()
         .current()
         .and_then(|entry| entry.state.clone());
-    deserialize_state(cx, serialized.as_deref())
+    match serialized {
+        Some(state) => materialize(cx, &state),
+        None => Ok(JsValue::Null),
+    }
 }
 
 /// Materializes a serialized history state **in this world**.
@@ -72,58 +78,18 @@ pub(crate) fn state(cx: &BindCx<'_>, _this: u64) -> Result<JsValue, JsThrow> {
 /// The value is cached per world so `history.state === history.state` holds
 /// within a world, which is what script that stashes it expects; across worlds
 /// the objects are necessarily distinct, since no value can cross (ADR-0033 D5).
-pub(crate) fn deserialize_state(
+pub(crate) fn materialize(
     cx: &BindCx<'_>,
-    serialized: Option<&str>,
+    state: &Arc<SerializedValue>,
 ) -> Result<JsValue, JsThrow> {
-    let Some(text) = serialized else {
-        return Ok(JsValue::Null);
-    };
-    if let Some((cached_text, value)) = cx.state.history_state_cache.borrow().as_ref()
-        && cached_text == text
+    if let Some((cached, value)) = cx.state.history_state_cache.borrow().as_ref()
+        && Arc::ptr_eq(cached, state)
     {
         return Ok(value.clone());
     }
-    let parse = cx.with_js(|js| js.json_parse.clone())?;
-    let value = cx
-        .scope
-        .call(
-            &parse,
-            &JsValue::Undefined,
-            &[JsValue::String(text.to_owned())],
-        )
-        .map_err(JsThrow::from)?;
-    *cx.state.history_state_cache.borrow_mut() = Some((text.to_owned(), value.clone()));
+    let value = cx.deserialize(state)?;
+    *cx.state.history_state_cache.borrow_mut() = Some((Arc::clone(state), value.clone()));
     Ok(value)
-}
-
-/// Serializes an event's state value, for `PopStateEvent`'s constructor.
-pub(crate) fn serialize_for_event(
-    cx: &BindCx<'_>,
-    value: &JsValue,
-) -> Result<Option<String>, JsThrow> {
-    serialize_state(cx, value)
-}
-
-/// Serializes a `pushState`/`replaceState` value for page-level storage.
-///
-/// `null`/`undefined` become `None`. A value JSON cannot represent (a cycle)
-/// is stored as `None` rather than throwing: `structuredClone` above has
-/// already enforced the spec's `DataCloneError` cases, and this round trip is
-/// storage, not validation.
-fn serialize_state(cx: &BindCx<'_>, value: &JsValue) -> Result<Option<String>, JsThrow> {
-    if value.is_undefined() || matches!(value, JsValue::Null) {
-        return Ok(None);
-    }
-    let stringify = cx.with_js(|js| js.json_stringify.clone())?;
-    let text = cx
-        .scope
-        .call(&stringify, &JsValue::Undefined, std::slice::from_ref(value))
-        .map_err(JsThrow::from)?;
-    Ok(match text {
-        JsValue::String(text) => Some(text),
-        _ => None,
-    })
 }
 
 /// `history.go(delta)`. `0` means "reload the current entry" — the one case
@@ -207,15 +173,13 @@ fn shared_history_push(
             resolved
         }
     };
-    // Cloning may throw (DataCloneError on a DOM node), and must do so before
-    // anything is mutated.
-    let cloned = structured_clone(cx, data)?;
-    // Stored as text so every world can materialize its own copy (D3/D5). The
-    // structured clone above still runs, and still throws, because it is what
-    // enforces the spec's `DataCloneError` — JSON would silently accept a DOM
-    // node. The cost is that a `Date` or `Map` in the state comes back as its
-    // JSON shape; recorded as a deliberate limit.
-    let serialized = serialize_state(cx, &cloned)?;
+    // Serializing may throw (DataCloneError on a DOM node), and must do so
+    // before anything is mutated. `undefined` reads back as `null`.
+    let serialized = if data.is_nullish() {
+        None
+    } else {
+        Some(cx.serialize(&data)?)
+    };
 
     cx.state
         .dom
@@ -241,16 +205,4 @@ pub(crate) fn same_origin(a: &str, b: &str) -> bool {
         (Ok(a), Ok(b)) => crate::imp::htmli_frame_element::urls_share_an_origin(&a, &b),
         _ => false,
     }
-}
-
-/// `structuredClone(value)` through the bootstrap's pristine implementation —
-/// `undefined` clones to `null`, which is what `history.state` reads back as.
-fn structured_clone(cx: &BindCx<'_>, value: JsValue) -> Result<JsValue, JsThrow> {
-    if value.is_undefined() {
-        return Ok(JsValue::Null);
-    }
-    let clone = cx.with_js(|js| js.structured_clone.clone())?;
-    cx.scope
-        .call(&clone, &JsValue::Undefined, &[value])
-        .map_err(JsThrow::from)
 }

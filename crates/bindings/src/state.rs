@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use oxidepage_base::{FrameId, NodeId, RequestId};
 use oxidepage_dom::observer::MutationObserverId;
@@ -17,6 +18,7 @@ use oxidepage_layout::{LayoutEngine, PaintStamp};
 use oxidepage_net::NetRequest;
 use oxidepage_style::{StyleEngine, Viewport};
 
+use crate::clone::SerializedValue;
 use crate::collections::CollectionData;
 use crate::console::{ConsoleMessage, ScriptError};
 use crate::cssdata::{RuleData, RuleListData, SheetData, StyleDeclData};
@@ -30,6 +32,7 @@ use crate::netdata::{
 };
 use crate::storage::{SharedStorage, StorageAreaKind, StorageHandle};
 use crate::window_open::{OpenWindowRequest, OpenedWindow, WindowProxyData};
+use crate::worker::{WorkerData, WorkerEntry, WorkerHost, WorkerId, WorkerScope};
 
 /// Host-object tags (the `tag` half of the engine payload).
 pub(crate) const TAG_NODE: u32 = 1;
@@ -148,6 +151,22 @@ pub trait HostHooks {
     ///
     /// [`StorageArea`]: crate::storage::StorageArea
     fn storage(&self, kind: StorageAreaKind, origin: &str) -> SharedStorage;
+
+    /// Runs this page's workers (ADR-0049). Without one there is no `Worker`
+    /// global, which is also why a worker has none: this is its hooks'
+    /// default answer.
+    fn worker_host(&self) -> Option<Rc<dyn WorkerHost>> {
+        None
+    }
+}
+
+/// Which kind of global object a realm has. The IDL's `[Exposed]` is resolved
+/// against it, and so is what the bootstrap installs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GlobalKind {
+    Window,
+    /// A dedicated worker's `DedicatedWorkerGlobalScope`.
+    Worker,
 }
 
 /// Host data addressed by slab key (everything host-backed except nodes,
@@ -160,6 +179,11 @@ pub(crate) enum HostData {
     /// Attribute wrapper identified by owner element and qualified name.
     Attr(Rc<AttrData>),
     Navigator(Rc<NavigatorData>),
+    WorkerNavigator(Rc<NavigatorData>),
+    /// A worker's `location`: a brand, like [`HostData::Location`].
+    WorkerLocation,
+    /// The page's end of a worker.
+    Worker(Rc<WorkerData>),
     Screen(Rc<ScreenData>),
     Performance,
     /// `performance.timing` (state lives in [`WorldState::timing`]).
@@ -205,7 +229,7 @@ pub(crate) enum HostData {
     XhrUpload(std::rc::Weak<RefCell<XhrData>>),
     /// A `Blob` **or** a `File`: one backing record for both, distinguished by
     /// [`BlobData::file`] (ADR-0032 D10). `slice` shares the buffer, so the
-    /// `Rc<Vec<u8>>` inside is what several of these commonly point at.
+    /// `Arc<Vec<u8>>` inside is what several of these commonly point at.
     Blob(Rc<BlobData>),
     /// An `<input type=file>`'s `files` (fixed snapshot; `item()` mints fresh
     /// `File` wrappers over the same `BlobData`s).
@@ -329,7 +353,7 @@ pub struct NavigationBody {
 /// One session-history entry.
 pub struct HistoryEntry {
     pub url: String,
-    /// The `history.state` for this entry, as JSON text; `None` reads back as
+    /// The `history.state` for this entry, serialized; `None` reads back as
     /// `null`.
     ///
     /// **Not a `JsValue`** (ADR-0033 D3). The session history is page-level and
@@ -338,7 +362,7 @@ pub struct HistoryEntry {
     /// teardown from aborting in `JS_FreeRuntime` — and make `history.state`
     /// readable in exactly one world. Serialized, every world materializes its
     /// own copy, which is also what the spec's structured clone implies.
-    pub state: Option<String>,
+    pub state: Option<Arc<SerializedValue>>,
     /// Which loaded document this entry belongs to. Traversing to an entry
     /// whose sequence differs from the current one needs a document load.
     pub document_seq: u64,
@@ -451,7 +475,7 @@ impl SessionHistory {
     /// Pushes a new entry after truncating everything forward of the current
     /// one. It has the current one's initiator, as one of the same document
     /// must; a load names its own with [`SessionHistory::set_initiator`].
-    pub fn push(&mut self, url: String, state: Option<String>, document_seq: u64) {
+    pub fn push(&mut self, url: String, state: Option<Arc<SerializedValue>>, document_seq: u64) {
         let initiator = self.current().and_then(|entry| entry.initiator.clone());
         self.entries.truncate(self.index + 1);
         self.entries.push(HistoryEntry {
@@ -465,7 +489,7 @@ impl SessionHistory {
     }
 
     /// Overwrites the current entry (`replaceState`, `location.replace()`).
-    pub fn replace(&mut self, url: String, state: Option<String>, document_seq: u64) {
+    pub fn replace(&mut self, url: String, state: Option<Arc<SerializedValue>>, document_seq: u64) {
         if let Some(entry) = self.entries.get_mut(self.index) {
             entry.url = url;
             entry.state = state;
@@ -508,6 +532,7 @@ impl SessionHistory {
 }
 
 /// Immutable identity and capability values behind one realm's Navigator.
+#[derive(Clone)]
 pub struct NavigatorData {
     pub user_agent: String,
     pub vendor: String,
@@ -738,15 +763,18 @@ pub(crate) struct JsRefs {
     /// `(proto, "a,b")` — defines WebIDL's `@@unscopables` on a prototype.
     pub set_unscopables: JsValue,
     pub make_dom_exception: JsValue,
-    /// Pristine `structuredClone` (page script may replace the global one),
-    /// used to clone `history.pushState`/`replaceState` state values.
-    pub structured_clone: JsValue,
-    /// Pristine `JSON.stringify` / `JSON.parse`, for the serialized
-    /// `history.state` round trip (ADR-0033 D3).
-    pub json_stringify: JsValue,
-    /// `postMessage`'s clone step: refuses anything outside the JSON subset
-    /// instead of flattening it (ADR-0035 D4).
-    pub clone_for_message: JsValue,
+    /// `(value, transfer) => text | [text, buffers, hosts, given]` and
+    /// `(text, buffers, hosts) => value`: the two halves of a structured clone
+    /// between realms (ADR-0049), with `(given) => void` for the buffers the
+    /// sender is giving up. Driven by [`crate::clone`].
+    pub serialize: JsValue,
+    pub detach: JsValue,
+    pub deserialize: JsValue,
+    /// `transferOf(transferOrOptions)`: the transfer list of a `postMessage`
+    /// that takes either form.
+    pub transfer_of: JsValue,
+    /// Pristine `JSON.parse`, for `json()` bodies and for a serialized value
+    /// that is plain JSON.
     pub json_parse: JsValue,
     /// `() => {promise, resolve, reject}` (deferred-promise construction).
     pub make_promise: JsValue,
@@ -761,10 +789,9 @@ pub(crate) struct JsRefs {
     /// `(parts) => Array` — normalizes `new Blob(parts)`'s
     /// `sequence<BlobPart>` argument, which the codegen cannot express.
     pub blob_parts: JsValue,
-    /// `(part) => string | null` — an `ArrayBuffer`/`ArrayBufferView` part's
-    /// bytes as a Latin-1 string. `JsScope` can create an `ArrayBuffer` but
-    /// not read one.
-    pub blob_part_bytes: JsValue,
+    /// `(value) => value`, with a `DataView` replaced by the typed array over
+    /// the same bytes: the form `JsScope::buffer_bytes` reads.
+    pub buffer_source: JsValue,
     /// `(target) => Proxy` wrapping a `CSSStyleDeclaration` host object with
     /// camelCase/dashed property access and indexed (`style[0]`) access.
     pub style_proxy: JsValue,
@@ -1157,9 +1184,9 @@ pub struct PendingMessage {
     pub source: FrameId,
     /// The sender's origin, as `MessageEvent.origin` reports it.
     pub origin: String,
-    /// The body, as the JSON subset `history` serializes to — deserialized in
-    /// the *receiver's* realm, so no `JsValue` crosses a runtime.
-    pub data: String,
+    /// The body, deserialized in the *receiver's* realm, so no `JsValue`
+    /// crosses a runtime.
+    pub data: Arc<SerializedValue>,
 }
 
 impl PageGlobal {
@@ -1844,6 +1871,15 @@ pub struct WorldState {
     pub(crate) languages_js: RefCell<Option<JsValue>>,
     pub(crate) plugins_js: RefCell<Option<JsValue>>,
     pub(crate) mime_types_js: RefCell<Option<JsValue>>,
+    /// The workers this world started that are still alive, each with its
+    /// `Worker` object — held strongly, because a page that dropped its last
+    /// reference must still hear from it (HTML's "protected worker").
+    pub(crate) workers: RefCell<HashMap<WorkerId, WorkerEntry>>,
+    /// What makes this the world of a worker rather than of a document.
+    pub(crate) worker_scope: Option<WorkerScope>,
+    /// HTML's "in error reporting mode": an `error` event for an uncaught
+    /// exception is being dispatched at this worker's global object.
+    pub(crate) reporting_exception: Cell<bool>,
     /// Events whose subinterface payload holds a `JsValue` **of this world**,
     /// held weakly (ADR-0033 D5).
     ///
@@ -1855,10 +1891,11 @@ pub struct WorldState {
     /// while the runtime is still alive. Weak, so an event nobody holds is
     /// collected normally and this never keeps one alive.
     pub(crate) owned_event_values: RefCell<Vec<std::rc::Weak<RefCell<crate::events::EventData>>>>,
-    /// This world's materialized `history.state`, keyed by the serialized text
-    /// it was parsed from, so `history.state === history.state` holds within a
-    /// world (ADR-0033 D5).
-    pub(crate) history_state_cache: RefCell<Option<(String, JsValue)>>,
+    /// This world's materialized `history.state` and the serialized value it
+    /// came from, so `history.state === history.state` holds within a world
+    /// (ADR-0033 D5). Compared by address: two entries with equal contents are
+    /// still two states.
+    pub(crate) history_state_cache: RefCell<Option<(Arc<SerializedValue>, JsValue)>>,
     /// Wrappers minted for nodes that were *disconnected* at mint time, held
     /// until this world's next connectivity drain promotes them into
     /// `connected_wrappers` or drops them.
@@ -2147,6 +2184,12 @@ impl FrameShared {
             .borrow()
             .document_url_of(self.document.get())
             .to_owned()
+    }
+
+    /// The profile `navigator` shows in this context.
+    #[must_use]
+    pub fn navigator(&self) -> &NavigatorData {
+        &self.navigator
     }
 
     /// This context's document as the one a request is made for.
@@ -2454,6 +2497,28 @@ impl WorldState {
             languages_js: RefCell::new(None),
             plugins_js: RefCell::new(None),
             mime_types_js: RefCell::new(None),
+            workers: RefCell::new(HashMap::new()),
+            worker_scope: None,
+            reporting_exception: Cell::new(false),
+        }
+    }
+
+    /// Builds the one world of a dedicated worker.
+    #[must_use]
+    pub(crate) fn new_worker(frame: Rc<FrameShared>, id: WorldId, scope: WorkerScope) -> Self {
+        Self {
+            worker_scope: Some(scope),
+            ..Self::new(frame, id, String::new())
+        }
+    }
+
+    /// Which kind of global object this world has.
+    #[must_use]
+    pub fn global_kind(&self) -> GlobalKind {
+        if self.worker_scope.is_some() {
+            GlobalKind::Worker
+        } else {
+            GlobalKind::Window
         }
     }
 
@@ -2553,6 +2618,7 @@ impl WorldState {
         self.pending_conn.borrow_mut().clear();
         *self.history_state_cache.borrow_mut() = None;
         self.forget_navigator_caches();
+        self.workers.borrow_mut().clear();
         // The page's `objectId -> world` index must forget them too, or it
         // grows by one entry per handle the main world ever minted, for the
         // life of the page. Isolated worlds are pruned at teardown; this is the
@@ -2834,6 +2900,8 @@ impl WorldState {
         self.custom_elements.borrow_mut().clear();
         self.custom_wrappers.borrow_mut().clear();
         self.connected_wrappers.borrow_mut().clear();
+        // Its workers ended with it; the embedder has seen to the threads.
+        self.workers.borrow_mut().clear();
         // The contexts this document embedded are gone with it, and their
         // proxies with them.
         self.frame_proxies.borrow_mut().clear();

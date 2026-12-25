@@ -269,6 +269,25 @@ fn blob_accepts_buffer_source_parts() {
     assert_eq!(h.string("out2"), "é");
 }
 
+/// WebIDL's `BufferSource` leaves shared memory out, and a view of some is still
+/// a view: neither its bytes nor its text is what was asked for.
+#[test]
+fn a_view_of_shared_memory_is_not_a_blob_part() {
+    let h = Harness::new();
+    for view in ["Uint8Array", "DataView"] {
+        assert_eq!(
+            threw(
+                &h,
+                &format!("new Blob([new {view}(new SharedArrayBuffer(4))])")
+            ),
+            "TypeError",
+            "{view}"
+        );
+    }
+    // The buffer itself is no view, and like any other object it is text.
+    assert_eq!(h.number("new Blob([new SharedArrayBuffer(4)]).size"), 26.0);
+}
+
 #[test]
 fn blob_type_is_lowercased_and_non_printable_types_are_rejected() {
     let h = Harness::new();
@@ -383,7 +402,7 @@ fn a_blob_receiver_is_not_a_file() {
 fn one_file(name: &str, bytes: &[u8]) -> FileInput {
     FileInput {
         name: name.to_owned(),
-        bytes: std::rc::Rc::new(bytes.to_vec()),
+        bytes: std::sync::Arc::new(bytes.to_vec()),
         content_type: "text/plain".to_owned(),
         last_modified: 5,
     }

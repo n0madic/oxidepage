@@ -135,7 +135,8 @@ becomes a serialized string rather than a `(WorldId, JsValue)` pair: the spec
 structured-clones the state object anyway, so a per-world copy built by that
 world's own `JSON.parse` is *more* conformant than a shared handle, and it is
 the difference between `history.state` working in every world and reading
-`null` in all but one — which would break Playwright's navigation waits.
+`null` in all but one — which would break Playwright's navigation waits. (Since
+ADR-0049 the serialized form is a full structured clone rather than JSON.)
 
 The ~15 existing helper methods (`epoch_now_ms`, `request_navigation`,
 `mark_timing`, `queue_parser_write`, `take_pending_navigation`, …) stay as
@@ -218,6 +219,11 @@ enum EventDetail { None, Node(PinnedNode), Value { world: WorldId, value: JsValu
   the plan worried about is structurally impossible, not merely handled.
 
 ### D6 — One event, N wrappers; main world first, then creation order
+
+*Nodes and the window only.* An `EventTarget`, an `XMLHttpRequest`, a `Worker`
+and the like are objects of one world, and so are their events. Their keys are
+slab keys, which every world counts from zero: until ADR-0049 such an event also
+reached whatever object had the same number in another world.
 
 `HostData::Event(Rc<RefCell<EventData>>)` already shares state through an `Rc`,
 and `target` / `current_target` / `path` are already `EventTargetKey`, so

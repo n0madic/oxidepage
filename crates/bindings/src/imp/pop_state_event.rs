@@ -7,7 +7,7 @@
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
-use crate::events::EventData;
+use crate::events::{EventData, EventDetail, SharedValue};
 use crate::imp::event::{EventRef, parse_event_init};
 
 pub(crate) fn constructor(
@@ -23,21 +23,13 @@ pub(crate) fn constructor(
         && let Ok(state) = cx.scope.get(obj, "state")
         && !state.is_undefined()
     {
-        // Serialized on the way in, so the event reads the same in every
-        // world it is dispatched to (ADR-0033 D5).
-        data.detail = match crate::imp::history::serialize_for_event(cx, &state)? {
-            Some(text) => crate::events::EventDetail::Serialized(text),
-            None => crate::events::EventDetail::None,
-        };
+        data.detail = EventDetail::Shared(SharedValue::constructed(cx.state.id, state));
     }
-    let (value, _) = cx.new_event_object("PopStateEvent", data)?;
+    let (value, data) = cx.new_event_object("PopStateEvent", data)?;
+    cx.own_event_value(&data);
     Ok(value)
 }
 
 pub(crate) fn state(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
-    let serialized = match &this.borrow().detail {
-        crate::events::EventDetail::Serialized(text) => Some(text.clone()),
-        _ => None,
-    };
-    crate::imp::history::deserialize_state(cx, serialized.as_deref())
+    crate::events::shared_value(cx, &this)
 }

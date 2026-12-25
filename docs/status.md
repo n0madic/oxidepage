@@ -281,8 +281,9 @@ v1 limits.
   `AbortController`/`AbortSignal` (`aborted`/`reason`/`throwIfAborted`/`onabort`,
   static `AbortSignal.abort`/`timeout`) integrated with `fetch(url, {signal})`;
   `structuredClone` (cycles, shared buffers, `Map`/`Set`/`Date`/`RegExp`/typed
-  arrays/`Error`/`DOMException`, `DataCloneError` for host objects and
-  `transfer`); `performance.timing` (Navigation Timing Level 1 milestones) plus
+  arrays/`Error`/`DOMException`/`Blob`/`File`/`FileList`, `transfer` of an
+  `ArrayBuffer`, `DataCloneError` for other host objects; the same clone carries
+  `postMessage` and `history.state`, ADR-0049); `performance.timing` (Navigation Timing Level 1 milestones) plus
   a `performance.mark`/`measure`/`getEntries*` user-timing layer whose entries
   are `PerformanceMark`/`PerformanceMeasure` instances, and Resource Timing
   (`PerformanceResourceTiming` for every completed subresource fetch, with the
@@ -297,6 +298,22 @@ v1 limits.
   objects as real WebIDL interfaces. No `Request.signal`, no ResizeObserver
   loop-limit, no IntersectionObserver overflow-ancestor clipping. Decisions and
   v1 limits: ADR-0011.
+- **Dedicated workers (ADR-0049)**: done. `new Worker(url, { type, name,
+  credentials })` runs a classic or a module script, from `http(s):`, `blob:` or
+  `data:`, on a thread and a JS heap of its own, with `postMessage` both ways
+  (full structured clone, `ArrayBuffer` transfer), `terminate()`/`close()` and
+  the `message`, `messageerror` and `error` events. Inside: `importScripts`,
+  `import`, `fetch`, XHR, timers, `crypto`, `URL`, `Blob`/`File`/`FileReader`,
+  streams, `performance`, `console`, `navigator` and `location`; `[Exposed]` in
+  the WebIDL decides, and a test lists every global name. The page makes a
+  worker's requests, so interception, the SSRF filter, cookies and the per-page
+  budgets apply to them. Limits: 32 workers a page, 256 MiB of heap each unless
+  the embedder sets a limit, 64 MiB on the way to the page and 256 MiB of
+  messages on the way back, **no CPU limit**. `settle` waits for busy workers,
+  `load` does not. Absent: `MessageChannel`/`MessagePort`, `SharedWorker`,
+  service workers, workers inside workers, `OffscreenCanvas` and
+  `requestAnimationFrame` in a worker, shared memory. A driver sees a worker's
+  console lines, errors and requests through the page, and no target for it.
 - **Angular/SPA runtime APIs (v1)**: done. The layer a hydrating single-page app
   hits once it bootstraps and makes its own DOM/network calls:
   `document.createNodeIterator`/`createTreeWalker` (used by Angular hydration),
@@ -567,7 +584,8 @@ v1 limits.
   (1024 console, 1024 errors, 1024 pending rejections, 256 dialogs; front-drop)
   and, like console output, **survives navigation**: a navigation must not erase
   the errors that caused it. **Not implemented:** `beforeunload` dialogs, `window.print`,
-  HTTP auth dialogs, `ErrorEvent`/`window.onerror` and
+  HTTP auth dialogs, `window.onerror` for the page's own errors (a worker's do
+  arrive there, ADR-0049) and
   `PromiseRejectionEvent`/`unhandledrejection` dispatch (errors reach the
   embedder, not page script), `console.count`/`time`/`timeEnd`/`table`,
   `Map`/`Set` preview contents, and document-relative line numbers for inline
@@ -901,11 +919,11 @@ media-feature support. `page.fill` on a
 `contenteditable` fails and drag-and-drop is unavailable: there is no `Range`
 /`Selection` over arbitrary DOM and no `DataTransfer`.
 
-**Nested browsing contexts.** `postMessage` carries a JSON subset and
-**refuses** anything outside it with `DataCloneError`: no `Map`, `Set`, `Date`,
-`ArrayBuffer`, typed arrays, cycles or transferables, and no `MessageChannel`;
-a non-empty `transfer` list is a `DataCloneError` too, never ignored. Both
-HTML overloads work — `(message, targetOrigin, transfer)` and
+**Nested browsing contexts.** `postMessage` carries a full structured clone
+(ADR-0049) and transfers an `ArrayBuffer`; anything else in a `transfer` list is
+a `DataCloneError`, never ignored, and there is no `MessageChannel`. A `Proxy`
+around plain data is cloned through its traps, where a browser refuses it, and
+`DOMRect` is refused, where a browser clones it. Both HTML overloads work — `(message, targetOrigin, transfer)` and
 `(message, { targetOrigin, transfer })` — on a frame's `WindowProxy` and on
 `window` itself, whose `postMessage` posts to its own listeners as a task with
 `event.source === window`. An object reached across a frame boundary carries the *accessing* realm's

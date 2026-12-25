@@ -1044,11 +1044,11 @@ fn a_cross_origin_error_page_is_neither_run_nor_applied() {
 }
 
 /// Regression: `fetch(url, {headers: {...}})` took the plain-object path, which
-/// skipped the name/value checks the `Headers` constructor runs. An invalid
-/// header surfaced late as a rejected promise from the net layer instead of the
-/// synchronous `TypeError` Fetch specifies.
+/// skipped the name/value checks the `Headers` constructor runs, and an invalid
+/// header surfaced late, from the net layer. It is refused before a request
+/// exists, and as Fetch has it: `fetch()` never throws, its promise rejects.
 #[test]
-fn fetch_init_headers_are_validated_synchronously() {
+fn fetch_init_headers_are_validated_before_a_request_is_made() {
     let port = spawn_server();
     let page = loopback_page();
     page.navigate(
@@ -1057,28 +1057,28 @@ fn fetch_init_headers_are_validated_synchronously() {
     )
     .unwrap();
 
+    // Read with no turn of the event loop in between, which is what a request
+    // would need to fail.
+    let outcome = |init: &str| {
+        page.eval_to_string(&format!(
+            "globalThis.outcome = 'pending';
+             fetch('/text', {init}).then((r) => outcome = r.status, (e) => outcome = e.name); 0"
+        ))
+        .unwrap();
+        page.eval_to_string("outcome").unwrap()
+    };
     // A CRLF in the value and a space in the name are both invalid.
     for init in [
         r#"{headers: {"x-evil": "a\r\nInjected: 1"}}"#,
         r#"{headers: {"bad name": "v"}}"#,
     ] {
-        let result = page
-            .eval_to_string(&format!(
-                "try {{ fetch('/text', {init}); 'no-throw' }} catch (e) {{ e.name }}"
-            ))
-            .unwrap();
-        assert_eq!(result, "TypeError", "init {init} must throw synchronously");
+        assert_eq!(outcome(init), "TypeError", "init {init}");
     }
 
     // A valid record still works.
-    assert_eq!(
-        page.eval_to_string(
-            r#"try { fetch('/text', {headers: {"x-ok": "1"}}); 'sent' } catch (e) { e.name }"#
-        )
-        .unwrap(),
-        "sent"
-    );
+    assert_eq!(outcome(r#"{headers: {"x-ok": "1"}}"#), "pending");
     page.settle(Duration::from_secs(5));
+    assert_eq!(page.eval_to_string("outcome").unwrap(), "200");
 }
 
 /// Regression: a script-initiated `fetch` that is still in flight when the page

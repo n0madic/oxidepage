@@ -28,6 +28,7 @@
 // than fail. The spec's `[Clamp]` is applied inside `imp::blob::slice`, where
 // the relative-index algorithm lives anyway.
 
+[Exposed=(Window,Worker)]
 interface Blob {
   constructor(optional any parts, optional any options);
 
@@ -41,6 +42,7 @@ interface Blob {
   any arrayBuffer();
 };
 
+[Exposed=(Window,Worker)]
 interface File : Blob {
   constructor(any fileBits, DOMString fileName, optional any options);
 
@@ -55,6 +57,7 @@ interface File : Blob {
 // There is no `DataTransfer` in this engine, so a `FileList` is only ever
 // minted by the embedder (`DOM.setFileInputFiles`, the file chooser) — never
 // by page script.
+[Exposed=(Window,Worker)]
 interface FileList {
   readonly attribute unsigned long length;
   getter File? item(unsigned long index);
@@ -73,6 +76,7 @@ interface FileList {
 // deprecated, and P6 says an unimplemented API must not exist rather than
 // exist and lie. `result` and `error` are `any` because they hold, variously,
 // a string, an `ArrayBuffer`, `null`, and a `DOMException`.
+[Exposed=(Window,Worker)]
 interface FileReader : EventTarget {
   constructor();
 

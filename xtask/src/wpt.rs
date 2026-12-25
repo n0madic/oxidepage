@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::testserver::any_globals;
+
 pub const WPT_REPO: &str = "https://github.com/web-platform-tests/wpt";
 /// Pinned WPT revision (master as of 2026-07-03); bump deliberately.
 pub const WPT_REV: &str = "ced6794ecc2b7ca5f0e30149571d829d88a3c3ba";
@@ -47,6 +49,7 @@ const VENDOR_DIRS: &[&str] = &[
     "css/css-flexbox",
     "css/css-flexbox/support",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/webappapis/structured-clone",
     "performance-timeline",
     "performance-timeline/resources",
     "user-timing",
@@ -56,6 +59,32 @@ const VENDOR_DIRS: &[&str] = &[
     "streams/piping",
     "streams/readable-streams",
     "streams/writable-streams",
+    "workers",
+    "workers/resources",
+    "workers/support",
+    "workers/constructors/Worker",
+    "workers/constructors/Worker/sample_worker",
+    "workers/examples",
+    "workers/interfaces/DedicatedWorkerGlobalScope",
+    "workers/interfaces/DedicatedWorkerGlobalScope/postMessage",
+    "workers/interfaces/WorkerGlobalScope",
+    "workers/interfaces/WorkerGlobalScope/close",
+    "workers/interfaces/WorkerGlobalScope/location",
+    "workers/interfaces/WorkerGlobalScope/onerror",
+    "workers/interfaces/WorkerUtils/WindowTimers",
+    "workers/interfaces/WorkerUtils/importScripts",
+    "workers/interfaces/WorkerUtils/navigator",
+    "workers/modules",
+    "workers/modules/resources",
+    "workers/semantics/encodings",
+    "workers/semantics/interface-objects",
+    "workers/semantics/multiple-workers",
+    "workers/semantics/navigation",
+    "workers/semantics/reporting-errors",
+    "workers/semantics/run-a-worker",
+    "workers/semantics/structured-clone",
+    "workers/semantics/xhr",
+    "workers/semantics/xhr/support",
 ];
 
 /// Directories whose vendored `.html` files are filtered to testharness tests
@@ -76,12 +105,34 @@ const RUN_DIRS: &[&str] = &[
     "css/cssom-view",
     "css/css-flexbox",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/webappapis/structured-clone",
     "performance-timeline",
     "user-timing",
     "streams",
     "streams/piping",
     "streams/readable-streams",
     "streams/writable-streams",
+    "workers",
+    "workers/constructors/Worker",
+    "workers/examples",
+    "workers/interfaces/DedicatedWorkerGlobalScope",
+    "workers/interfaces/DedicatedWorkerGlobalScope/postMessage",
+    "workers/interfaces/WorkerGlobalScope",
+    "workers/interfaces/WorkerGlobalScope/close",
+    "workers/interfaces/WorkerGlobalScope/location",
+    "workers/interfaces/WorkerGlobalScope/onerror",
+    "workers/interfaces/WorkerUtils/WindowTimers",
+    "workers/interfaces/WorkerUtils/importScripts",
+    "workers/interfaces/WorkerUtils/navigator",
+    "workers/modules",
+    "workers/semantics/encodings",
+    "workers/semantics/interface-objects",
+    "workers/semantics/multiple-workers",
+    "workers/semantics/navigation",
+    "workers/semantics/reporting-errors",
+    "workers/semantics/run-a-worker",
+    "workers/semantics/structured-clone",
+    "workers/semantics/xhr",
 ];
 
 /// `url/` test files skipped: IDL-harness conformance and the huge IDNA
@@ -141,6 +192,12 @@ const SKIP_SUBSTRINGS: &[&str] = &[
     // browser-side driver the runner does not implement — so it waits forever.
     // `mouseEvent.html` itself needs no driver and runs.
     "mouseEvent-offsetXY-svg",
+    // Whole files about an interface that is absent on purpose (ADR-0049): each
+    // would be one `ReferenceError`, and there are dozens.
+    "SharedWorker",
+    "shared-worker",
+    "sharedworker",
+    "data-url-shared",
 ];
 
 /// Wall-clock budget per test before the runner records `TIMEOUT`. Generous
@@ -338,37 +395,53 @@ pub fn run(workspace: &Path, update: bool, filter: Option<&str>) -> ExitCode {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // `.any.js` / `.window.js` are testharness tests with no committed
-            // `.html`: the server synthesizes the wrapper. They used to be picked
-            // up only under `url/`, because that was the only subset served over
-            // HTTP; every other dir was rewritten and loaded from a string, which
-            // could not produce a wrapper. Now that every test is served, they run
-            // wherever they appear — 22 files in `dom/` alone were simply invisible.
-            let is_generated_wrapper = name.ends_with(".any.js") || name.ends_with(".window.js");
-            let is_test = if is_generated_wrapper {
-                // `SKIP_SUBSTRINGS` is global — it names tests that can only ever
-                // hang, wherever they live — and `URL_SKIP` *adds* the `url/`-only
-                // exclusions. Consulting only one of the two silently ignored a
-                // `SKIP_SUBSTRINGS` entry for a `url/` test, which is how a
-                // known-hanging file got its TIMEOUT baked into the baseline.
-                let skipped = SKIP_SUBSTRINGS.iter().any(|s| name.contains(s))
-                    || (*dir == "url" && URL_SKIP.iter().any(|s| name.contains(s)));
-                !skipped
-            } else if *dir == "url" {
-                // `url/` has no runnable `.html`; its `.html` files are wrappers
-                // committed upstream for other harnesses.
-                false
-            } else {
-                path.extension().is_some_and(|e| e == "html")
+            // `SKIP_SUBSTRINGS` is global — it names tests that can only ever
+            // hang, wherever they live — and `URL_SKIP` *adds* the `url/`-only
+            // exclusions. Consulting only one of the two silently ignored a
+            // `SKIP_SUBSTRINGS` entry for a `url/` test, which is how a
+            // known-hanging file got its TIMEOUT baked into the baseline.
+            if SKIP_SUBSTRINGS.iter().any(|s| name.contains(s))
+                || (*dir == "url" && URL_SKIP.iter().any(|s| name.contains(s)))
+            {
+                continue;
+            }
+            // `.any.js`, `.window.js` and `.worker.js` are testharness tests with
+            // no committed `.html`: the server synthesizes the wrapper. A run in
+            // a worker is a test of its own, under the name upstream gives its
+            // wrapper, which is a path no file has.
+            if let Some(stem) = name.strip_suffix(".any.js") {
+                let source = std::fs::read_to_string(&path).unwrap_or_default();
+                let globals = any_globals(&source);
+                if globals.dedicated_worker {
+                    test_files.push(path.with_file_name(format!("{stem}.any.worker.html")));
+                }
+                if globals.window {
+                    test_files.push(path);
+                }
+                continue;
+            }
+            if let Some(stem) = name.strip_suffix(".worker.js") {
+                // Only a script that brings the harness is a test; the others
+                // are what some `.html` test starts.
+                if std::fs::read_to_string(&path)
+                    .is_ok_and(|content| content.contains("testharness.js"))
+                {
+                    test_files.push(path.with_file_name(format!("{stem}.worker.html")));
+                }
+                continue;
+            }
+            // `url/` has no runnable `.html`; its `.html` files are wrappers
+            // committed upstream for other harnesses.
+            let is_test = name.ends_with(".window.js")
+                || *dir != "url"
+                    && path.extension().is_some_and(|e| e == "html" || e == "htm")
                     && !name.contains("-ref.")
                     && !name.ends_with(".tentative.html")
-                    && !SKIP_SUBSTRINGS.iter().any(|s| name.contains(s))
                     // Layout suites mix reftests in; only testharness files
                     // are runnable (the vendoring filter enforces the same
                     // for the reftest-heavy dirs).
                     && std::fs::read_to_string(&path)
-                        .is_ok_and(|content| content.contains("testharness.js"))
-            };
+                        .is_ok_and(|content| content.contains("testharness.js"));
             if is_test {
                 test_files.push(path);
             }

@@ -355,6 +355,34 @@ fn memory_limit_is_enforced() {
 }
 
 #[test]
+fn a_script_that_does_not_parse_is_told_from_one_that_threw() {
+    realm().with_scope(|s| {
+        for source in ["}", "let a; let a;", "import 'x'", "\n\nf(", "'\\u{'"] {
+            let error = s.eval(source, "https://x/a.js").unwrap_err();
+            assert!(error.is_unparsed_script(), "{source}: {}", error.rendered());
+        }
+        for source in [
+            "eval('}')",
+            "(0, eval)('}')",
+            "new Function('}')",
+            "JSON.parse('}')",
+            "new RegExp('(')",
+            "throw new SyntaxError('x')",
+            "(() => { throw new SyntaxError('x'); })()",
+            "throw 1",
+            "undeclared",
+        ] {
+            let error = s.eval(source, "https://x/a.js").unwrap_err();
+            assert!(
+                !error.is_unparsed_script(),
+                "{source}: {}",
+                error.rendered()
+            );
+        }
+    });
+}
+
+#[test]
 fn interrupt_stops_runaway_script() {
     let realm = realm();
     let calls = Rc::new(Cell::new(0u32));
@@ -850,5 +878,75 @@ fn capture_stack_leaves_no_pending_exception() {
         // A stack capture that left a pending exception would surface here,
         // blamed on unrelated script.
         assert!(matches!(s.eval("x + 1", "t").unwrap(), JsValue::Number(n) if n == 2.0));
+    });
+}
+
+#[test]
+fn buffer_bytes_reads_a_buffer_and_a_views_own_window() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        let bytes = |source: &str| s.buffer_bytes(&s.eval(source, "t").unwrap());
+        assert_eq!(
+            bytes("new Uint8Array([1, 2, 255]).buffer"),
+            Some(vec![1, 2, 255])
+        );
+        assert_eq!(
+            bytes("new Uint8Array([1, 2, 3, 4]).subarray(1, 3)"),
+            Some(vec![2, 3])
+        );
+        assert_eq!(
+            bytes("new Uint8Array(new Uint16Array([0x0102, 0x0304]).buffer, 0, 4)")
+                .map(|b| b.len()),
+            Some(4)
+        );
+        assert_eq!(bytes("new Uint16Array(3)"), Some(vec![0; 6]));
+        assert_eq!(bytes("new ArrayBuffer(0)"), Some(Vec::new()));
+        assert_eq!(bytes("new Uint8Array(0)"), Some(Vec::new()));
+        for other in [
+            "[1, 2]",
+            "'text'",
+            "({ byteLength: 4 })",
+            "new DataView(new ArrayBuffer(2))",
+            "new SharedArrayBuffer(4)",
+            "new Uint8Array(new SharedArrayBuffer(4))",
+        ] {
+            assert_eq!(bytes(other), None, "{other}");
+        }
+    });
+}
+
+#[test]
+fn buffer_bytes_of_a_detached_buffer_is_empty_and_leaves_nothing_pending() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        for source in [
+            "(() => { const b = new ArrayBuffer(4); b.transfer(); return b; })()",
+            "(() => { const v = new Uint8Array(4); v.buffer.transfer(); return v; })()",
+            "(() => { const b = new ArrayBuffer(8, { maxByteLength: 8 }); \
+               const v = new Uint8Array(b, 4); b.resize(0); return v; })()",
+        ] {
+            let value = s.eval(source, "t").unwrap();
+            assert_eq!(s.buffer_bytes(&value), Some(Vec::new()), "{source}");
+            assert!(matches!(s.eval("1 + 1", "t").unwrap(), JsValue::Number(n) if n == 2.0));
+        }
+    });
+}
+
+#[test]
+fn class_id_sees_through_prototypes() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        let id = |source: &str| s.class_id(&s.eval(source, "t").unwrap());
+        assert_eq!(id("1"), 0);
+        assert_eq!(id("null"), 0);
+        assert_eq!(id("new (class A {})"), id("({})"));
+        assert_eq!(id("Object.create(Date.prototype)"), id("({})"));
+        assert_eq!(
+            id("Object.setPrototypeOf(new Map(), null)"),
+            id("new Map()")
+        );
+        assert_ne!(id("new Map()"), id("({})"));
+        assert_ne!(id("new Proxy({}, {})"), id("({})"));
+        assert_ne!(id("Promise.resolve()"), id("({})"));
     });
 }

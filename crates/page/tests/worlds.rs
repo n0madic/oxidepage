@@ -1159,3 +1159,37 @@ fn a_replacement_does_not_re_run_init_scripts_into_a_surviving_world() {
         "and the binding it declared must still be intact"
     );
 }
+
+/// An event script constructs keeps its own value in the world that made it, and
+/// a listener in another world reads a copy — or `null`, when there is none to
+/// be had. Both outlive the event's dispatch, so dropping the page with the
+/// event still referenced must release each value before its runtime dies.
+#[test]
+fn a_constructed_message_event_is_readable_in_every_world() {
+    let page = page();
+    let utility = page.create_isolated_world("utility").expect("created");
+    eval_in(
+        &page,
+        Some(utility.context_id),
+        "globalThis.seen = [];\
+         addEventListener('message', (e) => { globalThis.last = e; \
+           seen.push(e.data === null ? 'null' : e.data.when.getTime() + '/' + (e.data === e.data)); });\
+         'ok'",
+    );
+    assert_eq!(
+        eval_in(
+            &page,
+            None,
+            "globalThis.data = { when: new Date(7) }; \
+             globalThis.kept = new MessageEvent('message', { data }); dispatchEvent(kept); \
+             dispatchEvent(new MessageEvent('message', { data: { f() {} } })); \
+             String(kept.data === data)"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval_in(&page, Some(utility.context_id), "seen.join()"),
+        "7/true,null"
+    );
+    drop(page);
+}

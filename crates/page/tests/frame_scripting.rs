@@ -201,10 +201,10 @@ fn post_message_takes_the_options_overload() {
     assert_eq!(s(&page, "window.got"), "cd");
 }
 
-/// Nothing is transferable here, so a non-empty transfer list is refused
-/// rather than accepted and ignored; an empty one is the default and fine.
+/// An `ArrayBuffer` can be transferred and nothing else can: an object the
+/// engine cannot move is refused rather than accepted and ignored.
 #[test]
-fn post_message_refuses_a_transfer_list() {
+fn post_message_transfers_only_array_buffers() {
     let page = page("<!DOCTYPE html><body></body>");
     assert_eq!(
         s(
@@ -216,7 +216,7 @@ fn post_message_refuses_a_transfer_list() {
               name(() => window.postMessage(1, '*', 5)),\
               name(() => window.postMessage(1, 'not an origin'))].join()"
         ),
-        "ok,DataCloneError,DataCloneError,TypeError,SyntaxError"
+        "ok,ok,DataCloneError,TypeError,SyntaxError"
     );
 }
 
@@ -247,30 +247,36 @@ fn post_message_is_delivered_as_a_task() {
     );
 }
 
-/// `postMessage` carries a JSON subset. Anything outside it is **refused with
-/// `DataCloneError`**, not silently flattened — the difference between a
-/// documented limit and a lie.
+/// What structured clone cannot carry is **refused with `DataCloneError`**, not
+/// silently flattened; what it can — a `Map`, a cycle — is accepted.
 #[test]
 fn post_message_refuses_what_it_cannot_clone() {
     let page = page("<!DOCTYPE html><body><iframe id='f'></iframe></body>");
-    let thrown = s(
-        &page,
-        "(() => { try { \
-           document.getElementById('f').contentWindow.postMessage(new Map(), '*'); \
-           return 'no throw'; \
-         } catch (e) { return e.name; } })()",
-    );
-    assert_eq!(thrown, "DataCloneError");
-
-    // A cycle is equally outside the subset.
-    let cyclic = s(
-        &page,
-        "(() => { const a = {}; a.self = a; try { \
-           document.getElementById('f').contentWindow.postMessage(a, '*'); \
-           return 'no throw'; \
-         } catch (e) { return e.name; } })()",
-    );
-    assert_eq!(cyclic, "DataCloneError");
+    let post = |value: &str| {
+        s(
+            &page,
+            &format!(
+                "(() => {{ try {{ \
+                   document.getElementById('f').contentWindow.postMessage({value}, '*'); \
+                   return 'no throw'; \
+                 }} catch (e) {{ return e.name; }} }})()"
+            ),
+        )
+    };
+    for refused in [
+        "() => {}",
+        "Symbol('s')",
+        "document.body",
+        "{ deep: [window] }",
+    ] {
+        assert_eq!(post(refused), "DataCloneError", "{refused}");
+    }
+    for accepted in [
+        "new Map()",
+        "(() => { const a = {}; a.self = a; return a; })()",
+    ] {
+        assert_eq!(post(accepted), "no throw", "{accepted}");
+    }
 }
 
 /// `MessageEvent` is constructible, and its fields round-trip.
@@ -745,8 +751,8 @@ fn post_message_honours_target_origin() {
     );
 }
 
-/// A value referenced twice is a DAG, not a cycle — structured clone carries
-/// it, and so must this. The `seen` set used to make any repeat look cyclic.
+/// A value referenced twice is a DAG, not a cycle. A check for cycles used to
+/// make any repeat look like one.
 #[test]
 fn post_message_accepts_a_repeated_reference() {
     let page = page("<!DOCTYPE html><body><iframe id='f'></iframe></body>");
@@ -759,16 +765,6 @@ fn post_message_accepts_a_repeated_reference() {
                return 'ok'; } catch (e) { return e.name; } })()"
         ),
         "ok"
-    );
-    // A real cycle is still refused.
-    assert_eq!(
-        s(
-            &page,
-            "(() => { const a = {}; a.self = a; try { \
-               document.getElementById('f').contentWindow.postMessage(a, '*'); \
-               return 'no throw'; } catch (e) { return e.name; } })()"
-        ),
-        "DataCloneError"
     );
 }
 

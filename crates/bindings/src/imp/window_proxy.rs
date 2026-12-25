@@ -215,9 +215,10 @@ pub(crate) fn post_message(
 /// never observable before the sending script yields.
 ///
 /// The value is serialized here, in the *sender's* realm, and deserialized in
-/// the receiver's — which is what keeps every `JsValue` inside its own runtime.
-/// That serializer is a JSON subset, so `Map`, `Set`, `Date`, `ArrayBuffer`,
-/// typed arrays and cycles are refused rather than silently flattened.
+/// the receiver's — which is what keeps every `JsValue` inside its own runtime
+/// (ADR-0049). That happens before the origins are compared: whether the value
+/// can be cloned, and that a transferred buffer is gone, must not depend on who
+/// the target turned out to be.
 ///
 /// `options` is the second argument as given, because it selects the
 /// overload: `postMessage(message, targetOrigin, transfer)` when it is a
@@ -246,7 +247,19 @@ pub(crate) fn post_to_frame(
         }
         other => (cx.scope.coerce_string(other)?, transfer),
     };
-    check_transfer(cx, &transfer)?;
+    let wanted = match target_origin.as_str() {
+        "*" | "/" => None,
+        other => match url::Url::parse(other) {
+            Ok(url) => Some(crate::imp::htmli_frame_element::origin_of(url.as_str())),
+            Err(_) => {
+                return Err(cx.dom_throw(
+                    DomExceptionKind::SyntaxError,
+                    "postMessage: targetOrigin is not a valid origin",
+                ));
+            }
+        },
+    };
+    let data = cx.serialize_transfer(&message, &transfer)?.detach(cx)?;
     let Some(state) = cx.frame_state(target) else {
         return Ok(()); // the context is gone; HTML drops the message
     };
@@ -272,16 +285,7 @@ pub(crate) fn post_to_frame(
         if !own && !cx.same_origin_frame(&state) {
             return Ok(());
         }
-    } else if target_origin != "*" {
-        let wanted = match url::Url::parse(&target_origin) {
-            Ok(url) => crate::imp::htmli_frame_element::origin_of(url.as_str()),
-            Err(_) => {
-                return Err(cx.dom_throw(
-                    DomExceptionKind::SyntaxError,
-                    "postMessage: targetOrigin is not a valid origin",
-                ));
-            }
-        };
+    } else if let Some(wanted) = wanted {
         let actual = state.origin();
         // An opaque origin (`origin_of` spells it `"null"`) matches nothing but
         // `*` (and `/` from itself, above) — a serialized `"null"` names no
@@ -290,7 +294,6 @@ pub(crate) fn post_to_frame(
             return Ok(());
         }
     }
-    let serialized = clone_message(cx, &message)?;
     cx.state
         .frame
         .global
@@ -298,67 +301,9 @@ pub(crate) fn post_to_frame(
             target,
             source: cx.state.frame.frame(),
             origin: cx.state.frame.origin(),
-            data: serialized,
+            data,
         });
     Ok(())
-}
-
-/// The transfer list: absent or empty is fine, and anything in it is refused.
-///
-/// This engine has nothing transferable (`MessagePort`, `ArrayBuffer`
-/// detachment), so a non-empty list would be accepted and then ignored — the
-/// sender believing ownership moved when it did not. HTML throws
-/// `DataCloneError` for an object it cannot transfer, and so does this, for
-/// all of them; a list that is not even list-like is WebIDL's `TypeError`.
-fn check_transfer(cx: &BindCx<'_>, transfer: &JsValue) -> Result<(), JsThrow> {
-    let JsValue::Object(list) = transfer else {
-        return if transfer.is_undefined() {
-            Ok(())
-        } else {
-            Err(JsThrow::Type(
-                "postMessage: transfer is not a sequence".to_owned(),
-            ))
-        };
-    };
-    let length = cx.scope.get(list, "length").map_err(JsThrow::from)?;
-    match length {
-        JsValue::Number(0.0) => Ok(()),
-        JsValue::Number(_) => Err(cx.dom_throw(
-            DomExceptionKind::DataCloneError,
-            "postMessage: this engine has no transferable objects",
-        )),
-        _ => Err(JsThrow::Type(
-            "postMessage: transfer is not a sequence".to_owned(),
-        )),
-    }
-}
-
-/// Serializes a message body, refusing what the subset cannot carry.
-///
-/// Not `serialize_for_event`: that is `JSON.stringify`, which turns a `Map`
-/// into `{}` and a `Date` into a string — a page would be told its value
-/// travelled when it did not. The bootstrap's `cloneForMessage` walks first and
-/// throws, which is what turns the limit into a `DataCloneError` the page can
-/// see (ADR-0035 D4).
-fn clone_message(cx: &BindCx<'_>, message: &JsValue) -> Result<String, JsThrow> {
-    let clone = cx.with_js(|js| js.clone_for_message.clone())?;
-    let refused = |cx: &BindCx<'_>| {
-        cx.dom_throw(
-            DomExceptionKind::DataCloneError,
-            "the message could not be cloned: postMessage carries a JSON subset \
-             (no Map, Set, Date, ArrayBuffer, typed arrays, cycles or transferables)",
-        )
-    };
-    let text = cx
-        .scope
-        .call(&clone, &JsValue::Undefined, std::slice::from_ref(message))
-        .map_err(|_| refused(cx))?;
-    match text {
-        JsValue::String(text) => Ok(text),
-        // `undefined` in, `undefined` out: JSON has no representation for it,
-        // and HTML's clone of `undefined` is `undefined`.
-        _ => Ok("null".to_owned()),
-    }
 }
 
 /// A `location` for a same-origin frame, minted in the **accessing** realm.

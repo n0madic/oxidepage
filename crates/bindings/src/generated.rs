@@ -5,6 +5,7 @@ use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::{BindCx, CtorSpec};
 use crate::imp;
+use crate::state::GlobalKind;
 
 /// Every event type with an event handler, from the `EventHandler`
 /// attributes in the IDL. Sorted, so a lookup can binary-search.
@@ -98,9 +99,794 @@ pub(crate) const EVENT_HANDLER_TYPES: &[&str] = &[
     "wheel",
 ];
 
-/// Registers every IDL-defined interface: prototypes, methods,
-/// accessors, constants, and constructors, in inheritance order.
-pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
+/// Registers every IDL-defined interface that exists on this kind of
+/// global: prototypes, methods, accessors, constants, and constructors,
+/// in inheritance order.
+pub(crate) fn register_interfaces(cx: &BindCx<'_>, global: GlobalKind) -> Result<(), JsThrow> {
+    register_shared(cx, global)?;
+    match global {
+        GlobalKind::Window => register_window(cx),
+        GlobalKind::Worker => register_worker(cx),
+    }
+}
+
+/// `[Exposed=(Window,Worker)]`. A member that exists on one of the two
+/// checks which global it is on.
+fn register_shared(cx: &BindCx<'_>, global: GlobalKind) -> Result<(), JsThrow> {
+    let proto_event = cx.begin_interface("Event", None)?;
+    cx.define_getter(&proto_event, "type", gen_event_get_type)?;
+    cx.define_getter(&proto_event, "target", gen_event_get_target)?;
+    cx.define_getter(&proto_event, "srcElement", gen_event_get_src_element)?;
+    cx.define_getter(&proto_event, "currentTarget", gen_event_get_current_target)?;
+    cx.define_method(&proto_event, "composedPath", 0, gen_event_composed_path)?;
+    cx.define_constant(&proto_event, "NONE", 0f64)?;
+    cx.define_constant(&proto_event, "CAPTURING_PHASE", 1f64)?;
+    cx.define_constant(&proto_event, "AT_TARGET", 2f64)?;
+    cx.define_constant(&proto_event, "BUBBLING_PHASE", 3f64)?;
+    cx.define_getter(&proto_event, "eventPhase", gen_event_get_event_phase)?;
+    cx.define_method(
+        &proto_event,
+        "stopPropagation",
+        0,
+        gen_event_stop_propagation,
+    )?;
+    cx.define_accessor(
+        &proto_event,
+        "cancelBubble",
+        gen_event_get_cancel_bubble,
+        gen_event_set_cancel_bubble,
+    )?;
+    cx.define_method(
+        &proto_event,
+        "stopImmediatePropagation",
+        0,
+        gen_event_stop_immediate_propagation,
+    )?;
+    cx.define_getter(&proto_event, "bubbles", gen_event_get_bubbles)?;
+    cx.define_getter(&proto_event, "cancelable", gen_event_get_cancelable)?;
+    cx.define_accessor(
+        &proto_event,
+        "returnValue",
+        gen_event_get_return_value,
+        gen_event_set_return_value,
+    )?;
+    cx.define_method(&proto_event, "preventDefault", 0, gen_event_prevent_default)?;
+    cx.define_getter(
+        &proto_event,
+        "defaultPrevented",
+        gen_event_get_default_prevented,
+    )?;
+    cx.define_getter(&proto_event, "composed", gen_event_get_composed)?;
+    cx.define_getter(&proto_event, "isTrusted", gen_event_get_is_trusted)?;
+    cx.define_getter(&proto_event, "timeStamp", gen_event_get_time_stamp)?;
+    cx.define_method(&proto_event, "initEvent", 1, gen_event_init_event)?;
+    cx.finish_interface(
+        "Event",
+        &proto_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_event_constructor,
+        },
+    )?;
+
+    let proto_custom_event = cx.begin_interface("CustomEvent", Some("Event"))?;
+    cx.define_getter(&proto_custom_event, "detail", gen_custom_event_get_detail)?;
+    cx.define_method(
+        &proto_custom_event,
+        "initCustomEvent",
+        1,
+        gen_custom_event_init_custom_event,
+    )?;
+    cx.finish_interface(
+        "CustomEvent",
+        &proto_custom_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_custom_event_constructor,
+        },
+    )?;
+
+    let proto_event_target = cx.begin_interface("EventTarget", None)?;
+    cx.define_method(
+        &proto_event_target,
+        "addEventListener",
+        2,
+        gen_event_target_add_event_listener,
+    )?;
+    cx.define_method(
+        &proto_event_target,
+        "removeEventListener",
+        2,
+        gen_event_target_remove_event_listener,
+    )?;
+    cx.define_method(
+        &proto_event_target,
+        "dispatchEvent",
+        1,
+        gen_event_target_dispatch_event,
+    )?;
+    cx.finish_interface(
+        "EventTarget",
+        &proto_event_target,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_event_target_constructor,
+        },
+    )?;
+
+    let proto_abort_controller = cx.begin_interface("AbortController", None)?;
+    cx.define_getter(
+        &proto_abort_controller,
+        "signal",
+        gen_abort_controller_get_signal,
+    )?;
+    cx.define_method(
+        &proto_abort_controller,
+        "abort",
+        0,
+        gen_abort_controller_abort,
+    )?;
+    cx.finish_interface(
+        "AbortController",
+        &proto_abort_controller,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_abort_controller_constructor,
+        },
+    )?;
+
+    let proto_abort_signal = cx.begin_interface("AbortSignal", Some("EventTarget"))?;
+    cx.define_getter(&proto_abort_signal, "aborted", gen_abort_signal_get_aborted)?;
+    cx.define_getter(&proto_abort_signal, "reason", gen_abort_signal_get_reason)?;
+    cx.define_method(
+        &proto_abort_signal,
+        "throwIfAborted",
+        0,
+        gen_abort_signal_throw_if_aborted,
+    )?;
+    cx.define_accessor(
+        &proto_abort_signal,
+        "onabort",
+        gen_abort_signal_get_onabort,
+        gen_abort_signal_set_onabort,
+    )?;
+    cx.finish_interface("AbortSignal", &proto_abort_signal, CtorSpec::Illegal)?;
+
+    let proto_form_data = cx.begin_interface("FormData", None)?;
+    cx.define_method(&proto_form_data, "append", 2, gen_form_data_append)?;
+    cx.define_method(&proto_form_data, "delete", 1, gen_form_data_delete)?;
+    cx.define_method(&proto_form_data, "get", 1, gen_form_data_get)?;
+    cx.define_method(&proto_form_data, "getAll", 1, gen_form_data_get_all)?;
+    cx.define_method(&proto_form_data, "has", 1, gen_form_data_has)?;
+    cx.define_method(&proto_form_data, "set", 2, gen_form_data_set)?;
+    cx.finish_interface(
+        "FormData",
+        &proto_form_data,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_form_data_constructor,
+        },
+    )?;
+
+    let proto_headers = cx.begin_interface("Headers", None)?;
+    cx.define_method(&proto_headers, "append", 2, gen_headers_append)?;
+    cx.define_method(&proto_headers, "delete", 1, gen_headers_delete)?;
+    cx.define_method(&proto_headers, "get", 1, gen_headers_get)?;
+    cx.define_method(&proto_headers, "has", 1, gen_headers_has)?;
+    cx.define_method(&proto_headers, "set", 2, gen_headers_set)?;
+    cx.define_method(&proto_headers, "forEach", 1, gen_headers_for_each)?;
+    cx.finish_interface(
+        "Headers",
+        &proto_headers,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_headers_constructor,
+        },
+    )?;
+
+    let proto_request = cx.begin_interface("Request", None)?;
+    cx.define_getter(&proto_request, "method", gen_request_get_method)?;
+    cx.define_getter(&proto_request, "url", gen_request_get_url)?;
+    cx.define_getter(&proto_request, "headers", gen_request_get_headers)?;
+    cx.define_getter(&proto_request, "destination", gen_request_get_destination)?;
+    cx.define_getter(&proto_request, "referrer", gen_request_get_referrer)?;
+    cx.define_getter(
+        &proto_request,
+        "referrerPolicy",
+        gen_request_get_referrer_policy,
+    )?;
+    cx.define_getter(&proto_request, "mode", gen_request_get_mode)?;
+    cx.define_getter(&proto_request, "credentials", gen_request_get_credentials)?;
+    cx.define_getter(&proto_request, "cache", gen_request_get_cache)?;
+    cx.define_getter(&proto_request, "redirect", gen_request_get_redirect)?;
+    cx.define_getter(&proto_request, "integrity", gen_request_get_integrity)?;
+    cx.define_getter(&proto_request, "keepalive", gen_request_get_keepalive)?;
+    cx.define_getter(&proto_request, "bodyUsed", gen_request_get_body_used)?;
+    cx.define_method(&proto_request, "text", 0, gen_request_text)?;
+    cx.define_method(&proto_request, "json", 0, gen_request_json)?;
+    cx.define_method(&proto_request, "arrayBuffer", 0, gen_request_array_buffer)?;
+    cx.define_method(&proto_request, "clone", 0, gen_request_clone)?;
+    cx.finish_interface(
+        "Request",
+        &proto_request,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_request_constructor,
+        },
+    )?;
+
+    let proto_response = cx.begin_interface("Response", None)?;
+    cx.define_getter(&proto_response, "type", gen_response_get_type)?;
+    cx.define_getter(&proto_response, "url", gen_response_get_url)?;
+    cx.define_getter(&proto_response, "redirected", gen_response_get_redirected)?;
+    cx.define_getter(&proto_response, "status", gen_response_get_status)?;
+    cx.define_getter(&proto_response, "ok", gen_response_get_ok)?;
+    cx.define_getter(&proto_response, "statusText", gen_response_get_status_text)?;
+    cx.define_getter(&proto_response, "headers", gen_response_get_headers)?;
+    cx.define_getter(&proto_response, "bodyUsed", gen_response_get_body_used)?;
+    cx.define_method(&proto_response, "text", 0, gen_response_text)?;
+    cx.define_method(&proto_response, "json", 0, gen_response_json)?;
+    cx.define_method(&proto_response, "arrayBuffer", 0, gen_response_array_buffer)?;
+    cx.define_method(&proto_response, "blob", 0, gen_response_blob)?;
+    cx.finish_interface(
+        "Response",
+        &proto_response,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_response_constructor,
+        },
+    )?;
+
+    let proto_blob = cx.begin_interface("Blob", None)?;
+    cx.define_getter(&proto_blob, "size", gen_blob_get_size)?;
+    cx.define_getter(&proto_blob, "type", gen_blob_get_type)?;
+    cx.define_method(&proto_blob, "slice", 0, gen_blob_slice)?;
+    cx.define_method(&proto_blob, "text", 0, gen_blob_text)?;
+    cx.define_method(&proto_blob, "arrayBuffer", 0, gen_blob_array_buffer)?;
+    cx.finish_interface(
+        "Blob",
+        &proto_blob,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_blob_constructor,
+        },
+    )?;
+
+    let proto_file = cx.begin_interface("File", Some("Blob"))?;
+    cx.define_getter(&proto_file, "name", gen_file_get_name)?;
+    cx.define_getter(&proto_file, "lastModified", gen_file_get_last_modified)?;
+    cx.finish_interface(
+        "File",
+        &proto_file,
+        CtorSpec::Native {
+            length: 2,
+            construct: gen_file_constructor,
+        },
+    )?;
+
+    let proto_file_list = cx.begin_interface("FileList", None)?;
+    cx.define_getter(&proto_file_list, "length", gen_file_list_get_length)?;
+    cx.define_method(&proto_file_list, "item", 1, gen_file_list_item)?;
+    cx.finish_interface("FileList", &proto_file_list, CtorSpec::Illegal)?;
+
+    let proto_file_reader = cx.begin_interface("FileReader", Some("EventTarget"))?;
+    cx.define_constant(&proto_file_reader, "EMPTY", 0f64)?;
+    cx.define_constant(&proto_file_reader, "LOADING", 1f64)?;
+    cx.define_constant(&proto_file_reader, "DONE", 2f64)?;
+    cx.define_method(
+        &proto_file_reader,
+        "readAsText",
+        1,
+        gen_file_reader_read_as_text,
+    )?;
+    cx.define_method(
+        &proto_file_reader,
+        "readAsDataURL",
+        1,
+        gen_file_reader_read_as_data_url,
+    )?;
+    cx.define_method(
+        &proto_file_reader,
+        "readAsArrayBuffer",
+        1,
+        gen_file_reader_read_as_array_buffer,
+    )?;
+    cx.define_method(&proto_file_reader, "abort", 0, gen_file_reader_abort)?;
+    cx.define_getter(
+        &proto_file_reader,
+        "readyState",
+        gen_file_reader_get_ready_state,
+    )?;
+    cx.define_getter(&proto_file_reader, "result", gen_file_reader_get_result)?;
+    cx.define_getter(&proto_file_reader, "error", gen_file_reader_get_error)?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onloadstart",
+        gen_file_reader_get_onloadstart,
+        gen_file_reader_set_onloadstart,
+    )?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onprogress",
+        gen_file_reader_get_onprogress,
+        gen_file_reader_set_onprogress,
+    )?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onload",
+        gen_file_reader_get_onload,
+        gen_file_reader_set_onload,
+    )?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onabort",
+        gen_file_reader_get_onabort,
+        gen_file_reader_set_onabort,
+    )?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onerror",
+        gen_file_reader_get_onerror,
+        gen_file_reader_set_onerror,
+    )?;
+    cx.define_accessor(
+        &proto_file_reader,
+        "onloadend",
+        gen_file_reader_get_onloadend,
+        gen_file_reader_set_onloadend,
+    )?;
+    cx.finish_interface(
+        "FileReader",
+        &proto_file_reader,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_file_reader_constructor,
+        },
+    )?;
+
+    let proto_dom_rect_read_only = cx.begin_interface("DOMRectReadOnly", None)?;
+    cx.define_getter(&proto_dom_rect_read_only, "x", gen_dom_rect_read_only_get_x)?;
+    cx.define_getter(&proto_dom_rect_read_only, "y", gen_dom_rect_read_only_get_y)?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "width",
+        gen_dom_rect_read_only_get_width,
+    )?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "height",
+        gen_dom_rect_read_only_get_height,
+    )?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "top",
+        gen_dom_rect_read_only_get_top,
+    )?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "right",
+        gen_dom_rect_read_only_get_right,
+    )?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "bottom",
+        gen_dom_rect_read_only_get_bottom,
+    )?;
+    cx.define_getter(
+        &proto_dom_rect_read_only,
+        "left",
+        gen_dom_rect_read_only_get_left,
+    )?;
+    cx.define_method(
+        &proto_dom_rect_read_only,
+        "toJSON",
+        0,
+        gen_dom_rect_read_only_to_json,
+    )?;
+    cx.finish_interface(
+        "DOMRectReadOnly",
+        &proto_dom_rect_read_only,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_dom_rect_read_only_constructor,
+        },
+    )?;
+
+    let proto_dom_rect = cx.begin_interface("DOMRect", Some("DOMRectReadOnly"))?;
+    cx.define_accessor(&proto_dom_rect, "x", gen_dom_rect_get_x, gen_dom_rect_set_x)?;
+    cx.define_accessor(&proto_dom_rect, "y", gen_dom_rect_get_y, gen_dom_rect_set_y)?;
+    cx.define_accessor(
+        &proto_dom_rect,
+        "width",
+        gen_dom_rect_get_width,
+        gen_dom_rect_set_width,
+    )?;
+    cx.define_accessor(
+        &proto_dom_rect,
+        "height",
+        gen_dom_rect_get_height,
+        gen_dom_rect_set_height,
+    )?;
+    cx.finish_interface(
+        "DOMRect",
+        &proto_dom_rect,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_dom_rect_constructor,
+        },
+    )?;
+
+    let proto_performance = cx.begin_interface("Performance", None)?;
+    cx.define_getter(
+        &proto_performance,
+        "timeOrigin",
+        gen_performance_get_time_origin,
+    )?;
+    cx.define_method(&proto_performance, "now", 0, gen_performance_now)?;
+    if global == GlobalKind::Window {
+        cx.define_getter(&proto_performance, "timing", gen_performance_get_timing)?;
+    }
+    cx.finish_interface("Performance", &proto_performance, CtorSpec::Illegal)?;
+
+    let proto_message_event = cx.begin_interface("MessageEvent", Some("Event"))?;
+    cx.define_getter(&proto_message_event, "data", gen_message_event_get_data)?;
+    cx.define_getter(&proto_message_event, "origin", gen_message_event_get_origin)?;
+    cx.define_getter(
+        &proto_message_event,
+        "lastEventId",
+        gen_message_event_get_last_event_id,
+    )?;
+    cx.define_getter(&proto_message_event, "source", gen_message_event_get_source)?;
+    cx.define_method(
+        &proto_message_event,
+        "initMessageEvent",
+        1,
+        gen_message_event_init_message_event,
+    )?;
+    cx.finish_interface(
+        "MessageEvent",
+        &proto_message_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_message_event_constructor,
+        },
+    )?;
+
+    let proto_url = cx.begin_interface("URL", None)?;
+    cx.define_accessor(&proto_url, "href", gen_url_get_href, gen_url_set_href)?;
+    cx.define_method(&proto_url, "toString", 0, gen_url_get_href)?;
+    cx.define_getter(&proto_url, "origin", gen_url_get_origin)?;
+    cx.define_accessor(
+        &proto_url,
+        "protocol",
+        gen_url_get_protocol,
+        gen_url_set_protocol,
+    )?;
+    cx.define_accessor(
+        &proto_url,
+        "username",
+        gen_url_get_username,
+        gen_url_set_username,
+    )?;
+    cx.define_accessor(
+        &proto_url,
+        "password",
+        gen_url_get_password,
+        gen_url_set_password,
+    )?;
+    cx.define_accessor(&proto_url, "host", gen_url_get_host, gen_url_set_host)?;
+    cx.define_accessor(
+        &proto_url,
+        "hostname",
+        gen_url_get_hostname,
+        gen_url_set_hostname,
+    )?;
+    cx.define_accessor(&proto_url, "port", gen_url_get_port, gen_url_set_port)?;
+    cx.define_accessor(
+        &proto_url,
+        "pathname",
+        gen_url_get_pathname,
+        gen_url_set_pathname,
+    )?;
+    cx.define_accessor(&proto_url, "search", gen_url_get_search, gen_url_set_search)?;
+    cx.define_getter(&proto_url, "searchParams", gen_url_get_search_params)?;
+    cx.define_accessor(&proto_url, "hash", gen_url_get_hash, gen_url_set_hash)?;
+    cx.define_method(&proto_url, "toJSON", 0, gen_url_to_json)?;
+    cx.finish_interface(
+        "URL",
+        &proto_url,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_url_constructor,
+        },
+    )?;
+
+    let proto_url_search_params = cx.begin_interface("URLSearchParams", None)?;
+    cx.define_getter(
+        &proto_url_search_params,
+        "size",
+        gen_url_search_params_get_size,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "append",
+        2,
+        gen_url_search_params_append,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "delete",
+        1,
+        gen_url_search_params_delete,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "get",
+        1,
+        gen_url_search_params_get,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "getAll",
+        1,
+        gen_url_search_params_get_all,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "has",
+        1,
+        gen_url_search_params_has,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "set",
+        2,
+        gen_url_search_params_set,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "sort",
+        0,
+        gen_url_search_params_sort,
+    )?;
+    cx.define_method(
+        &proto_url_search_params,
+        "toString",
+        0,
+        gen_url_search_params_to_string,
+    )?;
+    cx.finish_interface(
+        "URLSearchParams",
+        &proto_url_search_params,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_url_search_params_constructor,
+        },
+    )?;
+
+    let proto_error_event = cx.begin_interface("ErrorEvent", Some("Event"))?;
+    cx.define_getter(&proto_error_event, "message", gen_error_event_get_message)?;
+    cx.define_getter(&proto_error_event, "filename", gen_error_event_get_filename)?;
+    cx.define_getter(&proto_error_event, "lineno", gen_error_event_get_lineno)?;
+    cx.define_getter(&proto_error_event, "colno", gen_error_event_get_colno)?;
+    cx.define_getter(&proto_error_event, "error", gen_error_event_get_error)?;
+    cx.finish_interface(
+        "ErrorEvent",
+        &proto_error_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_error_event_constructor,
+        },
+    )?;
+
+    let proto_progress_event = cx.begin_interface("ProgressEvent", Some("Event"))?;
+    cx.define_getter(
+        &proto_progress_event,
+        "lengthComputable",
+        gen_progress_event_get_length_computable,
+    )?;
+    cx.define_getter(
+        &proto_progress_event,
+        "loaded",
+        gen_progress_event_get_loaded,
+    )?;
+    cx.define_getter(&proto_progress_event, "total", gen_progress_event_get_total)?;
+    cx.finish_interface(
+        "ProgressEvent",
+        &proto_progress_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_progress_event_constructor,
+        },
+    )?;
+
+    let proto_xml_http_request_event_target =
+        cx.begin_interface("XMLHttpRequestEventTarget", Some("EventTarget"))?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onloadstart",
+        gen_xml_http_request_event_target_get_onloadstart,
+        gen_xml_http_request_event_target_set_onloadstart,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onprogress",
+        gen_xml_http_request_event_target_get_onprogress,
+        gen_xml_http_request_event_target_set_onprogress,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onabort",
+        gen_xml_http_request_event_target_get_onabort,
+        gen_xml_http_request_event_target_set_onabort,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onerror",
+        gen_xml_http_request_event_target_get_onerror,
+        gen_xml_http_request_event_target_set_onerror,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onload",
+        gen_xml_http_request_event_target_get_onload,
+        gen_xml_http_request_event_target_set_onload,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "ontimeout",
+        gen_xml_http_request_event_target_get_ontimeout,
+        gen_xml_http_request_event_target_set_ontimeout,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request_event_target,
+        "onloadend",
+        gen_xml_http_request_event_target_get_onloadend,
+        gen_xml_http_request_event_target_set_onloadend,
+    )?;
+    cx.finish_interface(
+        "XMLHttpRequestEventTarget",
+        &proto_xml_http_request_event_target,
+        CtorSpec::Illegal,
+    )?;
+
+    let proto_xml_http_request_upload =
+        cx.begin_interface("XMLHttpRequestUpload", Some("XMLHttpRequestEventTarget"))?;
+    cx.finish_interface(
+        "XMLHttpRequestUpload",
+        &proto_xml_http_request_upload,
+        CtorSpec::Illegal,
+    )?;
+
+    let proto_xml_http_request =
+        cx.begin_interface("XMLHttpRequest", Some("XMLHttpRequestEventTarget"))?;
+    cx.define_constant(&proto_xml_http_request, "UNSENT", 0f64)?;
+    cx.define_constant(&proto_xml_http_request, "OPENED", 1f64)?;
+    cx.define_constant(&proto_xml_http_request, "HEADERS_RECEIVED", 2f64)?;
+    cx.define_constant(&proto_xml_http_request, "LOADING", 3f64)?;
+    cx.define_constant(&proto_xml_http_request, "DONE", 4f64)?;
+    cx.define_accessor(
+        &proto_xml_http_request,
+        "onreadystatechange",
+        gen_xml_http_request_get_onreadystatechange,
+        gen_xml_http_request_set_onreadystatechange,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "readyState",
+        gen_xml_http_request_get_ready_state,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "open",
+        2,
+        gen_xml_http_request_open,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "setRequestHeader",
+        2,
+        gen_xml_http_request_set_request_header,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request,
+        "timeout",
+        gen_xml_http_request_get_timeout,
+        gen_xml_http_request_set_timeout,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request,
+        "withCredentials",
+        gen_xml_http_request_get_with_credentials,
+        gen_xml_http_request_set_with_credentials,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "upload",
+        gen_xml_http_request_get_upload,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "send",
+        0,
+        gen_xml_http_request_send,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "abort",
+        0,
+        gen_xml_http_request_abort,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "responseURL",
+        gen_xml_http_request_get_response_url,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "status",
+        gen_xml_http_request_get_status,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "statusText",
+        gen_xml_http_request_get_status_text,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "getResponseHeader",
+        1,
+        gen_xml_http_request_get_response_header,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "getAllResponseHeaders",
+        0,
+        gen_xml_http_request_get_all_response_headers,
+    )?;
+    cx.define_method(
+        &proto_xml_http_request,
+        "overrideMimeType",
+        1,
+        gen_xml_http_request_override_mime_type,
+    )?;
+    cx.define_accessor(
+        &proto_xml_http_request,
+        "responseType",
+        gen_xml_http_request_get_response_type,
+        gen_xml_http_request_set_response_type,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "response",
+        gen_xml_http_request_get_response,
+    )?;
+    cx.define_getter(
+        &proto_xml_http_request,
+        "responseText",
+        gen_xml_http_request_get_response_text,
+    )?;
+    if global == GlobalKind::Window {
+        cx.define_getter(
+            &proto_xml_http_request,
+            "responseXML",
+            gen_xml_http_request_get_response_xml,
+        )?;
+    }
+    cx.finish_interface(
+        "XMLHttpRequest",
+        &proto_xml_http_request,
+        CtorSpec::Native {
+            length: 0,
+            construct: gen_xml_http_request_constructor,
+        },
+    )?;
+
+    Ok(())
+}
+
+/// `[Exposed=Window]`, and every interface that does not say.
+fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     let proto_font_face_set = cx.begin_interface("FontFaceSet", None)?;
     cx.define_getter(&proto_font_face_set, "ready", gen_font_face_set_get_ready)?;
     cx.define_getter(&proto_font_face_set, "status", gen_font_face_set_get_status)?;
@@ -330,145 +1116,6 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         &proto_custom_element_registry,
         CtorSpec::Illegal,
     )?;
-
-    let proto_event = cx.begin_interface("Event", None)?;
-    cx.define_getter(&proto_event, "type", gen_event_get_type)?;
-    cx.define_getter(&proto_event, "target", gen_event_get_target)?;
-    cx.define_getter(&proto_event, "srcElement", gen_event_get_src_element)?;
-    cx.define_getter(&proto_event, "currentTarget", gen_event_get_current_target)?;
-    cx.define_method(&proto_event, "composedPath", 0, gen_event_composed_path)?;
-    cx.define_constant(&proto_event, "NONE", 0f64)?;
-    cx.define_constant(&proto_event, "CAPTURING_PHASE", 1f64)?;
-    cx.define_constant(&proto_event, "AT_TARGET", 2f64)?;
-    cx.define_constant(&proto_event, "BUBBLING_PHASE", 3f64)?;
-    cx.define_getter(&proto_event, "eventPhase", gen_event_get_event_phase)?;
-    cx.define_method(
-        &proto_event,
-        "stopPropagation",
-        0,
-        gen_event_stop_propagation,
-    )?;
-    cx.define_accessor(
-        &proto_event,
-        "cancelBubble",
-        gen_event_get_cancel_bubble,
-        gen_event_set_cancel_bubble,
-    )?;
-    cx.define_method(
-        &proto_event,
-        "stopImmediatePropagation",
-        0,
-        gen_event_stop_immediate_propagation,
-    )?;
-    cx.define_getter(&proto_event, "bubbles", gen_event_get_bubbles)?;
-    cx.define_getter(&proto_event, "cancelable", gen_event_get_cancelable)?;
-    cx.define_accessor(
-        &proto_event,
-        "returnValue",
-        gen_event_get_return_value,
-        gen_event_set_return_value,
-    )?;
-    cx.define_method(&proto_event, "preventDefault", 0, gen_event_prevent_default)?;
-    cx.define_getter(
-        &proto_event,
-        "defaultPrevented",
-        gen_event_get_default_prevented,
-    )?;
-    cx.define_getter(&proto_event, "composed", gen_event_get_composed)?;
-    cx.define_getter(&proto_event, "isTrusted", gen_event_get_is_trusted)?;
-    cx.define_getter(&proto_event, "timeStamp", gen_event_get_time_stamp)?;
-    cx.define_method(&proto_event, "initEvent", 1, gen_event_init_event)?;
-    cx.finish_interface(
-        "Event",
-        &proto_event,
-        CtorSpec::Native {
-            length: 1,
-            construct: gen_event_constructor,
-        },
-    )?;
-
-    let proto_custom_event = cx.begin_interface("CustomEvent", Some("Event"))?;
-    cx.define_getter(&proto_custom_event, "detail", gen_custom_event_get_detail)?;
-    cx.define_method(
-        &proto_custom_event,
-        "initCustomEvent",
-        1,
-        gen_custom_event_init_custom_event,
-    )?;
-    cx.finish_interface(
-        "CustomEvent",
-        &proto_custom_event,
-        CtorSpec::Native {
-            length: 1,
-            construct: gen_custom_event_constructor,
-        },
-    )?;
-
-    let proto_event_target = cx.begin_interface("EventTarget", None)?;
-    cx.define_method(
-        &proto_event_target,
-        "addEventListener",
-        2,
-        gen_event_target_add_event_listener,
-    )?;
-    cx.define_method(
-        &proto_event_target,
-        "removeEventListener",
-        2,
-        gen_event_target_remove_event_listener,
-    )?;
-    cx.define_method(
-        &proto_event_target,
-        "dispatchEvent",
-        1,
-        gen_event_target_dispatch_event,
-    )?;
-    cx.finish_interface(
-        "EventTarget",
-        &proto_event_target,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_event_target_constructor,
-        },
-    )?;
-
-    let proto_abort_controller = cx.begin_interface("AbortController", None)?;
-    cx.define_getter(
-        &proto_abort_controller,
-        "signal",
-        gen_abort_controller_get_signal,
-    )?;
-    cx.define_method(
-        &proto_abort_controller,
-        "abort",
-        0,
-        gen_abort_controller_abort,
-    )?;
-    cx.finish_interface(
-        "AbortController",
-        &proto_abort_controller,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_abort_controller_constructor,
-        },
-    )?;
-
-    let proto_abort_signal = cx.begin_interface("AbortSignal", Some("EventTarget"))?;
-    cx.define_getter(&proto_abort_signal, "aborted", gen_abort_signal_get_aborted)?;
-    cx.define_getter(&proto_abort_signal, "reason", gen_abort_signal_get_reason)?;
-    cx.define_method(
-        &proto_abort_signal,
-        "throwIfAborted",
-        0,
-        gen_abort_signal_throw_if_aborted,
-    )?;
-    cx.define_accessor(
-        &proto_abort_signal,
-        "onabort",
-        gen_abort_signal_get_onabort,
-        gen_abort_signal_set_onabort,
-    )?;
-    cx.finish_interface("AbortSignal", &proto_abort_signal, CtorSpec::Illegal)?;
 
     let proto_node_list = cx.begin_interface("NodeList", None)?;
     cx.define_method(&proto_node_list, "item", 1, gen_node_list_item)?;
@@ -1942,270 +2589,6 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.install_iterable(&proto_dom_token_list)?;
     cx.finish_interface("DOMTokenList", &proto_dom_token_list, CtorSpec::Illegal)?;
-
-    let proto_form_data = cx.begin_interface("FormData", None)?;
-    cx.define_method(&proto_form_data, "append", 2, gen_form_data_append)?;
-    cx.define_method(&proto_form_data, "delete", 1, gen_form_data_delete)?;
-    cx.define_method(&proto_form_data, "get", 1, gen_form_data_get)?;
-    cx.define_method(&proto_form_data, "getAll", 1, gen_form_data_get_all)?;
-    cx.define_method(&proto_form_data, "has", 1, gen_form_data_has)?;
-    cx.define_method(&proto_form_data, "set", 2, gen_form_data_set)?;
-    cx.finish_interface(
-        "FormData",
-        &proto_form_data,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_form_data_constructor,
-        },
-    )?;
-
-    let proto_headers = cx.begin_interface("Headers", None)?;
-    cx.define_method(&proto_headers, "append", 2, gen_headers_append)?;
-    cx.define_method(&proto_headers, "delete", 1, gen_headers_delete)?;
-    cx.define_method(&proto_headers, "get", 1, gen_headers_get)?;
-    cx.define_method(&proto_headers, "has", 1, gen_headers_has)?;
-    cx.define_method(&proto_headers, "set", 2, gen_headers_set)?;
-    cx.define_method(&proto_headers, "forEach", 1, gen_headers_for_each)?;
-    cx.finish_interface(
-        "Headers",
-        &proto_headers,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_headers_constructor,
-        },
-    )?;
-
-    let proto_request = cx.begin_interface("Request", None)?;
-    cx.define_getter(&proto_request, "method", gen_request_get_method)?;
-    cx.define_getter(&proto_request, "url", gen_request_get_url)?;
-    cx.define_getter(&proto_request, "headers", gen_request_get_headers)?;
-    cx.define_getter(&proto_request, "destination", gen_request_get_destination)?;
-    cx.define_getter(&proto_request, "referrer", gen_request_get_referrer)?;
-    cx.define_getter(
-        &proto_request,
-        "referrerPolicy",
-        gen_request_get_referrer_policy,
-    )?;
-    cx.define_getter(&proto_request, "mode", gen_request_get_mode)?;
-    cx.define_getter(&proto_request, "credentials", gen_request_get_credentials)?;
-    cx.define_getter(&proto_request, "cache", gen_request_get_cache)?;
-    cx.define_getter(&proto_request, "redirect", gen_request_get_redirect)?;
-    cx.define_getter(&proto_request, "integrity", gen_request_get_integrity)?;
-    cx.define_getter(&proto_request, "keepalive", gen_request_get_keepalive)?;
-    cx.define_getter(&proto_request, "bodyUsed", gen_request_get_body_used)?;
-    cx.define_method(&proto_request, "text", 0, gen_request_text)?;
-    cx.define_method(&proto_request, "json", 0, gen_request_json)?;
-    cx.define_method(&proto_request, "arrayBuffer", 0, gen_request_array_buffer)?;
-    cx.define_method(&proto_request, "clone", 0, gen_request_clone)?;
-    cx.finish_interface(
-        "Request",
-        &proto_request,
-        CtorSpec::Native {
-            length: 1,
-            construct: gen_request_constructor,
-        },
-    )?;
-
-    let proto_response = cx.begin_interface("Response", None)?;
-    cx.define_getter(&proto_response, "type", gen_response_get_type)?;
-    cx.define_getter(&proto_response, "url", gen_response_get_url)?;
-    cx.define_getter(&proto_response, "redirected", gen_response_get_redirected)?;
-    cx.define_getter(&proto_response, "status", gen_response_get_status)?;
-    cx.define_getter(&proto_response, "ok", gen_response_get_ok)?;
-    cx.define_getter(&proto_response, "statusText", gen_response_get_status_text)?;
-    cx.define_getter(&proto_response, "headers", gen_response_get_headers)?;
-    cx.define_getter(&proto_response, "bodyUsed", gen_response_get_body_used)?;
-    cx.define_method(&proto_response, "text", 0, gen_response_text)?;
-    cx.define_method(&proto_response, "json", 0, gen_response_json)?;
-    cx.define_method(&proto_response, "arrayBuffer", 0, gen_response_array_buffer)?;
-    cx.define_method(&proto_response, "blob", 0, gen_response_blob)?;
-    cx.finish_interface(
-        "Response",
-        &proto_response,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_response_constructor,
-        },
-    )?;
-
-    let proto_blob = cx.begin_interface("Blob", None)?;
-    cx.define_getter(&proto_blob, "size", gen_blob_get_size)?;
-    cx.define_getter(&proto_blob, "type", gen_blob_get_type)?;
-    cx.define_method(&proto_blob, "slice", 0, gen_blob_slice)?;
-    cx.define_method(&proto_blob, "text", 0, gen_blob_text)?;
-    cx.define_method(&proto_blob, "arrayBuffer", 0, gen_blob_array_buffer)?;
-    cx.finish_interface(
-        "Blob",
-        &proto_blob,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_blob_constructor,
-        },
-    )?;
-
-    let proto_file = cx.begin_interface("File", Some("Blob"))?;
-    cx.define_getter(&proto_file, "name", gen_file_get_name)?;
-    cx.define_getter(&proto_file, "lastModified", gen_file_get_last_modified)?;
-    cx.finish_interface(
-        "File",
-        &proto_file,
-        CtorSpec::Native {
-            length: 2,
-            construct: gen_file_constructor,
-        },
-    )?;
-
-    let proto_file_list = cx.begin_interface("FileList", None)?;
-    cx.define_getter(&proto_file_list, "length", gen_file_list_get_length)?;
-    cx.define_method(&proto_file_list, "item", 1, gen_file_list_item)?;
-    cx.finish_interface("FileList", &proto_file_list, CtorSpec::Illegal)?;
-
-    let proto_file_reader = cx.begin_interface("FileReader", Some("EventTarget"))?;
-    cx.define_constant(&proto_file_reader, "EMPTY", 0f64)?;
-    cx.define_constant(&proto_file_reader, "LOADING", 1f64)?;
-    cx.define_constant(&proto_file_reader, "DONE", 2f64)?;
-    cx.define_method(
-        &proto_file_reader,
-        "readAsText",
-        1,
-        gen_file_reader_read_as_text,
-    )?;
-    cx.define_method(
-        &proto_file_reader,
-        "readAsDataURL",
-        1,
-        gen_file_reader_read_as_data_url,
-    )?;
-    cx.define_method(
-        &proto_file_reader,
-        "readAsArrayBuffer",
-        1,
-        gen_file_reader_read_as_array_buffer,
-    )?;
-    cx.define_method(&proto_file_reader, "abort", 0, gen_file_reader_abort)?;
-    cx.define_getter(
-        &proto_file_reader,
-        "readyState",
-        gen_file_reader_get_ready_state,
-    )?;
-    cx.define_getter(&proto_file_reader, "result", gen_file_reader_get_result)?;
-    cx.define_getter(&proto_file_reader, "error", gen_file_reader_get_error)?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onloadstart",
-        gen_file_reader_get_onloadstart,
-        gen_file_reader_set_onloadstart,
-    )?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onprogress",
-        gen_file_reader_get_onprogress,
-        gen_file_reader_set_onprogress,
-    )?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onload",
-        gen_file_reader_get_onload,
-        gen_file_reader_set_onload,
-    )?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onabort",
-        gen_file_reader_get_onabort,
-        gen_file_reader_set_onabort,
-    )?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onerror",
-        gen_file_reader_get_onerror,
-        gen_file_reader_set_onerror,
-    )?;
-    cx.define_accessor(
-        &proto_file_reader,
-        "onloadend",
-        gen_file_reader_get_onloadend,
-        gen_file_reader_set_onloadend,
-    )?;
-    cx.finish_interface(
-        "FileReader",
-        &proto_file_reader,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_file_reader_constructor,
-        },
-    )?;
-
-    let proto_dom_rect_read_only = cx.begin_interface("DOMRectReadOnly", None)?;
-    cx.define_getter(&proto_dom_rect_read_only, "x", gen_dom_rect_read_only_get_x)?;
-    cx.define_getter(&proto_dom_rect_read_only, "y", gen_dom_rect_read_only_get_y)?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "width",
-        gen_dom_rect_read_only_get_width,
-    )?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "height",
-        gen_dom_rect_read_only_get_height,
-    )?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "top",
-        gen_dom_rect_read_only_get_top,
-    )?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "right",
-        gen_dom_rect_read_only_get_right,
-    )?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "bottom",
-        gen_dom_rect_read_only_get_bottom,
-    )?;
-    cx.define_getter(
-        &proto_dom_rect_read_only,
-        "left",
-        gen_dom_rect_read_only_get_left,
-    )?;
-    cx.define_method(
-        &proto_dom_rect_read_only,
-        "toJSON",
-        0,
-        gen_dom_rect_read_only_to_json,
-    )?;
-    cx.finish_interface(
-        "DOMRectReadOnly",
-        &proto_dom_rect_read_only,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_dom_rect_read_only_constructor,
-        },
-    )?;
-
-    let proto_dom_rect = cx.begin_interface("DOMRect", Some("DOMRectReadOnly"))?;
-    cx.define_accessor(&proto_dom_rect, "x", gen_dom_rect_get_x, gen_dom_rect_set_x)?;
-    cx.define_accessor(&proto_dom_rect, "y", gen_dom_rect_get_y, gen_dom_rect_set_y)?;
-    cx.define_accessor(
-        &proto_dom_rect,
-        "width",
-        gen_dom_rect_get_width,
-        gen_dom_rect_set_width,
-    )?;
-    cx.define_accessor(
-        &proto_dom_rect,
-        "height",
-        gen_dom_rect_get_height,
-        gen_dom_rect_set_height,
-    )?;
-    cx.finish_interface(
-        "DOMRect",
-        &proto_dom_rect,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_dom_rect_constructor,
-        },
-    )?;
 
     let proto_dom_rect_list = cx.begin_interface("DOMRectList", None)?;
     cx.define_getter(&proto_dom_rect_list, "length", gen_dom_rect_list_get_length)?;
@@ -4980,16 +5363,6 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     cx.define_getter(&proto_screen, "pixelDepth", gen_screen_get_pixel_depth)?;
     cx.finish_interface("Screen", &proto_screen, CtorSpec::Illegal)?;
 
-    let proto_performance = cx.begin_interface("Performance", None)?;
-    cx.define_getter(
-        &proto_performance,
-        "timeOrigin",
-        gen_performance_get_time_origin,
-    )?;
-    cx.define_method(&proto_performance, "now", 0, gen_performance_now)?;
-    cx.define_getter(&proto_performance, "timing", gen_performance_get_timing)?;
-    cx.finish_interface("Performance", &proto_performance, CtorSpec::Illegal)?;
-
     let proto_performance_timing = cx.begin_interface("PerformanceTiming", None)?;
     cx.define_getter(
         &proto_performance_timing,
@@ -5235,30 +5608,6 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         gen_window_proxy_post_message,
     )?;
     cx.finish_interface("WindowProxy", &proto_window_proxy, CtorSpec::Illegal)?;
-
-    let proto_message_event = cx.begin_interface("MessageEvent", Some("Event"))?;
-    cx.define_getter(&proto_message_event, "data", gen_message_event_get_data)?;
-    cx.define_getter(&proto_message_event, "origin", gen_message_event_get_origin)?;
-    cx.define_getter(
-        &proto_message_event,
-        "lastEventId",
-        gen_message_event_get_last_event_id,
-    )?;
-    cx.define_getter(&proto_message_event, "source", gen_message_event_get_source)?;
-    cx.define_method(
-        &proto_message_event,
-        "initMessageEvent",
-        1,
-        gen_message_event_init_message_event,
-    )?;
-    cx.finish_interface(
-        "MessageEvent",
-        &proto_message_event,
-        CtorSpec::Native {
-            length: 1,
-            construct: gen_message_event_constructor,
-        },
-    )?;
 
     let proto_media_query_list = cx.begin_interface("MediaQueryList", Some("EventTarget"))?;
     cx.define_getter(
@@ -5739,317 +6088,205 @@ pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         },
     )?;
 
-    let proto_url = cx.begin_interface("URL", None)?;
-    cx.define_accessor(&proto_url, "href", gen_url_get_href, gen_url_set_href)?;
-    cx.define_method(&proto_url, "toString", 0, gen_url_get_href)?;
-    cx.define_getter(&proto_url, "origin", gen_url_get_origin)?;
+    let proto_worker = cx.begin_interface("Worker", Some("EventTarget"))?;
+    cx.define_method(&proto_worker, "terminate", 0, gen_worker_terminate)?;
+    cx.define_method(&proto_worker, "postMessage", 1, gen_worker_post_message)?;
     cx.define_accessor(
-        &proto_url,
-        "protocol",
-        gen_url_get_protocol,
-        gen_url_set_protocol,
+        &proto_worker,
+        "onmessage",
+        gen_worker_get_onmessage,
+        gen_worker_set_onmessage,
     )?;
     cx.define_accessor(
-        &proto_url,
-        "username",
-        gen_url_get_username,
-        gen_url_set_username,
+        &proto_worker,
+        "onmessageerror",
+        gen_worker_get_onmessageerror,
+        gen_worker_set_onmessageerror,
     )?;
     cx.define_accessor(
-        &proto_url,
-        "password",
-        gen_url_get_password,
-        gen_url_set_password,
+        &proto_worker,
+        "onerror",
+        gen_worker_get_onerror,
+        gen_worker_set_onerror,
     )?;
-    cx.define_accessor(&proto_url, "host", gen_url_get_host, gen_url_set_host)?;
-    cx.define_accessor(
-        &proto_url,
-        "hostname",
-        gen_url_get_hostname,
-        gen_url_set_hostname,
-    )?;
-    cx.define_accessor(&proto_url, "port", gen_url_get_port, gen_url_set_port)?;
-    cx.define_accessor(
-        &proto_url,
-        "pathname",
-        gen_url_get_pathname,
-        gen_url_set_pathname,
-    )?;
-    cx.define_accessor(&proto_url, "search", gen_url_get_search, gen_url_set_search)?;
-    cx.define_getter(&proto_url, "searchParams", gen_url_get_search_params)?;
-    cx.define_accessor(&proto_url, "hash", gen_url_get_hash, gen_url_set_hash)?;
-    cx.define_method(&proto_url, "toJSON", 0, gen_url_to_json)?;
     cx.finish_interface(
-        "URL",
-        &proto_url,
+        "Worker",
+        &proto_worker,
         CtorSpec::Native {
             length: 1,
-            construct: gen_url_constructor,
+            construct: gen_worker_constructor,
         },
     )?;
 
-    let proto_url_search_params = cx.begin_interface("URLSearchParams", None)?;
+    Ok(())
+}
+
+/// `[Exposed=Worker]`.
+fn register_worker(cx: &BindCx<'_>) -> Result<(), JsThrow> {
+    let proto_worker_global_scope = cx.begin_interface("WorkerGlobalScope", Some("EventTarget"))?;
     cx.define_getter(
-        &proto_url_search_params,
-        "size",
-        gen_url_search_params_get_size,
+        &proto_worker_global_scope,
+        "self",
+        gen_worker_global_scope_get_self,
+    )?;
+    cx.define_getter(
+        &proto_worker_global_scope,
+        "location",
+        gen_worker_global_scope_get_location,
+    )?;
+    cx.define_getter(
+        &proto_worker_global_scope,
+        "navigator",
+        gen_worker_global_scope_get_navigator,
     )?;
     cx.define_method(
-        &proto_url_search_params,
-        "append",
-        2,
-        gen_url_search_params_append,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "delete",
-        1,
-        gen_url_search_params_delete,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "get",
-        1,
-        gen_url_search_params_get,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "getAll",
-        1,
-        gen_url_search_params_get_all,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "has",
-        1,
-        gen_url_search_params_has,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "set",
-        2,
-        gen_url_search_params_set,
-    )?;
-    cx.define_method(
-        &proto_url_search_params,
-        "sort",
+        &proto_worker_global_scope,
+        "importScripts",
         0,
-        gen_url_search_params_sort,
+        gen_worker_global_scope_import_scripts,
+    )?;
+    cx.define_accessor(
+        &proto_worker_global_scope,
+        "onerror",
+        gen_worker_global_scope_get_onerror,
+        gen_worker_global_scope_set_onerror,
+    )?;
+    cx.finish_interface(
+        "WorkerGlobalScope",
+        &proto_worker_global_scope,
+        CtorSpec::Illegal,
+    )?;
+
+    let proto_dedicated_worker_global_scope =
+        cx.begin_interface("DedicatedWorkerGlobalScope", Some("WorkerGlobalScope"))?;
+    cx.define_getter(
+        &proto_dedicated_worker_global_scope,
+        "name",
+        gen_dedicated_worker_global_scope_get_name,
     )?;
     cx.define_method(
-        &proto_url_search_params,
+        &proto_dedicated_worker_global_scope,
+        "postMessage",
+        1,
+        gen_dedicated_worker_global_scope_post_message,
+    )?;
+    cx.define_method(
+        &proto_dedicated_worker_global_scope,
+        "close",
+        0,
+        gen_dedicated_worker_global_scope_close,
+    )?;
+    cx.define_accessor(
+        &proto_dedicated_worker_global_scope,
+        "onmessage",
+        gen_dedicated_worker_global_scope_get_onmessage,
+        gen_dedicated_worker_global_scope_set_onmessage,
+    )?;
+    cx.define_accessor(
+        &proto_dedicated_worker_global_scope,
+        "onmessageerror",
+        gen_dedicated_worker_global_scope_get_onmessageerror,
+        gen_dedicated_worker_global_scope_set_onmessageerror,
+    )?;
+    cx.finish_interface(
+        "DedicatedWorkerGlobalScope",
+        &proto_dedicated_worker_global_scope,
+        CtorSpec::Illegal,
+    )?;
+
+    let proto_worker_location = cx.begin_interface("WorkerLocation", None)?;
+    cx.define_getter(&proto_worker_location, "href", gen_worker_location_get_href)?;
+    cx.define_method(
+        &proto_worker_location,
         "toString",
         0,
-        gen_url_search_params_to_string,
-    )?;
-    cx.finish_interface(
-        "URLSearchParams",
-        &proto_url_search_params,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_url_search_params_constructor,
-        },
-    )?;
-
-    let proto_progress_event = cx.begin_interface("ProgressEvent", Some("Event"))?;
-    cx.define_getter(
-        &proto_progress_event,
-        "lengthComputable",
-        gen_progress_event_get_length_computable,
+        gen_worker_location_get_href,
     )?;
     cx.define_getter(
-        &proto_progress_event,
-        "loaded",
-        gen_progress_event_get_loaded,
+        &proto_worker_location,
+        "origin",
+        gen_worker_location_get_origin,
     )?;
-    cx.define_getter(&proto_progress_event, "total", gen_progress_event_get_total)?;
-    cx.finish_interface(
-        "ProgressEvent",
-        &proto_progress_event,
-        CtorSpec::Native {
-            length: 1,
-            construct: gen_progress_event_constructor,
-        },
+    cx.define_getter(
+        &proto_worker_location,
+        "protocol",
+        gen_worker_location_get_protocol,
     )?;
+    cx.define_getter(&proto_worker_location, "host", gen_worker_location_get_host)?;
+    cx.define_getter(
+        &proto_worker_location,
+        "hostname",
+        gen_worker_location_get_hostname,
+    )?;
+    cx.define_getter(&proto_worker_location, "port", gen_worker_location_get_port)?;
+    cx.define_getter(
+        &proto_worker_location,
+        "pathname",
+        gen_worker_location_get_pathname,
+    )?;
+    cx.define_getter(
+        &proto_worker_location,
+        "search",
+        gen_worker_location_get_search,
+    )?;
+    cx.define_getter(&proto_worker_location, "hash", gen_worker_location_get_hash)?;
+    cx.finish_interface("WorkerLocation", &proto_worker_location, CtorSpec::Illegal)?;
 
-    let proto_xml_http_request_event_target =
-        cx.begin_interface("XMLHttpRequestEventTarget", Some("EventTarget"))?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onloadstart",
-        gen_xml_http_request_event_target_get_onloadstart,
-        gen_xml_http_request_event_target_set_onloadstart,
+    let proto_worker_navigator = cx.begin_interface("WorkerNavigator", None)?;
+    cx.define_getter(
+        &proto_worker_navigator,
+        "appCodeName",
+        gen_worker_navigator_get_app_code_name,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onprogress",
-        gen_xml_http_request_event_target_get_onprogress,
-        gen_xml_http_request_event_target_set_onprogress,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "appName",
+        gen_worker_navigator_get_app_name,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onabort",
-        gen_xml_http_request_event_target_get_onabort,
-        gen_xml_http_request_event_target_set_onabort,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "appVersion",
+        gen_worker_navigator_get_app_version,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onerror",
-        gen_xml_http_request_event_target_get_onerror,
-        gen_xml_http_request_event_target_set_onerror,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "platform",
+        gen_worker_navigator_get_platform,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onload",
-        gen_xml_http_request_event_target_get_onload,
-        gen_xml_http_request_event_target_set_onload,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "product",
+        gen_worker_navigator_get_product,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "ontimeout",
-        gen_xml_http_request_event_target_get_ontimeout,
-        gen_xml_http_request_event_target_set_ontimeout,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "userAgent",
+        gen_worker_navigator_get_user_agent,
     )?;
-    cx.define_accessor(
-        &proto_xml_http_request_event_target,
-        "onloadend",
-        gen_xml_http_request_event_target_get_onloadend,
-        gen_xml_http_request_event_target_set_onloadend,
+    cx.define_getter(
+        &proto_worker_navigator,
+        "language",
+        gen_worker_navigator_get_language,
+    )?;
+    cx.define_getter(
+        &proto_worker_navigator,
+        "languages",
+        gen_worker_navigator_get_languages,
+    )?;
+    cx.define_getter(
+        &proto_worker_navigator,
+        "onLine",
+        gen_worker_navigator_get_on_line,
+    )?;
+    cx.define_getter(
+        &proto_worker_navigator,
+        "hardwareConcurrency",
+        gen_worker_navigator_get_hardware_concurrency,
     )?;
     cx.finish_interface(
-        "XMLHttpRequestEventTarget",
-        &proto_xml_http_request_event_target,
+        "WorkerNavigator",
+        &proto_worker_navigator,
         CtorSpec::Illegal,
-    )?;
-
-    let proto_xml_http_request_upload =
-        cx.begin_interface("XMLHttpRequestUpload", Some("XMLHttpRequestEventTarget"))?;
-    cx.finish_interface(
-        "XMLHttpRequestUpload",
-        &proto_xml_http_request_upload,
-        CtorSpec::Illegal,
-    )?;
-
-    let proto_xml_http_request =
-        cx.begin_interface("XMLHttpRequest", Some("XMLHttpRequestEventTarget"))?;
-    cx.define_constant(&proto_xml_http_request, "UNSENT", 0f64)?;
-    cx.define_constant(&proto_xml_http_request, "OPENED", 1f64)?;
-    cx.define_constant(&proto_xml_http_request, "HEADERS_RECEIVED", 2f64)?;
-    cx.define_constant(&proto_xml_http_request, "LOADING", 3f64)?;
-    cx.define_constant(&proto_xml_http_request, "DONE", 4f64)?;
-    cx.define_accessor(
-        &proto_xml_http_request,
-        "onreadystatechange",
-        gen_xml_http_request_get_onreadystatechange,
-        gen_xml_http_request_set_onreadystatechange,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "readyState",
-        gen_xml_http_request_get_ready_state,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "open",
-        2,
-        gen_xml_http_request_open,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "setRequestHeader",
-        2,
-        gen_xml_http_request_set_request_header,
-    )?;
-    cx.define_accessor(
-        &proto_xml_http_request,
-        "timeout",
-        gen_xml_http_request_get_timeout,
-        gen_xml_http_request_set_timeout,
-    )?;
-    cx.define_accessor(
-        &proto_xml_http_request,
-        "withCredentials",
-        gen_xml_http_request_get_with_credentials,
-        gen_xml_http_request_set_with_credentials,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "upload",
-        gen_xml_http_request_get_upload,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "send",
-        0,
-        gen_xml_http_request_send,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "abort",
-        0,
-        gen_xml_http_request_abort,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "responseURL",
-        gen_xml_http_request_get_response_url,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "status",
-        gen_xml_http_request_get_status,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "statusText",
-        gen_xml_http_request_get_status_text,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "getResponseHeader",
-        1,
-        gen_xml_http_request_get_response_header,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "getAllResponseHeaders",
-        0,
-        gen_xml_http_request_get_all_response_headers,
-    )?;
-    cx.define_method(
-        &proto_xml_http_request,
-        "overrideMimeType",
-        1,
-        gen_xml_http_request_override_mime_type,
-    )?;
-    cx.define_accessor(
-        &proto_xml_http_request,
-        "responseType",
-        gen_xml_http_request_get_response_type,
-        gen_xml_http_request_set_response_type,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "response",
-        gen_xml_http_request_get_response,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "responseText",
-        gen_xml_http_request_get_response_text,
-    )?;
-    cx.define_getter(
-        &proto_xml_http_request,
-        "responseXML",
-        gen_xml_http_request_get_response_xml,
-    )?;
-    cx.finish_interface(
-        "XMLHttpRequest",
-        &proto_xml_http_request,
-        CtorSpec::Native {
-            length: 0,
-            construct: gen_xml_http_request_constructor,
-        },
     )?;
 
     Ok(())
@@ -17059,6 +17296,330 @@ fn gen_url_search_params_to_string(cx: &BindCx<'_>, call: &HostCall) -> Result<J
 fn gen_url_search_params_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let a0 = call.arg(0);
     imp::url_search_params::constructor(cx, call, a0)
+}
+
+fn gen_error_event_get_message(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::error_event::message(cx, this)?))
+}
+
+fn gen_error_event_get_filename(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::error_event::filename(cx, this)?))
+}
+
+fn gen_error_event_get_lineno(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::Number(imp::error_event::lineno(cx, this)?))
+}
+
+fn gen_error_event_get_colno(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::Number(imp::error_event::colno(cx, this)?))
+}
+
+fn gen_error_event_get_error(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    imp::error_event::error(cx, this)
+}
+
+fn gen_error_event_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 1, "ErrorEvent constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::error_event::constructor(cx, call, a0, a1)
+}
+
+fn gen_worker_terminate(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    imp::worker::terminate(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_post_message(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    cx.require_args(call, 1, "Worker.postMessage")?;
+    let a0 = call.arg(0);
+    let a1 = call.arg(1);
+    imp::worker::post_message(cx, this, a0, a1)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_get_onmessage(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    Ok(imp::event_handler(cx, this, "message"))
+}
+
+fn gen_worker_set_onmessage(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "message", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_get_onmessageerror(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    Ok(imp::event_handler(cx, this, "messageerror"))
+}
+
+fn gen_worker_set_onmessageerror(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "messageerror", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_get_onerror(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    Ok(imp::event_handler(cx, this, "error"))
+}
+
+fn gen_worker_set_onerror(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "error", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 1, "Worker constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::worker::constructor(cx, call, a0, a1)
+}
+
+fn gen_worker_global_scope_get_self(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    imp::worker_global_scope::self_(cx, this)
+}
+
+fn gen_worker_global_scope_get_location(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    imp::worker_global_scope::location(cx, this)
+}
+
+fn gen_worker_global_scope_get_navigator(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    imp::worker_global_scope::navigator(cx, this)
+}
+
+fn gen_worker_global_scope_import_scripts(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let rest = cx.arg_rest_dom_strings(call, 0)?;
+    imp::worker_global_scope::import_scripts(cx, this, rest)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_global_scope_get_onerror(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(imp::event_handler(cx, this, "error"))
+}
+
+fn gen_worker_global_scope_set_onerror(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "error", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_dedicated_worker_global_scope_get_name(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(JsValue::String(imp::dedicated_worker_global_scope::name(
+        cx, this,
+    )?))
+}
+
+fn gen_dedicated_worker_global_scope_post_message(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    cx.require_args(call, 1, "DedicatedWorkerGlobalScope.postMessage")?;
+    let a0 = call.arg(0);
+    let a1 = call.arg(1);
+    imp::dedicated_worker_global_scope::post_message(cx, this, a0, a1)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_dedicated_worker_global_scope_close(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    imp::dedicated_worker_global_scope::close(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_dedicated_worker_global_scope_get_onmessage(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(imp::event_handler(cx, this, "message"))
+}
+
+fn gen_dedicated_worker_global_scope_set_onmessage(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "message", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_dedicated_worker_global_scope_get_onmessageerror(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(imp::event_handler(cx, this, "messageerror"))
+}
+
+fn gen_dedicated_worker_global_scope_set_onmessageerror(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "messageerror", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_location_get_href(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::href(cx, this)?))
+}
+
+fn gen_worker_location_get_origin(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::origin(cx, this)?))
+}
+
+fn gen_worker_location_get_protocol(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::protocol(cx, this)?))
+}
+
+fn gen_worker_location_get_host(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::host(cx, this)?))
+}
+
+fn gen_worker_location_get_hostname(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::hostname(cx, this)?))
+}
+
+fn gen_worker_location_get_port(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::port(cx, this)?))
+}
+
+fn gen_worker_location_get_pathname(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::pathname(cx, this)?))
+}
+
+fn gen_worker_location_get_search(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::search(cx, this)?))
+}
+
+fn gen_worker_location_get_hash(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_location(&call.this)?;
+    Ok(JsValue::String(imp::worker_location::hash(cx, this)?))
+}
+
+fn gen_worker_navigator_get_app_code_name(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::app_code_name(
+        cx, this,
+    )?))
+}
+
+fn gen_worker_navigator_get_app_name(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::app_name(cx, this)?))
+}
+
+fn gen_worker_navigator_get_app_version(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::app_version(
+        cx, this,
+    )?))
+}
+
+fn gen_worker_navigator_get_platform(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::platform(cx, this)?))
+}
+
+fn gen_worker_navigator_get_product(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::product(cx, this)?))
+}
+
+fn gen_worker_navigator_get_user_agent(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::user_agent(
+        cx, this,
+    )?))
+}
+
+fn gen_worker_navigator_get_language(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::String(imp::worker_navigator::language(cx, this)?))
+}
+
+fn gen_worker_navigator_get_languages(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    imp::worker_navigator::languages(cx, this)
+}
+
+fn gen_worker_navigator_get_on_line(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::Bool(imp::worker_navigator::on_line(cx, this)?))
+}
+
+fn gen_worker_navigator_get_hardware_concurrency(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_navigator(&call.this)?;
+    Ok(JsValue::Number(
+        imp::worker_navigator::hardware_concurrency(cx, this)?,
+    ))
 }
 
 fn gen_progress_event_get_length_computable(

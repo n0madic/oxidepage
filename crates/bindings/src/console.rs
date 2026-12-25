@@ -180,13 +180,16 @@ impl ScriptError {
         }
     }
 
-    /// The throw site: the innermost script frame, when there is one.
+    /// The throw site: the innermost frame of the page's own script, when there
+    /// is one. A `DOMException` is made inside the engine's scripts, and a page
+    /// told that its mistake is in there has been told nothing.
     ///
     /// Not a field, because a field and `stack[0]` are two representations of
     /// one fact and would eventually disagree.
     #[must_use]
     pub fn location(&self) -> Option<&StackFrame> {
-        self.stack.first()
+        let of_page = |frame: &&StackFrame| !crate::ENGINE_SCRIPTS.contains(&frame.url.as_str());
+        self.stack.iter().find(of_page).or(self.stack.first())
     }
 }
 

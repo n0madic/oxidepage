@@ -35,5 +35,9 @@ image = { workspace = true }
 name = "geometry_rmw"
 harness = false
 
+[[bench]]
+name = "structured_clone"
+harness = false
+
 [lints]
 workspace = true

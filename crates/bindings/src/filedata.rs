@@ -2,7 +2,7 @@
 //! `FileReader`).
 //!
 //! One [`BlobData`] backs both byte-carrying interfaces (ADR-0032 D10). It
-//! holds an `Rc<Vec<u8>>` plus a `[start, end)` window over it, so `slice()`
+//! holds an `Arc<Vec<u8>>` plus a `[start, end)` window over it, so `slice()`
 //! allocates nothing but the new view — which matters because the idiom it
 //! exists for is chunked upload, where a naive copy would duplicate the whole
 //! file once per chunk.
@@ -12,7 +12,7 @@
 //! structs would mean two code paths for every byte-reading member.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxidepage_js::JsValue;
 
@@ -24,9 +24,9 @@ use oxidepage_js::JsValue;
 /// above this crate.
 pub struct FileInput {
     pub name: String,
-    /// `Rc`, so an embedder that hands the same buffer over repeatedly — which
+    /// `Arc`, so an embedder that hands the same buffer over repeatedly — which
     /// `input.files` does on every read — shares it rather than copying.
-    pub bytes: Rc<Vec<u8>>,
+    pub bytes: Arc<Vec<u8>>,
     /// The MIME type; normalized on the way in, so a caller may pass the
     /// value it sniffed verbatim.
     pub content_type: String,
@@ -35,6 +35,7 @@ pub struct FileInput {
 }
 
 /// The metadata that makes a [`BlobData`] a `File`.
+#[derive(Clone)]
 pub(crate) struct FileMeta {
     pub name: String,
     /// `lastModified`, in Unix milliseconds.
@@ -42,9 +43,13 @@ pub(crate) struct FileMeta {
 }
 
 /// The bytes and MIME type behind a `Blob` or a `File`.
+///
+/// `Send`, unlike everything else behind a wrapper: the bytes are immutable, so
+/// a clone of a `Blob` in another realm shares them (ADR-0049).
+#[derive(Clone)]
 pub(crate) struct BlobData {
     /// The whole backing buffer, shared by every view produced from it.
-    pub bytes: Rc<Vec<u8>>,
+    pub bytes: Arc<Vec<u8>>,
     /// The normalized MIME type (lowercased, or empty when it was rejected).
     pub type_: String,
     /// This view's window into `bytes`; `start <= end <= bytes.len()` always.
@@ -59,7 +64,7 @@ impl BlobData {
     pub fn new(bytes: Vec<u8>, type_: String) -> Self {
         let end = bytes.len();
         Self {
-            bytes: Rc::new(bytes),
+            bytes: Arc::new(bytes),
             type_,
             start: 0,
             end,
@@ -69,17 +74,17 @@ impl BlobData {
 
     /// A `File` owning `bytes` whole.
     pub fn file(bytes: Vec<u8>, type_: String, name: String, last_modified: i64) -> Self {
-        Self::shared_file(Rc::new(bytes), type_, name, last_modified)
+        Self::shared_file(Arc::new(bytes), type_, name, last_modified)
     }
 
     /// A `File` over a buffer somebody else owns.
     ///
-    /// The embedder's selected files live in `dom::SelectedFile` behind an `Rc`
+    /// The embedder's selected files live in `dom::SelectedFile` behind an `Arc`
     /// precisely so this can exist: `input.files` mints a fresh `FileList` on
     /// every read, so copying here would copy the whole upload each time a page
     /// touched the property.
     pub fn shared_file(
-        bytes: Rc<Vec<u8>>,
+        bytes: Arc<Vec<u8>>,
         type_: String,
         name: String,
         last_modified: i64,
@@ -104,7 +109,7 @@ impl BlobData {
     /// `File` over the same buffer rather than a copy.
     pub fn renamed(&self, name: &str) -> Self {
         Self {
-            bytes: Rc::clone(&self.bytes),
+            bytes: Arc::clone(&self.bytes),
             type_: self.type_.clone(),
             start: self.start,
             end: self.end,
@@ -145,7 +150,7 @@ impl BlobData {
         let span = (rel_end - rel_start).max(0) as usize;
         let abs_start = self.start + rel_start as usize;
         Self {
-            bytes: Rc::clone(&self.bytes),
+            bytes: Arc::clone(&self.bytes),
             type_,
             start: abs_start,
             end: abs_start + span,
@@ -230,12 +235,12 @@ mod tests {
     fn slice_shares_the_backing_buffer() {
         let blob = BlobData::new(b"0123456789".to_vec(), "text/plain".to_owned());
         let part = blob.slice(Some(2), Some(5), String::new());
-        assert!(Rc::ptr_eq(&blob.bytes, &part.bytes));
+        assert!(Arc::ptr_eq(&blob.bytes, &part.bytes));
         assert_eq!(part.view(), b"234");
         // And a slice of a slice stays on the same buffer, relative to its own
         // window rather than to the original's.
         let inner = part.slice(Some(1), None, String::new());
-        assert!(Rc::ptr_eq(&blob.bytes, &inner.bytes));
+        assert!(Arc::ptr_eq(&blob.bytes, &inner.bytes));
         assert_eq!(inner.view(), b"34");
     }
 

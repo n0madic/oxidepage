@@ -22,6 +22,7 @@ dictionary ProgressEventInit : EventInit {
   unsigned long long total = 0;
 };
 
+[Exposed=(Window,Worker)]
 interface ProgressEvent : Event {
   constructor(DOMString type, optional ProgressEventInit eventInitDict = {});
   readonly attribute boolean lengthComputable;
@@ -29,6 +30,7 @@ interface ProgressEvent : Event {
   readonly attribute unsigned long long total;
 };
 
+[Exposed=(Window,Worker)]
 interface XMLHttpRequestEventTarget : EventTarget {
   attribute any onloadstart;
   attribute any onprogress;
@@ -42,6 +44,7 @@ interface XMLHttpRequestEventTarget : EventTarget {
 // The upload object. It has no members of its own — its whole purpose is a
 // second event-target identity, so `xhr.upload.onprogress` is distinct from
 // `xhr.onprogress`.
+[Exposed=(Window,Worker)]
 interface XMLHttpRequestUpload : XMLHttpRequestEventTarget {};
 
 // A real `EventTarget`, so `addEventListener` gets capture/`once`/`passive`,
@@ -53,6 +56,7 @@ interface XMLHttpRequestUpload : XMLHttpRequestEventTarget {};
 // spec's two overloads (the generator has no overload resolution); a two-argument
 // call takes the declared defaults, which is exactly what the short overload
 // says. `async = false` is rejected at runtime — see ADR-0024.
+[Exposed=(Window,Worker)]
 interface XMLHttpRequest : XMLHttpRequestEventTarget {
   constructor();
 
@@ -87,5 +91,5 @@ interface XMLHttpRequest : XMLHttpRequestEventTarget {
   attribute USVString responseType;
   readonly attribute any response;
   readonly attribute USVString responseText;
-  readonly attribute Document? responseXML;
+  [Exposed=Window] readonly attribute Document? responseXML;
 };

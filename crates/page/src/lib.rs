@@ -24,8 +24,7 @@
 //! remains unsupported (design §12).
 
 use std::cell::{Cell, RefCell};
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -68,10 +67,17 @@ mod command;
 mod domnode;
 mod frame;
 pub mod node_handle;
+mod rejections;
 pub mod remote;
 mod render;
+mod timers;
+mod worker;
 mod worlds;
+
 pub use command::{LoopStats, PageJob};
+use rejections::PendingRejections;
+use timers::{Timer, TimerQueue};
+use worker::WorkerTable;
 
 /// A browsing context appearing or going away.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,16 +175,6 @@ const SUBRESOURCE_BUDGET: Duration = Duration::from_secs(30);
 /// an earlier download by naming it — so a collision needs an alternative, and
 /// the search needs a bound.
 const MAX_DOWNLOAD_NAME_ATTEMPTS: u32 = 100;
-
-/// HTML timer nesting level beyond which a sub-4ms timeout is clamped up to
-/// 4ms ("timer initialization steps"). This also stops a zero-delay
-/// self-reposting `setTimeout`/`setInterval` from starving the event loop: the
-/// rescheduled timer stops being immediately due, so `run_until_stalled`
-/// returns instead of spinning.
-const MAX_TIMER_NESTING: u32 = 5;
-
-/// Minimum timeout for a deeply nested timer (HTML clamps to 4ms).
-const MIN_NESTED_TIMER_DELAY: Duration = Duration::from_millis(4);
 
 /// Cap above which the `cleared` / `raf_cancelled` id sets are pruned against
 /// live entries, bounding memory on long-lived pages that cancel timers/frames
@@ -280,25 +276,6 @@ fn percent_decode(value: &str) -> String {
     percent_encoding::percent_decode_str(value)
         .decode_utf8()
         .map_or_else(|_| value.to_owned(), |s| s.into_owned())
-}
-
-/// Converts a script-supplied `delay_ms` into a scheduler `Duration`.
-///
-/// The HTML timeout is a signed 32-bit integer, so non-finite or out-of-range
-/// values are clamped rather than panicking `Duration::from_secs_f64` /
-/// `Instant::now() + delay` (e.g. `setTimeout(fn, Infinity)`). Deeply nested
-/// timers are additionally raised to a 4ms floor.
-fn clamp_timer_delay(delay_ms: f64, nesting: u32) -> Duration {
-    let ms = if delay_ms.is_finite() {
-        delay_ms.clamp(0.0, f64::from(i32::MAX))
-    } else {
-        0.0
-    };
-    let mut delay = Duration::from_millis(ms as u64);
-    if nesting > MAX_TIMER_NESTING && delay < MIN_NESTED_TIMER_DELAY {
-        delay = MIN_NESTED_TIMER_DELAY;
-    }
-    delay
 }
 
 /// A milestone in the life of one navigation.
@@ -893,78 +870,11 @@ impl ScriptBudget {
     }
 }
 
-/// A scheduled timer task.
-struct Timer {
-    deadline: Instant,
-    /// Tie-breaker preserving registration order for equal deadlines.
-    seq: u64,
-    id: u64,
-    /// The world that scheduled it. `callback` and `args` are that world's
-    /// values and can be invoked nowhere else (ADR-0033 D5), so the loop enters
-    /// this world to fire them.
-    world: WorldId,
-    callback: JsValue,
-    args: Vec<JsValue>,
-    repeat: Option<Duration>,
-    /// HTML "timer nesting level"; drives the 4ms clamp for nested timers.
-    nesting: u32,
-}
-
-impl PartialEq for Timer {
-    fn eq(&self, other: &Self) -> bool {
-        (self.deadline, self.seq) == (other.deadline, other.seq)
-    }
-}
-impl Eq for Timer {}
-impl PartialOrd for Timer {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Timer {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.deadline, self.seq).cmp(&(other.deadline, other.seq))
-    }
-}
-
-/// A promise rejection with no handler *yet*.
-///
-/// Reporting one is a judgement call this engine cannot make perfectly. A
-/// browser reports at the end of the task and retracts later with
-/// `rejectionhandled`; the push sink has no retraction, so a premature report
-/// is a lie a driver cannot un-hear. The two obvious rules both fail: reporting
-/// at the first quiescent point blames
-/// `p = Promise.reject(); setTimeout(() => p.catch(f))`, and waiting for full
-/// idleness never reports anything at all on a page with a live `setInterval`.
-/// Counting loop iterations does not help either — *any* wakeup ends one, so a
-/// polling driver's own commands would age a rejection past its handler.
-///
-/// So: report when the page is idle (nothing can still attach a handler), or
-/// once [`UNHANDLED_REJECTION_GRACE`] of wall clock has passed. A handler
-/// attached later than that is reported as an error it briefly was.
-struct PendingRejection {
-    /// `JsError::rendered()`, the key the tracker retracts by.
-    key: String,
-    error: ScriptError,
-    queued_at: Instant,
-}
-
-/// How long a rejection is given to acquire a handler on a page that never goes
-/// idle, before it is reported to the [`EventSink`].
-///
-/// A browser reports at the end of the task that rejected — zero grace — and
-/// takes it back with `rejectionhandled`. With no retraction event to offer,
-/// this errs the other way, by a factor of a couple of thousand. A handler
-/// attached later than this is a page keeping a rejection alive for seconds,
-/// which is worth reporting either way.
-const UNHANDLED_REJECTION_GRACE: Duration = Duration::from_secs(2);
-
 /// Scheduler state shared with the bindings through [`HostHooks`].
 struct LoopHooks {
-    timers: RefCell<BinaryHeap<Reverse<Timer>>>,
-    cleared: RefCell<HashSet<u64>>,
-    next_timer_id: Cell<u64>,
-    next_seq: Cell<u64>,
+    timers: TimerQueue,
+    /// The page's dedicated workers (ADR-0049).
+    workers: Rc<WorkerTable>,
     /// Pending `requestAnimationFrame` callbacks in registration order, fired
     /// (and drained) at each rendering opportunity (Phase 6, ADR-0007 D8).
     /// `(id, world, callback)` — the world is where the callback must run.
@@ -980,22 +890,11 @@ struct LoopHooks {
     /// has to carry a protocol handle for the input and only `Page` can mint
     /// one.
     pending_file_choosers: RefCell<Vec<(NodeId, bool)>>,
-    /// Nesting level of the timer whose callback is currently running (0 when
-    /// no timer callback is on the stack). Timers scheduled during a callback
-    /// inherit `current + 1`.
-    timer_nesting: Cell<u32>,
     console: RefCell<VecDeque<ConsoleMessage>>,
     errors: RefCell<VecDeque<ScriptError>>,
-    /// Rejected promises that have no handler *yet*. A rejection is only an
-    /// error if nothing ever handles it, and a handler may attach long after
-    /// the rejection (`p = fetch(…)` now, `p.catch(…)` next tick), so these
-    /// are held here and reported only if they survive to
-    /// [`Page::drain_errors`]. Keyed by `JsError::rendered()`: the
-    /// engine-neutral tracker carries no promise identity, and message plus
-    /// stack is exactly the discriminating power it does have. (The bare
-    /// message alone would retract more aggressively than the engine
-    /// rejected.)
-    pending_rejections: RefCell<VecDeque<PendingRejection>>,
+    /// Rejected promises that have no handler *yet*, reported only if they
+    /// survive to [`Page::drain_errors`].
+    rejections: PendingRejections,
     /// The embedder's answer for `alert`/`confirm`/`prompt`; `None`
     /// auto-dismisses.
     dialog_handler: RefCell<Option<DialogHandler>>,
@@ -1039,32 +938,23 @@ struct LoopHooks {
 impl Default for LoopHooks {
     fn default() -> Self {
         Self {
-            timers: RefCell::new(BinaryHeap::new()),
-            cleared: RefCell::new(HashSet::new()),
-            next_timer_id: Cell::new(1),
-            next_seq: Cell::new(1),
+            timers: TimerQueue::default(),
+            workers: Rc::new(WorkerTable::default()),
             raf_callbacks: RefCell::new(Vec::new()),
             intercept_file_chooser: Cell::new(false),
             pending_file_choosers: RefCell::new(Vec::new()),
             next_raf_id: Cell::new(1),
             raf_cancelled: RefCell::new(HashSet::new()),
-            timer_nesting: Cell::new(0),
             console: RefCell::new(VecDeque::new()),
             errors: RefCell::new(VecDeque::new()),
-            pending_rejections: RefCell::new(VecDeque::new()),
+            rejections: PendingRejections::default(),
             dialog_handler: RefCell::new(None),
             open_window_handler: RefCell::new(None),
             local_storage: RefCell::new(Arc::new(Mutex::new(HashMap::new()))),
             private_storage: PrivateStorageAreas::default(),
             dialogs: RefCell::new(VecDeque::new()),
             start: Cell::new(Instant::now()),
-            time_origin_epoch_ms: Cell::new(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs_f64()
-                    * 1000.0,
-            ),
+            time_origin_epoch_ms: Cell::new(epoch_ms()),
             net: RefCell::new(None),
             dialog_open: Arc::new(AtomicBool::new(false)),
             event_sink: RefCell::new(None),
@@ -1074,6 +964,7 @@ impl Default for LoopHooks {
 
 impl LoopHooks {
     fn set_net(&self, net: Rc<NetService>) {
+        self.workers.set_net(Rc::clone(&net));
         *self.net.borrow_mut() = Some(net);
     }
 
@@ -1149,60 +1040,6 @@ impl LoopHooks {
         self.console_message(ConsoleMessage::engine(level, message, self.now_ms()));
     }
 
-    fn next_seq(&self) -> u64 {
-        let seq = self.next_seq.get();
-        self.next_seq.set(seq + 1);
-        seq
-    }
-
-    /// Pops the next due, non-cleared timer.
-    fn pop_due(&self, now: Instant) -> Option<Timer> {
-        let mut timers = self.timers.borrow_mut();
-        loop {
-            let due = matches!(timers.peek(), Some(Reverse(t)) if t.deadline <= now);
-            if !due {
-                return None;
-            }
-            let Reverse(timer) = timers.pop().expect("peeked a due timer");
-            if self.cleared.borrow_mut().remove(&timer.id) {
-                continue;
-            }
-            return Some(timer);
-        }
-    }
-
-    /// The earliest deadline still worth waiting for.
-    ///
-    /// `clear_timer` only records the id, so cleared timers sit in the heap until
-    /// they come due. Discard them from the top here: otherwise a cleared
-    /// far-future timer (`clearTimeout(setTimeout(f, 2e9))`) reports a deadline
-    /// that keeps `settle` blocked for its whole budget instead of returning at
-    /// quiescence. A cleared timer *below* a live one needs no pruning — the live
-    /// one already governs the deadline.
-    fn next_deadline(&self) -> Option<Instant> {
-        let mut timers = self.timers.borrow_mut();
-        let mut cleared = self.cleared.borrow_mut();
-        loop {
-            let Reverse(top) = timers.peek()?;
-            if !cleared.remove(&top.id) {
-                return Some(top.deadline);
-            }
-            timers.pop();
-        }
-    }
-
-    /// Whether any timer is scheduled and not cancelled.
-    ///
-    /// [`Self::next_deadline`]'s answer, without its side effect: that one
-    /// prunes cancelled timers off the heap as it looks, which is right for the
-    /// loop's own deadline computation and wrong for a public `is_idle`
-    /// predicate an embedder may call from anywhere.
-    fn has_live_timer(&self) -> bool {
-        let timers = self.timers.borrow();
-        let cleared = self.cleared.borrow();
-        timers.iter().any(|Reverse(t)| !cleared.contains(&t.id))
-    }
-
     /// True while animation-frame callbacks are pending.
     fn has_pending_raf(&self) -> bool {
         !self.raf_callbacks.borrow().is_empty()
@@ -1224,9 +1061,9 @@ impl LoopHooks {
     /// released here **and** in [`HostHooks::forget_world`], which does the same
     /// for one world whose frame goes away while the page lives on.
     fn clear_js(&self) {
-        self.timers.borrow_mut().clear();
+        self.timers.clear();
         self.raf_callbacks.borrow_mut().clear();
-        self.pending_rejections.borrow_mut().clear();
+        self.rejections.clear();
     }
 
     /// Whether animation-frame `id` was cancelled (consumes the flag).
@@ -1241,12 +1078,19 @@ impl LoopHooks {
     /// would run at doc-2's first rendering opportunity. Ids keep counting up, so
     /// a stale `clearTimeout` from doc-1 script cannot cancel a doc-2 timer.
     fn reset_for_navigation(&self) {
-        self.timers.borrow_mut().clear();
-        self.cleared.borrow_mut().clear();
+        self.timers.clear();
         self.raf_callbacks.borrow_mut().clear();
         self.raf_cancelled.borrow_mut().clear();
-        self.timer_nesting.set(0);
     }
+}
+
+/// The wall clock, in Unix-epoch milliseconds.
+fn epoch_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+        * 1000.0
 }
 
 /// Accumulates the time a blocking wait actually spent parked, whichever way
@@ -1348,35 +1192,12 @@ impl HostHooks for LoopHooks {
         delay_ms: f64,
         repeat: bool,
     ) -> f64 {
-        let nesting = self.timer_nesting.get().saturating_add(1);
-        let delay = clamp_timer_delay(delay_ms, nesting);
-        let id = self.next_timer_id.get();
-        self.next_timer_id.set(id + 1);
-        self.timers.borrow_mut().push(Reverse(Timer {
-            deadline: Instant::now() + delay,
-            seq: self.next_seq(),
-            id,
-            world,
-            callback,
-            args,
-            repeat: repeat.then_some(delay),
-            nesting,
-        }));
-        id as f64
+        self.timers
+            .schedule(world, callback, args, delay_ms, repeat)
     }
 
     fn clear_timer(&self, id: f64) {
-        // Ignore ids that were never issued (spec no-op) so a bogus
-        // `clearTimeout` cannot grow the set unboundedly.
-        if id >= 1.0 && id.fract() == 0.0 && (id as u64) < self.next_timer_id.get() {
-            let mut cleared = self.cleared.borrow_mut();
-            cleared.insert(id as u64);
-            if cleared.len() > CANCELLED_SET_PRUNE_CAP {
-                let live: HashSet<u64> =
-                    self.timers.borrow().iter().map(|Reverse(t)| t.id).collect();
-                cleared.retain(|id| live.contains(id));
-            }
-        }
+        self.timers.cancel(id);
     }
 
     fn request_animation_frame(&self, world: WorldId, callback: JsValue) -> f64 {
@@ -1406,9 +1227,7 @@ impl HostHooks for LoopHooks {
     }
 
     fn forget_world(&self, world: WorldId) {
-        self.timers
-            .borrow_mut()
-            .retain(|Reverse(timer)| timer.world != world);
+        self.timers.forget_world(world);
         self.raf_callbacks
             .borrow_mut()
             .retain(|(_, scheduled_in, _)| *scheduled_in != world);
@@ -1479,6 +1298,10 @@ impl HostHooks for LoopHooks {
         } else {
             self.private_storage.area(kind, origin)
         }
+    }
+
+    fn worker_host(&self) -> Option<Rc<dyn oxidepage_bindings::WorkerHost>> {
+        Some(Rc::clone(&self.workers) as Rc<dyn oxidepage_bindings::WorkerHost>)
     }
 
     fn open_window(&self, request: OpenWindowRequest) -> Option<OpenedWindow> {
@@ -1667,6 +1490,28 @@ fn fetch_module(
     Ok((source, out.head.final_url))
 }
 
+/// The address `specifier` names in the script at `referrer`.
+///
+/// Code out of `eval`, `new Function` or a timer's string has no address: the
+/// engine makes up a name for it. It stands in for the one it was called from,
+/// so `base`, the address of the document or the worker, is what it imports
+/// against.
+fn resolve_module(
+    referrer: &str,
+    specifier: &str,
+    base: impl FnOnce() -> String,
+) -> Result<String, String> {
+    let referrer = url::Url::parse(referrer)
+        .ok()
+        .filter(|url| url.scheme() != "oxidepage")
+        .map_or_else(|| url::Url::parse(&base()), Ok)
+        .map_err(|e| format!("cannot parse module referrer `{referrer}`: {e}"))?;
+    referrer
+        .join(specifier)
+        .map(|u| u.to_string())
+        .map_err(|e| format!("cannot resolve `{specifier}` against `{referrer}`: {e}"))
+}
+
 /// The ES module loader of one realm: resolves specifiers and loads the text of
 /// what a module imports.
 struct ModuleLoader {
@@ -1677,11 +1522,10 @@ struct ModuleLoader {
 
 impl ModuleSource for ModuleLoader {
     fn resolve(&self, referrer: &str, specifier: &str) -> Result<String, String> {
-        let base = url::Url::parse(referrer)
-            .map_err(|e| format!("cannot parse module referrer `{referrer}`: {e}"))?;
-        base.join(specifier)
-            .map(|u| u.to_string())
-            .map_err(|e| format!("cannot resolve `{specifier}` against `{referrer}`: {e}"))
+        resolve_module(referrer, specifier, || {
+            let dom = self.frame.dom.borrow();
+            dom.base_url_of(self.frame.document())
+        })
     }
 
     fn load(&self, url: &str) -> Result<String, String> {
@@ -1973,6 +1817,9 @@ impl Drop for Page {
     /// (ADR-0033 D4). `dropping_a_page_with_live_worlds_is_clean` exists
     /// because the failure mode is an abort rather than a test failure.
     fn drop(&mut self) {
+        // The workers first: what their threads still send would otherwise
+        // find a page half taken apart.
+        self.hooks.workers.shut_down();
         // 0. Promises a deferred `awaitPromise` is parked on (ADR-0034 D1).
         //    Nobody is left to answer, but the values are `Persistent`s of
         //    worlds `teardown` is about to free.
@@ -1999,30 +1846,7 @@ impl Drop for Page {
 fn install_rejection_tracker(realm: &QuickJsRealm, hooks: &Rc<LoopHooks>) {
     let hooks = Rc::clone(hooks);
     realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-        let key = reason.rendered();
-        if is_handled {
-            // A handler attached after the fact: retract the rejection.
-            let mut pending = hooks.pending_rejections.borrow_mut();
-            if let Some(at) = pending.iter().position(|p| p.key == key) {
-                pending.remove(at);
-            }
-            return;
-        }
-        let error =
-            ScriptError::from_js(ScriptErrorKind::UnhandledRejection, &reason, hooks.now_ms());
-        // Bounded like every other stream: these are held until `drain_errors`,
-        // and a page that rejects in a loop must not grow them without limit.
-        // Dropping the oldest costs the ability to retract it, which is the same
-        // trade the other streams make.
-        push_bounded(
-            &hooks.pending_rejections,
-            MAX_SCRIPT_ERRORS,
-            PendingRejection {
-                key,
-                error,
-                queued_at: Instant::now(),
-            },
-        );
+        hooks.rejections.track(&reason, is_handled, hooks.now_ms());
     })));
 }
 
@@ -2139,8 +1963,14 @@ impl Page {
         // **Weak**: `net` outlives the frame table in drop order.
         {
             let frames = Rc::downgrade(&frames);
-            net.set_timing_sink(Some(Rc::new(move |entry, frame| {
-                let Some(frames) = frames.upgrade() else {
+            let workers = Rc::downgrade(&hooks.workers);
+            net.set_timing_sink(Some(Rc::new(move |id, entry, frame| {
+                let (Some(frames), Some(workers)) = (frames.upgrade(), workers.upgrade()) else {
+                    return;
+                };
+                // A worker's request names the frame it belongs to, but its
+                // timeline is the worker's own.
+                let Some(entry) = workers.route_timing(id, entry) else {
                     return;
                 };
                 if let Some(target) = frames.get(frame.unwrap_or(oxidepage_base::MAIN_FRAME)) {
@@ -3002,8 +2832,9 @@ impl Page {
     ///
     /// Called at every quiescent point of the loop. A rejection is reported
     /// once the page is idle, or once it has gone unhandled for
-    /// [`UNHANDLED_REJECTION_GRACE`]. See [`PendingRejection`] for why neither
-    /// condition alone is enough.
+    /// [`rejections::UNHANDLED_REJECTION_GRACE`]. See
+    /// [`rejections`](crate::rejections) for why neither condition alone is
+    /// enough.
     fn flush_unhandled_rejections(&self) {
         if self.hooks.event_sink.borrow().is_none()
             // Cheap emptiness check *before* `is_idle`, which walks the whole
@@ -3011,27 +2842,22 @@ impl Page {
             // never fires under `engine` — and a polling app with thousands of
             // live timers would otherwise pay that scan on every loop turn to
             // discover there was nothing to report.
-            || self.hooks.pending_rejections.borrow().is_empty()
+            || self.hooks.rejections.is_empty()
         {
             return;
         }
         let idle = self.is_idle();
-        let ripe: Vec<ScriptError> = {
-            let mut pending = self.hooks.pending_rejections.borrow_mut();
-            let mut ripe = Vec::new();
-            pending.retain(|entry| {
-                if idle || entry.queued_at.elapsed() >= UNHANDLED_REJECTION_GRACE {
-                    ripe.push(entry.error.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            ripe
-        };
-        for error in ripe {
+        for error in self.hooks.rejections.take_ripe(idle) {
             self.hooks.emit(PageRecord::Error(error));
         }
+    }
+
+    /// When [`Self::flush_unhandled_rejections`] will next have something to
+    /// report on a page that does not go idle.
+    fn next_rejection_flush(&self) -> Option<Instant> {
+        // Without a sink nothing is flushed, and there is nothing to wake for.
+        self.hooks.event_sink.borrow().as_ref()?;
+        self.hooks.rejections.next_ripe()
     }
 
     /// Resolves a possibly-relative URL against the current document URL.
@@ -3240,7 +3066,7 @@ impl Page {
         &self,
         url: &str,
         target: HistoryTarget,
-        popstate: Option<Option<String>>,
+        popstate: Option<Option<Arc<oxidepage_bindings::SerializedValue>>>,
     ) {
         let previous = self.state.dom.borrow().document_url().to_owned();
         self.state.dom.borrow_mut().set_document_url(url.to_owned());
@@ -3261,7 +3087,7 @@ impl Page {
             // serialized state itself, so a driver's utility world sees the
             // same navigation the page does.
             self.for_each_world(|cx| {
-                if let Err(e) = oxidepage_bindings::fire_pop_state(cx, state.as_deref()) {
+                if let Err(e) = oxidepage_bindings::fire_pop_state(cx, state.as_ref()) {
                     report_throw(&self.hooks, e);
                 }
             });
@@ -3624,6 +3450,10 @@ impl Page {
         // name a freed document, and this runs before anything below can start
         // a load into one.
         self.discard_frames(self.frames.detach_nested());
+        // So do its workers. `document.open()` comes through here too and HTML
+        // would keep them: like the timers and the listeners it drops, a worker
+        // nobody listens to any more is not worth its thread (ADR-0049 D6).
+        self.hooks.workers.stop_all();
         // The replaced arena takes its frame queue with it, so no drain will
         // ever settle what a host call recorded against it (ADR-0045).
         self.attached_early.borrow_mut().clear();
@@ -4509,6 +4339,11 @@ impl Page {
         // the page running behind its back — and the response it synthesizes
         // arrives as a net event, which is already allowed through.
         let decision_op = select.recv(&decisions);
+        // The workers' one channel (ADR-0049 D7). Read even while suspended,
+        // into a queue nothing is taken from until the page resumes: an unread
+        // channel is a ready one, and the park would become a spin.
+        let workers = self.hooks.workers.events();
+        let worker_op = select.recv(&workers);
         let op = match deadline {
             Some(deadline) => match select.select_deadline(deadline) {
                 Ok(op) => op,
@@ -4535,6 +4370,15 @@ impl Page {
             // A level trigger: the work itself is picked up by the task source
             // that owns it on the next pass.
             let _ = op.recv(&self.wake_rx);
+        } else if index == worker_op {
+            match op.recv(&workers) {
+                Ok(event) => self.hooks.workers.accept(event),
+                // Unreachable: the table holds a sender of its own.
+                Err(_) => {
+                    debug_assert!(false, "worker channel disconnected while the page owns it");
+                    return false;
+                }
+            }
         } else if index == decision_op {
             match op.recv(&decisions) {
                 Ok(command) => self.net.apply_decision(command),
@@ -4607,16 +4451,29 @@ impl Page {
         self.in_job.set(outer);
     }
 
-    /// Task source: the jobs a nested wait parked. Returns whether any ran.
+    /// Task source: the jobs a nested wait parked, and those that have arrived
+    /// since the loop last waited. The second kind matters to a page that never
+    /// runs out of work — a worker that posts without end is enough — because
+    /// such a page never waits. Returns whether any ran.
     ///
     /// Bounded by the queue length on entry, so a job that enqueues another
     /// cannot starve the page's own task sources.
     fn drain_commands(&self) -> bool {
         // A page with no port pays exactly this one branch per loop iteration.
-        if self.cmd_rx.borrow().is_none() || !self.can_run_jobs() {
+        let Some(port) = self.cmd_rx.borrow().clone() else {
             return false;
+        };
+        if !self.can_run_jobs() {
+            // Inside a load or another job. What may run anywhere still does,
+            // or a page that never rests could not be closed while it loads.
+            let mut ran = false;
+            for job in port.try_iter().take(port.len()) {
+                ran |= job.is_control();
+                self.accept_job(job);
+            }
+            return ran;
         }
-        let mut budget = self.pending_jobs.borrow().len();
+        let mut budget = self.pending_jobs.borrow().len() + port.len();
         let mut ran = false;
         while budget > 0 {
             // Re-checked every iteration, not once for the batch: a job may
@@ -4625,7 +4482,11 @@ impl Page {
             if !self.can_run_jobs() {
                 break;
             }
-            let Some(job) = self.pending_jobs.borrow_mut().pop_front() else {
+            // The parked ones came first. One at a time from the port, too: a
+            // request to close has to be there for the waits inside a job that
+            // came before it.
+            let parked = self.pending_jobs.borrow_mut().pop_front();
+            let Some(job) = parked.or_else(|| port.try_recv().ok()) else {
                 break;
             };
             self.run_job(job);
@@ -4694,7 +4555,7 @@ impl Page {
             .has_pending_raf()
             .then(|| self.next_render_at.get());
         [
-            self.hooks.next_deadline(),
+            self.hooks.timers.next_deadline(),
             render_at,
             self.net.next_pause_deadline(),
             // A deferred await is the same shape of work as a paused request:
@@ -4813,14 +4674,16 @@ impl Page {
     }
 
     /// True when the loop has nothing left to do: no timer, no pending
-    /// animation frame, no in-flight subresource and no in-flight
-    /// `fetch`/XHR. Exactly the condition [`Page::settle`] returns on.
+    /// animation frame, no in-flight subresource, no in-flight `fetch`/XHR and
+    /// no worker with any of that or with a message still to handle. Exactly
+    /// the condition [`Page::settle`] returns on.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        !self.hooks.has_live_timer()
+        !self.hooks.timers.has_live()
             && !self.hooks.has_pending_raf()
             && self.in_flight.get() == 0
             && !self.script_net_pending()
+            && self.hooks.workers.is_idle()
     }
 
     /// Whether *any* world has a script-initiated `fetch`/XHR in flight.
@@ -4865,7 +4728,13 @@ impl Page {
             let deadline = if self.suspended.get() {
                 self.next_await_deadline()
             } else {
-                self.next_wakeup()
+                // Not in `next_wakeup`, which the budgeted waits share: they do
+                // not flush, so a moment that has passed would stay the
+                // earliest one and they would spin on it.
+                [self.next_wakeup(), self.next_rejection_flush()]
+                    .into_iter()
+                    .flatten()
+                    .min()
             };
             if !self.wait_for_work(deadline) {
                 break;
@@ -5020,6 +4889,9 @@ impl Page {
             // `postMessage` back would otherwise ride the native stack
             // (ADR-0035 D4).
             progressed |= self.deliver_messages();
+            // The same between threads: what the page's workers sent. Starts
+            // the threads of new ones, too.
+            progressed |= self.drain_workers();
             // Newly connected `<img>` elements (or `src` changes) start loads.
             self.drain_image_updates();
             // Deferred `<img>` elements that have reached the viewport (lazy mode).
@@ -5073,7 +4945,7 @@ impl Page {
                 self.dispatch_net_event(event);
                 progressed = true;
             }
-            if let Some(timer) = self.hooks.pop_due(Instant::now()) {
+            if let Some(timer) = self.hooks.timers.pop_due(Instant::now()) {
                 self.fire_timer(timer);
                 progressed = true;
             }
@@ -5085,7 +4957,7 @@ impl Page {
                     .set(Instant::now() + Duration::from_millis(16));
                 progressed = true;
             }
-            if !progressed || Instant::now() >= deadline {
+            if !progressed || self.closing.get() || Instant::now() >= deadline {
                 break;
             }
         }
@@ -5144,6 +5016,9 @@ impl Page {
             self.handle_font_event(id, event);
             return;
         }
+        let Some(event) = self.hooks.workers.route_net_event(event) else {
+            return;
+        };
         // Release the net service's cancel-flag entry once a fetch/XHR request
         // reaches a terminal event (otherwise the bookkeeping grows unbounded).
         let terminal = matches!(event, NetEvent::Done { .. } | NetEvent::Error { .. });
@@ -5488,6 +5363,8 @@ impl Page {
         // disconnection for the `<iframe>`s it held — exactly the case
         // `reset_document_state` handles for the page (ADR-0035 D1).
         self.discard_frames(self.frames.detach_below(frame.id()));
+        // And its workers.
+        self.hooks.workers.stop_frame(frame.id());
         // The outgoing document's blob URLs, as for the top level in
         // `reset_document_state`; `html` is already fetched.
         self.net.revoke_blob_urls_created_by(frame.id());
@@ -6247,6 +6124,7 @@ impl Page {
     fn tear_down_frames(&self, doomed: &[Rc<frame::Frame>]) {
         let mut realms = Vec::new();
         for frame in doomed {
+            self.hooks.workers.stop_frame(frame.id());
             realms.extend(self.release_frame_worlds(frame.id()));
             // A discarded context's document unloads, and its blob URLs with it.
             self.net.revoke_blob_urls_created_by(frame.id());
@@ -7760,39 +7638,13 @@ impl Page {
     }
 
     fn fire_timer(&self, timer: Timer) {
-        // Expose this timer's nesting level so timers it schedules inherit
-        // `current + 1` (HTML timer initialization steps).
-        let prev_nesting = self.hooks.timer_nesting.replace(timer.nesting);
-        // Fired in the world that scheduled it: the callback is that world's
-        // value, and `restore` in any other would refuse it.
-        self.with_cx_in(timer.world, |cx| {
-            oxidepage_bindings::fire_timer_callback(cx, &timer.callback, &timer.args);
+        self.hooks.timers.run(timer, |timer| {
+            // Fired in the world that scheduled it: the callback is that
+            // world's value, and `restore` in any other would refuse it.
+            self.with_cx_in(timer.world, |cx| {
+                oxidepage_bindings::fire_timer_callback(cx, &timer.callback, &timer.args);
+            });
         });
-        self.hooks.timer_nesting.set(prev_nesting);
-        if let Some(interval) = timer.repeat {
-            // An interval cleared during its own callback must not
-            // reschedule.
-            if self.hooks.cleared.borrow_mut().remove(&timer.id) {
-                return;
-            }
-            // Each iteration deepens the nesting level; once it passes the
-            // threshold a sub-4ms interval is clamped to 4ms, so an
-            // `setInterval(fn, 0)` cannot busy-loop the scheduler.
-            let nesting = timer.nesting.saturating_add(1);
-            let interval = if nesting > MAX_TIMER_NESTING && interval < MIN_NESTED_TIMER_DELAY {
-                MIN_NESTED_TIMER_DELAY
-            } else {
-                interval
-            };
-            let seq = self.hooks.next_seq();
-            self.hooks.timers.borrow_mut().push(Reverse(Timer {
-                deadline: Instant::now() + interval,
-                seq,
-                repeat: Some(interval),
-                nesting,
-                ..timer
-            }));
-        }
     }
 
     /// Every live world of this page, main world first.
@@ -8237,11 +8089,7 @@ impl Page {
     #[must_use]
     pub fn drain_errors(&self) -> Vec<ScriptError> {
         let mut errors = drain_stream(&self.hooks.errors);
-        errors.extend(
-            drain_stream(&self.hooks.pending_rejections)
-                .into_iter()
-                .map(|pending| pending.error),
-        );
+        errors.extend(self.hooks.rejections.take_ripe(true));
         errors
     }
 
@@ -8328,7 +8176,7 @@ impl Page {
             files.push(oxidepage_dom::SelectedFile {
                 content_type: mime_for_path(&name),
                 name,
-                bytes: std::rc::Rc::new(bytes),
+                bytes: std::sync::Arc::new(bytes),
                 last_modified,
             });
         }
@@ -8974,45 +8822,8 @@ pub fn load_html_page(html: &str, options: PageOptions) -> Result<Page, JsError>
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_TIMER_NESTING, MIN_NESTED_TIMER_DELAY, clamp_timer_delay, format_from_ext,
-        is_classic_script_type, supported_font_srcs,
-    };
+    use super::{format_from_ext, is_classic_script_type, supported_font_srcs};
     use oxidepage_style::{FontFaceSource, FontFormatHint};
-    use std::time::Duration;
-
-    #[test]
-    fn clamp_timer_delay_handles_non_finite_and_overflow() {
-        // Non-finite delays coerce to 0 (HTML `long`/ToInt32 semantics), never
-        // panicking `Duration::from_secs_f64`.
-        assert_eq!(clamp_timer_delay(f64::INFINITY, 1), Duration::ZERO);
-        assert_eq!(clamp_timer_delay(f64::NEG_INFINITY, 1), Duration::ZERO);
-        assert_eq!(clamp_timer_delay(f64::NAN, 1), Duration::ZERO);
-        assert_eq!(clamp_timer_delay(-5.0, 1), Duration::ZERO);
-        // A finite value far past i32::MAX ms is clamped, not overflowed.
-        assert_eq!(
-            clamp_timer_delay(1e15, 1),
-            Duration::from_millis(i32::MAX as u64)
-        );
-    }
-
-    #[test]
-    fn clamp_timer_delay_floors_nested_timers() {
-        // A shallow zero-delay timer stays immediate.
-        assert_eq!(clamp_timer_delay(0.0, 1), Duration::ZERO);
-        assert_eq!(clamp_timer_delay(0.0, MAX_TIMER_NESTING), Duration::ZERO);
-        // Past the nesting threshold, a sub-4ms delay is raised to 4ms so a
-        // self-reposting zero-delay timer stops being immediately due.
-        assert_eq!(
-            clamp_timer_delay(0.0, MAX_TIMER_NESTING + 1),
-            MIN_NESTED_TIMER_DELAY
-        );
-        // A delay already ≥ 4ms is unaffected by the nesting floor.
-        assert_eq!(
-            clamp_timer_delay(10.0, MAX_TIMER_NESTING + 1),
-            Duration::from_millis(10)
-        );
-    }
 
     fn src(
         url: Option<&str>,

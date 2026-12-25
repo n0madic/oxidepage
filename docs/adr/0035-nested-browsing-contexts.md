@@ -259,6 +259,11 @@ it is stated as a limit rather than approximated silently. Delivery is a
 **task**, never a synchronous entry into the other realm, or a two-frame
 ping-pong would ride the native stack until `MAX_WORLD_DEPTH` caught it.
 
+**Amended (2026-12-25, ADR-0049).** The JSON subset is gone: `postMessage` and
+`history.state` carry a full structured clone, and an `ArrayBuffer` can be
+transferred. Serializing in one realm and deserializing in the other, and
+delivery as a task, are unchanged.
+
 ### D5 — A frame load is a task source, and teardown is a checklist
 
 Loading a frame's document from an attribute hook would run under live `RefCell`
@@ -582,7 +587,8 @@ driver suite exercises it, which is exactly why it is written down.
   (design §7, ADR-0027 D1) and one session per page; a frame is not a `Target`.
 - **A child's globals are unreachable from another frame** and cross-frame
   objects carry the accessing realm's prototypes (D4).
-- **`postMessage` clones a JSON subset**: no `Map`, `Set`, `Date`, `ArrayBuffer`,
+- **`postMessage` clones a JSON subset** (lifted by ADR-0049, except for
+  `MessageChannel`): no `Map`, `Set`, `Date`, `ArrayBuffer`,
   typed arrays or cycles. `MessageChannel` is not installed, and a non-empty
   `transfer` list is **rejected with `DataCloneError`** rather than ignored —
   silently not transferring is the fake P6 forbids.

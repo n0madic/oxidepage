@@ -31,6 +31,15 @@ pub struct StackFrame {
     pub column: u32,
 }
 
+impl StackFrame {
+    /// About how much memory this holds. Both strings are the script's to
+    /// choose, so a queue with a limit has to count them.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        size_of::<Self>() + self.url.len() + self.function.as_ref().map_or(0, String::len)
+    }
+}
+
 impl fmt::Display for StackFrame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.function {
@@ -177,6 +186,19 @@ impl JsError {
             JsError::Exception { stack, .. } => stack,
             JsError::Engine(_) | JsError::Host(_) => &[],
         }
+    }
+
+    /// Whether this is what evaluating a script the host handed over gives
+    /// when its source does not parse: nothing of it ran.
+    ///
+    /// The parser's own error is at a place in the source and in no function,
+    /// while everything thrown by a running script, a `SyntaxError` out of
+    /// `eval` or `JSON.parse` included, has at least the script's top level
+    /// below it. Meaningless for a script evaluated with others on the stack.
+    #[must_use]
+    pub fn is_unparsed_script(&self) -> bool {
+        self.name() == Some("SyntaxError")
+            && matches!(self.stack(), [StackFrame { function: None, .. }])
     }
 }
 

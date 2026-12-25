@@ -3599,6 +3599,7 @@ dependencies = [
  "oxidepage-page",
  "oxidepage-raster-skia",
  "tokio",
+ "url",
 ]
 
 [[package]]

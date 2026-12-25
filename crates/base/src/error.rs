@@ -52,6 +52,8 @@ pub enum DomExceptionKind {
     /// The value could not be cloned — what `postMessage` throws for something
     /// outside the structured-clone subset it supports.
     DataCloneError,
+    /// A resource the caller waits for could not be loaded (`importScripts`).
+    NetworkError,
 }
 
 impl DomExceptionKind {
@@ -76,6 +78,7 @@ impl DomExceptionKind {
             Self::QuotaExceededError => "QuotaExceededError",
             Self::NotReadableError => "NotReadableError",
             Self::DataCloneError => "DataCloneError",
+            Self::NetworkError => "NetworkError",
         }
     }
 }

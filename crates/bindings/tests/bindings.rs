@@ -2732,10 +2732,11 @@ fn structured_clone_primitives_and_plain_objects() {
         "(() => { const a = [1, , 3]; const c = structuredClone(a); \
           return c.length === 3 && c[0] === 1 && !(1 in c) && c[2] === 3; })()"
     ));
-    // null-prototype object.
+    // The prototype does not travel, `null` included: every clone is an
+    // ordinary object of the receiving realm (HTML StructuredDeserialize).
     assert!(h.eval_bool(
         "(() => { const o = Object.create(null); o.x = 5; const c = structuredClone(o); \
-          return Object.getPrototypeOf(c) === null && c.x === 5; })()"
+          return Object.getPrototypeOf(c) === Object.prototype && c.x === 5; })()"
     ));
 }
 
@@ -2825,9 +2826,9 @@ fn structured_clone_rejects_uncloneable() {
     assert_eq!(threw(&h, "structuredClone(Symbol())"), "DOMException");
     // Host objects (DOM nodes) have an unrecognized prototype.
     assert_eq!(threw(&h, "structuredClone(document.body)"), "DOMException");
-    // A non-empty transfer list is unsupported.
+    // Only an ArrayBuffer is transferable.
     assert_eq!(
-        threw(&h, "structuredClone({}, {transfer: [new ArrayBuffer(1)]})"),
+        threw(&h, "structuredClone({}, {transfer: [{}]})"),
         "DOMException"
     );
     // An empty transfer list is fine.

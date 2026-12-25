@@ -9,6 +9,7 @@
 //! - [`process_finalized`] consumes GC'd wrapper notifications, maintaining
 //!   the pin contract: unpinned detached trees are freed.
 
+mod clone;
 mod collections;
 pub mod console;
 mod cssdata;
@@ -27,6 +28,7 @@ mod script;
 pub mod state;
 pub mod storage;
 pub mod window_open;
+pub mod worker;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -35,6 +37,7 @@ use oxidepage_js::{HostCall, JsError, JsObject, JsRealm, JsScope, JsThrow, JsVal
 use oxidepage_net::{Credentials, NetEvent, NetRequest, RequestMode, ResourceType, ResponseType};
 use oxidepage_style::Viewport;
 
+pub use clone::SerializedValue;
 pub use console::{ConsoleLevel, ConsoleMessage, ScriptError, ScriptErrorKind};
 pub use cx::BindCx;
 pub use dialog::{DialogEvent, DialogHandler, DialogKind, DialogRequest, DialogResponse};
@@ -57,15 +60,21 @@ pub use preview::{
 };
 pub use script::is_classic_script_type;
 pub use state::{
-    BindingCall, FrameHost, FrameShared, HostHooks, InitScript, MAIN_WORLD, MAX_HISTORY_ENTRIES,
-    NavigationBody, NavigatorData, PageGlobal, PendingMessage, PendingNavigation, ReadyState,
-    Sandbox, ScreenData, SessionHistory, TimingMilestone, WorldEnter, WorldId, WorldState,
+    BindingCall, FrameHost, FrameShared, GlobalKind, HostHooks, InitScript, MAIN_WORLD,
+    MAX_HISTORY_ENTRIES, NavigationBody, NavigatorData, PageGlobal, PendingMessage,
+    PendingNavigation, ReadyState, Sandbox, ScreenData, SessionHistory, TimingMilestone,
+    WorldEnter, WorldId, WorldState,
 };
 pub use storage::{
     MAX_STORAGE_ORIGINS, PrivateStorageAreas, QuotaExceeded, STORAGE_QUOTA_BYTES, SharedStorage,
     StorageArea, StorageAreaKind, StorageNotification, StorageSubscriber, evict_unreferenced_areas,
 };
 pub use window_open::{OpenWindowRequest, OpenedWindow, WindowOp, target_is_current};
+pub use worker::{
+    ImportedScript, MessageQueueFull, WorkerHost, WorkerId, WorkerRequest, WorkerScope,
+    WorkerScopeHost, WorkerType, deliver_from_worker, deliver_to_worker, deliver_worker_error,
+    deliver_worker_failure, forget_worker, install_worker, report_worker_exception,
+};
 
 use netdata::{HeadersData, PendingNet, PendingResponse, ResponseData};
 use state::{AbortSignalData, HostData, JsRefs, TAG_NODE, TAG_SLAB};
@@ -73,6 +82,12 @@ use state::{AbortSignalData, HostData, JsRefs, TAG_NODE, TAG_SLAB};
 const BOOTSTRAP_JS: &str = include_str!("bootstrap.js");
 /// The Streams Standard (ADR-0048): a function `installLateGlobals` calls.
 const STREAMS_JS: &str = include_str!("streams.js");
+
+const BOOTSTRAP_NAME: &str = "oxidepage:bootstrap.js";
+const STREAMS_NAME: &str = "oxidepage:streams.js";
+const CLONE_NAME: &str = "oxidepage:clone.js";
+/// The scripts that are the engine's own and no part of the page.
+const ENGINE_SCRIPTS: [&str; 3] = [BOOTSTRAP_NAME, STREAMS_NAME, CLONE_NAME];
 
 fn engine_error(throw: JsThrow) -> JsError {
     match throw {
@@ -183,6 +198,34 @@ pub fn install_world<R: JsRealm>(
     name: &str,
 ) -> Result<Rc<WorldState>, JsError> {
     let state = Rc::new(WorldState::new(Rc::clone(page), id, name.to_owned()));
+    install_realm(realm, state, |cx| {
+        generated::register_interfaces(cx, GlobalKind::Window)?;
+        if cx.state.hooks.worker_host().is_none() {
+            // Nothing could run one, and feature detection must say so (P6).
+            cx.delete_property(&cx.with_global()?, "Worker")?;
+        }
+        install_value_iterators(cx)?;
+        install_window(cx)?;
+        // Native helper functions the late globals build on (randomness for
+        // `crypto`, same-origin URL updates for `history`). Installed before
+        // `installLateGlobals`, which captures and deletes them.
+        install_native_helpers(cx)?;
+        // `localStorage`/`sessionStorage`, before `installLateGlobals` wraps
+        // each in the `Proxy` that gives it its named-property surface.
+        install_storage(cx)?;
+        // Globals that need the generated classes and other globals in place
+        // (`AbortSignal.abort`/`timeout`, `performance` entries).
+        install_late_globals(cx)
+    })
+}
+
+/// What every realm goes through whatever its global object is: the state and
+/// the bootstrap first, then `install_globals`, then the page-wide records.
+fn install_realm<R: JsRealm>(
+    realm: &R,
+    state: Rc<WorldState>,
+    install_globals: impl FnOnce(&BindCx<'_>) -> Result<(), JsThrow>,
+) -> Result<Rc<WorldState>, JsError> {
     realm.set_state(Rc::clone(&state) as Rc<dyn std::any::Any>);
     realm.with_scope(|scope| -> Result<(), JsError> {
         install_bootstrap(scope, &state)?;
@@ -190,32 +233,22 @@ pub fn install_world<R: JsRealm>(
             scope,
             state: Rc::clone(&state),
         };
-        generated::register_interfaces(&cx).map_err(engine_error)?;
-        install_value_iterators(&cx).map_err(engine_error)?;
-        install_window(&cx).map_err(engine_error)?;
-        // Native helper functions the late globals build on (randomness for
-        // `crypto`, same-origin URL updates for `history`). Installed before
-        // `installLateGlobals`, which captures and deletes them.
-        install_native_helpers(&cx).map_err(engine_error)?;
-        // `localStorage`/`sessionStorage`, before `installLateGlobals` wraps
-        // each in the `Proxy` that gives it its named-property surface.
-        install_storage(&cx).map_err(engine_error)?;
-        // Globals that need the generated classes and other globals in place
-        // (`AbortSignal.abort`/`timeout`, `performance` entries).
-        install_late_globals(&cx).map_err(engine_error)?;
-        Ok(())
+        install_globals(&cx).map_err(engine_error)
     })?;
-    page.worlds.borrow_mut().push(id);
+    let page = &state.frame;
+    page.worlds.borrow_mut().push(state.id);
     // A fresh world holds no wrapper, so it needs none of the log's history —
     // and starting it at 0 would pin every entry until its first drain, since
     // the log is trimmed below the *minimum* live cursor.
     page.global
-        .set_conn_cursor(id, page.global.connectivity_seq.get());
+        .set_conn_cursor(state.id, page.global.connectivity_seq.get());
     Ok(state)
 }
 
 fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), JsError> {
-    let helpers = scope.eval(BOOTSTRAP_JS, "oxidepage:bootstrap.js")?;
+    let bootstrap = scope.eval(BOOTSTRAP_JS, BOOTSTRAP_NAME)?;
+    let natives = clone::bootstrap_natives(scope)?;
+    let helpers = scope.call(&bootstrap, &JsValue::Undefined, &[natives])?;
     let JsValue::Object(helpers) = helpers else {
         return Err(JsError::Engine(
             "bootstrap script did not return an object".into(),
@@ -228,8 +261,8 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
     // Seed the `styleProxy` property map: every supported CSS property name in
     // both its dashed and camelCase (IDL-attribute) forms, mapped to the dashed
     // name `getPropertyValue`/`setProperty` expect. Built once, shared by all
-    // `CSSStyleDeclaration` proxies.
-    {
+    // `CSSStyleDeclaration` proxies. A worker has none.
+    if state.global_kind() == GlobalKind::Window {
         let init = get("initStyleProps")?;
         let mut pairs: Vec<JsValue> = Vec::new();
         for css in oxidepage_style::supported_property_names() {
@@ -267,9 +300,10 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         set_to_string_tag: get("setToStringTag")?,
         set_unscopables: get("setUnscopables")?,
         make_dom_exception: get("makeDomException")?,
-        structured_clone: get("structuredClone")?,
-        json_stringify: get("jsonStringify")?,
-        clone_for_message: get("cloneForMessage")?,
+        serialize: get("serialize")?,
+        detach: get("detach")?,
+        deserialize: get("deserialize")?,
+        transfer_of: get("transferOf")?,
         json_parse: get("jsonParse")?,
         make_promise: get("makePromise")?,
         resolved_promise: get("resolvedPromise")?,
@@ -277,7 +311,7 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         install_params_iterable: get("installParamsIterable")?,
         freeze: get("freeze")?,
         blob_parts: get("blobParts")?,
-        blob_part_bytes: get("blobPartBytes")?,
+        buffer_source: get("bufferSource")?,
         style_proxy: get("styleProxy")?,
         dataset_proxy: get("datasetProxy")?,
         delete_property: get("deleteProperty")?,
@@ -473,10 +507,11 @@ fn install_late_globals(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     };
     let install_streams = cx
         .scope
-        .eval(STREAMS_JS, "oxidepage:streams.js")
+        .eval(STREAMS_JS, STREAMS_NAME)
         .map_err(JsThrow::from)?;
+    let is_window = JsValue::Bool(cx.state.global_kind() == GlobalKind::Window);
     cx.scope
-        .call(&helper, &JsValue::Undefined, &[install_streams])
+        .call(&helper, &JsValue::Undefined, &[install_streams, is_window])
         .map_err(JsThrow::from)?;
     Ok(())
 }
@@ -534,6 +569,9 @@ fn install_native_helpers(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     define_fn(cx, &global, "__oxide_createObjectURL", 1, create_object_url)?;
     define_fn(cx, &global, "__oxide_revokeObjectURL", 1, revoke_object_url)?;
 
+    if cx.state.global_kind() == GlobalKind::Worker {
+        return Ok(());
+    }
     // `__oxide_cssSupports(a, b)` backs `CSS.supports`. The bootstrap resolves
     // the WebIDL overload by argument count and stringifies both arguments, so
     // a `null` second argument here means the one-argument `conditionText`
@@ -570,6 +608,7 @@ fn install_value_iterators(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "NamedNodeMap",
         "HTMLCollection",
         "DOMRectList",
+        // The one a worker has too (`worker::install_worker`).
         "FileList",
         "CSSStyleDeclaration",
         "StyleSheetList",
@@ -635,10 +674,6 @@ fn install_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     *cx.state.screen_js.borrow_mut() = Some(screen);
     cx.define_getter(&global, "screen", window_screen)?;
 
-    let performance = cx.new_performance()?;
-    *cx.state.performance_js.borrow_mut() = Some(performance);
-    cx.define_getter(&global, "performance", window_performance)?;
-
     // **This frame's** document, not the top-level one (ADR-0035 D1). The
     // property is a non-configurable data value, so it cannot be re-pointed
     // later: a frame's realm is therefore rebuilt at each of its navigations,
@@ -674,12 +709,8 @@ fn install_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     }
 
     install_location(cx, &global)?;
-    install_console(cx, &global)?;
-    install_timers(cx, &global)?;
-    install_fetch(cx, &global)?;
-    install_url_statics(cx)?;
-    install_dom_rect_statics(cx)?;
-    install_pair_iteration(cx)?;
+    install_shared_globals(cx, &global)?;
+    install_animation_frames(cx, &global)?;
     install_cssom(cx, &global)?;
     install_viewport(cx, &global)?;
     install_named_properties(cx)?;
@@ -691,6 +722,20 @@ fn install_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         install_custom_elements(cx, &global)?;
     }
     Ok(())
+}
+
+/// What a document's global object and a worker's have in common: HTML's
+/// `WindowOrWorkerGlobalScope`, plus the statics the codegen cannot express.
+fn install_shared_globals(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
+    let performance = cx.new_performance()?;
+    *cx.state.performance_js.borrow_mut() = Some(performance);
+    cx.define_getter(global, "performance", window_performance)?;
+    install_console(cx, global)?;
+    install_timers(cx, global)?;
+    install_fetch(cx, global)?;
+    install_url_statics(cx)?;
+    install_dom_rect_statics(cx)?;
+    install_pair_iteration(cx)
 }
 
 /// Installs `window.customElements` — a single `CustomElementRegistry` brand
@@ -1516,10 +1561,21 @@ fn cookie_set(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
 
 /// Installs the global `fetch()` function.
 fn install_fetch(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
-    define_fn(cx, global, "fetch", 1, fetch_impl)
+    define_fn(cx, global, "fetch", 1, |cx, call| {
+        // An operation that returns a promise never throws: WebIDL turns what
+        // goes wrong on the way, an argument that does not convert included,
+        // into a rejection.
+        start_fetch(cx, call).or_else(|thrown| {
+            let reason = match thrown {
+                JsThrow::Value(value) => value,
+                JsThrow::Type(message) | JsThrow::Range(message) => cx.type_error_value(&message),
+            };
+            cx.rejected_promise(reason)
+        })
+    })
 }
 
-fn fetch_impl(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let input = call.arg(0);
     let init = call.arg(1);
 
@@ -1950,7 +2006,12 @@ fn record_console(cx: &BindCx<'_>, level: ConsoleLevel, message: String, args: V
         location,
         group_depth: cx.state.frame.console_group_depth.get(),
         timestamp: cx.state.epoch_now_ms(),
-        context_id: Some(cx.state.context_id.get()),
+        // A worker's number would name some other context of the page: the
+        // two count separately.
+        context_id: match cx.state.global_kind() {
+            GlobalKind::Window => Some(cx.state.context_id.get()),
+            GlobalKind::Worker => None,
+        },
     });
 }
 
@@ -2078,6 +2139,14 @@ fn install_timers(cx: &BindCx<'_>, global: &oxidepage_js::JsObject) -> Result<()
         }
         Ok(JsValue::Undefined)
     })?;
+    Ok(())
+}
+
+/// Not in a worker: it has no rendering to be called before.
+fn install_animation_frames(
+    cx: &BindCx<'_>,
+    global: &oxidepage_js::JsObject,
+) -> Result<(), JsThrow> {
     define_fn(cx, global, "requestAnimationFrame", 1, |cx, call| {
         let callback = call.arg(0);
         let id = cx

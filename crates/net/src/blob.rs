@@ -110,6 +110,14 @@ impl BlobUrlStore {
             .map(|entry| (entry.bytes.clone(), entry.content_type.clone()))
     }
 
+    /// The browsing context whose document created `url`, if it is registered.
+    #[must_use]
+    pub fn creator(&self, url: &Url) -> Option<FrameId> {
+        self.lock()
+            .get(&url[..Position::AfterQuery])
+            .map(|entry| entry.creator)
+    }
+
     /// How many URLs are registered.
     #[must_use]
     pub fn len(&self) -> usize {

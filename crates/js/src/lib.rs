@@ -153,6 +153,23 @@ pub trait JsScope {
     /// megabytes of transient allocation for a 10 MB download.
     fn new_array_buffer(&self, bytes: &[u8]) -> Result<JsObject, JsError>;
 
+    /// A copy of the bytes behind an `ArrayBuffer`, or behind the part of one
+    /// a typed array looks at; `None` for anything else, which includes a
+    /// `DataView` and a `SharedArrayBuffer`.
+    ///
+    /// Always a copy: the engine's own storage moves or dies the moment script
+    /// runs again, so a borrow of it must not leave the backend. A detached
+    /// buffer has no bytes and reads as empty.
+    fn buffer_bytes(&self, value: &JsValue) -> Option<Vec<u8>>;
+
+    /// The engine's own class number of an object, `0` for a primitive.
+    ///
+    /// Two objects share it exactly when they are the same *kind* of object
+    /// underneath (both `Map`s, both proxies, both ordinary), whatever their
+    /// prototypes say. The number itself means nothing: compare it with that
+    /// of an object whose kind is known.
+    fn class_id(&self, value: &JsValue) -> u32;
+
     /// Creates a host function with the given `name` and `length`.
     fn new_function(&self, name: &str, length: u32, f: HostFn) -> Result<JsObject, JsError>;
 

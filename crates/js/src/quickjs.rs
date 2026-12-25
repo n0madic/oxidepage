@@ -591,6 +591,73 @@ impl<'js> JsScope for QuickScope<'js> {
             .map_err(|e| self.error_from(e))
     }
 
+    #[allow(unsafe_code)]
+    fn buffer_bytes(&self, value: &JsValue) -> Option<Vec<u8>> {
+        let value = self.export(value).ok()?;
+        let ctx = self.ctx.as_raw().as_ptr();
+        // SAFETY: `value` is alive for the whole block, and each raw call gets
+        // it with the context it belongs to. The class checks come first, so
+        // neither getter is asked about an object it would refuse. The engine
+        // guarantees `size` readable bytes at the pointer `JS_GetArrayBuffer`
+        // returns until script runs again; none runs before `to_vec` has copied
+        // them. The view's own window is checked against that size by `get`.
+        // `JS_GetTypedArrayBuffer` returns an owned reference, which
+        // `Value::from_raw` takes over.
+        unsafe {
+            let raw = value.as_raw();
+            let (buffer, window) = if qjs::JS_IsArrayBuffer(raw) {
+                (value, None)
+            } else if qjs::JS_GetTypedArrayType(raw) >= 0 {
+                let (mut offset, mut length): (qjs::size_t, qjs::size_t) = (0, 0);
+                let buffer = qjs::JS_GetTypedArrayBuffer(
+                    ctx,
+                    raw,
+                    &mut offset,
+                    &mut length,
+                    std::ptr::null_mut(),
+                );
+                if qjs::JS_IsException(buffer) {
+                    // Detached, or resized out from under the view. Taken, not
+                    // left pending for unrelated script to be blamed for.
+                    drop(self.ctx.catch());
+                    return Some(Vec::new());
+                }
+                (
+                    Value::from_raw(self.ctx.clone(), buffer),
+                    Some((offset as usize, length as usize)),
+                )
+            } else {
+                return None;
+            };
+            if !qjs::JS_IsArrayBuffer(buffer.as_raw()) {
+                return None; // a view of a `SharedArrayBuffer`
+            }
+            let mut size: qjs::size_t = 0;
+            let data = qjs::JS_GetArrayBuffer(ctx, &mut size, buffer.as_raw());
+            if data.is_null() {
+                drop(self.ctx.catch());
+                return Some(Vec::new());
+            }
+            let bytes = std::slice::from_raw_parts(data, size as usize);
+            Some(match window {
+                None => bytes.to_vec(),
+                Some((offset, length)) => bytes
+                    .get(offset..offset.saturating_add(length))
+                    .unwrap_or_default()
+                    .to_vec(),
+            })
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn class_id(&self, value: &JsValue) -> u32 {
+        let Ok(value) = self.export(value) else {
+            return 0;
+        };
+        // SAFETY: reads one field of a live value and runs no script.
+        unsafe { qjs::JS_GetClassID(value.as_raw()) }
+    }
+
     fn new_function(&self, name: &str, length: u32, f: HostFn) -> Result<JsObject, JsError> {
         let func = self.make_function(f)?;
         func.set_name(name).map_err(|e| self.error_from(e))?;
@@ -995,7 +1062,7 @@ impl Resolver for SourceResolver {
     ) -> rquickjs::Result<String> {
         self.0
             .resolve(base, name)
-            .map_err(|e| Exception::throw_message(ctx, &e))
+            .map_err(|e| Exception::throw_type(ctx, &e))
     }
 }
 
@@ -1014,7 +1081,7 @@ impl Loader for SourceLoader {
         let text = self
             .0
             .load(name)
-            .map_err(|e| Exception::throw_message(ctx, &e))?;
+            .map_err(|e| Exception::throw_type(ctx, &e))?;
         let module = Module::declare(ctx.clone(), name, text)?;
         if let Ok(meta) = module.meta() {
             let _ = meta.set("url", name);

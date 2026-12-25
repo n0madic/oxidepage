@@ -122,6 +122,51 @@ pub enum ValuePreview {
     },
 }
 
+impl ValuePreview {
+    /// About how much memory this holds. Bounded, but not small: a preview may
+    /// have [`PREVIEW_MAX_NODES`] parts and names of any length.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        let contents = match self {
+            Self::Undefined
+            | Self::Null
+            | Self::Bool(_)
+            | Self::Number(_)
+            | Self::Promise { .. }
+            | Self::Cyclic
+            | Self::Elided => 0,
+            Self::BigInt(text)
+            | Self::Symbol(text)
+            | Self::String { value: text, .. }
+            | Self::Function { name: text }
+            | Self::Threw { message: text } => text.len(),
+            Self::Array { items, .. } => items.iter().map(Self::byte_len).sum(),
+            Self::Object {
+                class,
+                entries,
+                description,
+                ..
+            } => {
+                let entries: usize = entries
+                    .iter()
+                    .map(|(key, value)| key.len() + value.byte_len())
+                    .sum();
+                class.len() + entries + description.as_ref().map_or(0, String::len)
+            }
+            Self::Error {
+                name,
+                message,
+                stack,
+            } => {
+                let stack: usize = stack.iter().map(StackFrame::byte_len).sum();
+                name.len() + message.len() + stack
+            }
+            Self::Node { name, description } => name.len() + description.len(),
+        };
+        size_of::<Self>() + contents
+    }
+}
+
 /// Snapshots `value`.
 ///
 /// Reading object properties invokes getters and proxy traps — page code —

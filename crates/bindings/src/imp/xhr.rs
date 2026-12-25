@@ -28,7 +28,7 @@ use crate::cx::BindCx;
 use crate::events::{EventData, EventTargetKey};
 use crate::filedata::{BlobData, normalize_type};
 use crate::netdata::{PendingNet, XhrData, XhrRef, is_valid_header_name, is_valid_header_value};
-use crate::state::HostData;
+use crate::state::{GlobalKind, HostData};
 
 pub(crate) const UNSENT: u16 = 0;
 pub(crate) const OPENED: u16 = 1;
@@ -470,6 +470,10 @@ pub(crate) fn set_response_type(
             DomExceptionKind::InvalidStateError,
             "XMLHttpRequest.responseType: the response is already being delivered",
         ));
+    }
+    // A worker has no documents, and the standard ignores the request for one.
+    if value == "document" && cx.state.global_kind() == GlobalKind::Worker {
+        return Ok(());
     }
     // An enumerated attribute ignores a value outside its set, leaving the
     // previous value in place rather than throwing.

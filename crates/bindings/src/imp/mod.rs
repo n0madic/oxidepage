@@ -23,6 +23,7 @@ pub(crate) mod css_style_rule;
 pub(crate) mod css_style_sheet;
 pub(crate) mod custom_element_registry;
 pub(crate) mod custom_event;
+pub(crate) mod dedicated_worker_global_scope;
 pub(crate) mod document;
 pub(crate) mod document_fragment;
 pub(crate) mod document_type;
@@ -33,6 +34,7 @@ pub(crate) mod dom_rect_list;
 pub(crate) mod dom_rect_read_only;
 pub(crate) mod dom_token_list;
 pub(crate) mod element;
+pub(crate) mod error_event;
 pub(crate) mod event;
 pub(crate) mod event_target;
 pub(crate) mod file;
@@ -123,6 +125,10 @@ pub(crate) mod url_search_params;
 pub(crate) mod wheel_event;
 pub(crate) mod window;
 pub(crate) mod window_proxy;
+pub(crate) mod worker;
+pub(crate) mod worker_global_scope;
+pub(crate) mod worker_location;
+pub(crate) mod worker_navigator;
 // The codegen derives the imp module names from `snake("XMLHttpRequest")` and
 // `snake("XMLHttpRequestEventTarget")`; `XMLHttpRequestUpload` has no members
 // of its own, so it needs no module at all.
@@ -158,8 +164,9 @@ pub(crate) fn event_handler(
     crate::handlers::resolve(cx, key, name).unwrap_or(JsValue::Null)
 }
 
-/// Writes an event-handler IDL attribute. Assigning a non-function (`null`,
-/// `undefined`, anything else) removes the handler, per the IDL.
+/// Writes an event-handler IDL attribute. Assigning a primitive removes the
+/// handler. An object that is not callable is kept and reads back, but is never
+/// called: `[LegacyTreatNonObjectAsNull]`.
 pub(crate) fn set_event_handler(
     cx: &BindCx<'_>,
     this: impl Into<EventTargetKey>,
@@ -168,7 +175,7 @@ pub(crate) fn set_event_handler(
 ) {
     let target = crate::handlers::handler_key(cx, this.into(), name);
     let key = (target, name.to_owned());
-    if cx.scope.is_function(&value) {
+    if matches!(value, JsValue::Object(_)) {
         cx.state.event_handlers.borrow_mut().insert(key, value);
     } else {
         cx.state.event_handlers.borrow_mut().remove(&key);

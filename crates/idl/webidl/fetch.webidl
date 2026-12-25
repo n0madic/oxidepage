@@ -19,6 +19,7 @@
 // exactly what the union would have done. Pair iteration
 // (`entries`/`keys`/`values`/`forEach`/`@@iterator`) is installed on the
 // prototype from `bootstrap.js`, sharing `URLSearchParams`' helper.
+[Exposed=(Window,Worker)]
 interface FormData {
   constructor(optional any form);
 
@@ -30,6 +31,7 @@ interface FormData {
   undefined set(USVString name, any value, optional USVString filename);
 };
 
+[Exposed=(Window,Worker)]
 interface Headers {
   constructor(optional any init);
 
@@ -41,6 +43,7 @@ interface Headers {
   undefined forEach(any callback);
 };
 
+[Exposed=(Window,Worker)]
 interface Request {
   constructor(any input, optional any init);
 
@@ -64,6 +67,7 @@ interface Request {
   any clone();
 };
 
+[Exposed=(Window,Worker)]
 interface Response {
   constructor(optional any body, optional any init);
 

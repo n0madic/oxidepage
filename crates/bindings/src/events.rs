@@ -10,10 +10,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use oxidepage_base::{DomExceptionKind, NodeId};
 use oxidepage_js::{JsThrow, JsValue};
 
+use crate::clone::SerializedValue;
 use crate::cx::BindCx;
 use crate::state::WorldId;
 
@@ -249,8 +251,8 @@ impl Drop for PinnedNode {
     }
 }
 
-/// The subinterface-specific payload of an event, in the one form each of the
-/// three carriers can be read from **any** world (ADR-0033 D5).
+/// The subinterface-specific payload of an event, in the one form each of its
+/// carriers can be read from **any** world (ADR-0033 D5).
 pub enum EventDetail {
     None,
     /// `SubmitEvent.submitter`. A node id plus an explicit pin, not a wrapper:
@@ -265,9 +267,100 @@ pub enum EventDetail {
         world: WorldId,
         value: JsValue,
     },
-    /// `PopStateEvent.state`, serialized, so every world materializes its own
-    /// copy rather than one world seeing it and the rest seeing `null`.
-    Serialized(String),
+    /// `MessageEvent.data` and `PopStateEvent.state`: every world reads its own
+    /// copy, rather than one world seeing the value and the rest `null`.
+    Shared(SharedValue),
+}
+
+/// A value each world can read as an object of its own (ADR-0049).
+pub struct SharedValue {
+    /// What a world that has not read the value yet builds its copy from.
+    copy: WorldCopy,
+    /// The object each world got, so `event.data === event.data` within one.
+    live: Vec<(WorldId, JsValue)>,
+}
+
+/// The serialized form of a [`SharedValue`].
+enum WorldCopy {
+    Ready(Arc<SerializedValue>),
+    /// The event was constructed by script and holds that script's own value.
+    /// Nothing is serialized until a second world is about to look: most events
+    /// never meet one, and serializing runs the page's getters.
+    OnDemand,
+    /// It could not be cloned, so other worlds read `null`.
+    Refused,
+}
+
+impl SharedValue {
+    /// The value script passed to an event constructor, kept as it is.
+    #[must_use]
+    pub(crate) fn constructed(world: WorldId, value: JsValue) -> Self {
+        Self {
+            copy: WorldCopy::OnDemand,
+            live: vec![(world, value)],
+        }
+    }
+
+    /// A value that arrived serialized and that `world` has just rebuilt.
+    #[must_use]
+    pub(crate) fn received(copy: Arc<SerializedValue>, world: WorldId, value: JsValue) -> Self {
+        Self {
+            copy: WorldCopy::Ready(copy),
+            live: vec![(world, value)],
+        }
+    }
+
+    fn live_in(&self, world: WorldId) -> Option<JsValue> {
+        self.live
+            .iter()
+            .find(|(owner, _)| *owner == world)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// The [`SharedValue`] of `event` as this world sees it, built on first read;
+/// `null` when the event carries none.
+pub(crate) fn shared_value(
+    cx: &BindCx<'_>,
+    event: &Rc<RefCell<EventData>>,
+) -> Result<JsValue, JsThrow> {
+    let copy = match &event.borrow().detail {
+        EventDetail::Shared(shared) => {
+            if let Some(value) = shared.live_in(cx.state.id) {
+                return Ok(value);
+            }
+            match &shared.copy {
+                WorldCopy::Ready(copy) => Arc::clone(copy),
+                WorldCopy::OnDemand | WorldCopy::Refused => return Ok(JsValue::Null),
+            }
+        }
+        _ => return Ok(JsValue::Null),
+    };
+    let value = cx.deserialize(&copy)?;
+    if let EventDetail::Shared(shared) = &mut event.borrow_mut().detail {
+        shared.live.push((cx.state.id, value.clone()));
+    }
+    cx.own_event_value(event);
+    Ok(value)
+}
+
+/// Serializes this world's value of `event` for a world about to hear of it.
+fn copy_for_other_worlds(cx: &BindCx<'_>, event: &Rc<RefCell<EventData>>) {
+    let value = match &event.borrow().detail {
+        EventDetail::Shared(shared) if matches!(shared.copy, WorldCopy::OnDemand) => {
+            shared.live_in(cx.state.id)
+        }
+        _ => None,
+    };
+    let Some(value) = value else { return };
+    // With the borrow released: this runs getters, which may read the event.
+    let copy = match cx.serialize(&value) {
+        Ok(copy) => WorldCopy::Ready(copy),
+        Err(_) => WorldCopy::Refused,
+    };
+    if let EventDetail::Shared(shared) = &mut event.borrow_mut().detail {
+        shared.copy = copy;
+    }
 }
 
 impl EventDetail {
@@ -293,6 +386,16 @@ pub struct MessagePayload {
     /// realm reads `source` — never a value that crossed a runtime.
     pub source: Option<oxidepage_base::FrameId>,
     pub last_event_id: String,
+}
+
+/// What an `ErrorEvent` carries beyond the exception itself, which rides in
+/// [`EventData::detail`].
+#[derive(Clone, Debug)]
+pub struct ErrorPayload {
+    pub message: String,
+    pub filename: String,
+    pub lineno: u32,
+    pub colno: u32,
 }
 
 pub struct EventData {
@@ -326,9 +429,11 @@ pub struct EventData {
     /// dispatch — pays one null pointer and no allocation for it.
     pub ui: Option<Box<UiPayload>>,
     /// `MessageEvent`'s own fields, boxed and optional for the same reason.
-    /// The message body itself rides in `detail` as `Serialized`, so every
+    /// The message body itself rides in `detail` as `Shared`, so every
     /// world materializes its own copy (ADR-0035 D4).
     pub message: Option<Box<MessagePayload>>,
+    /// `ErrorEvent`'s, likewise.
+    pub error: Option<Box<ErrorPayload>>,
     /// The propagation path of the current/last dispatch (for `composedPath`).
     pub path: Vec<EventTargetKey>,
     /// Spec "in passive listener flag" (§2.8): set for the duration of
@@ -346,8 +451,12 @@ impl EventData {
     /// already read as `null` from every other world, so clearing it changes
     /// nothing any world could observe.
     pub(crate) fn release_values_of(&mut self, world: WorldId) {
-        if matches!(&self.detail, EventDetail::Value { world: owner, .. } if *owner == world) {
-            self.detail = EventDetail::None;
+        match &mut self.detail {
+            EventDetail::Value { world: owner, .. } if *owner == world => {
+                self.detail = EventDetail::None;
+            }
+            EventDetail::Shared(shared) => shared.live.retain(|(owner, _)| *owner != world),
+            EventDetail::None | EventDetail::Node(_) | EventDetail::Value { .. } => {}
         }
     }
 
@@ -373,6 +482,7 @@ impl EventData {
             detail: EventDetail::None,
             ui: None,
             message: None,
+            error: None,
             path: Vec::new(),
             in_passive_listener: false,
         }
@@ -574,6 +684,14 @@ pub(crate) fn target_to_js(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsVal
                     Some(crate::state::HostData::FileReader(reader)) => {
                         reader.wrapper.borrow().clone()
                     }
+                    Some(crate::state::HostData::Worker(worker)) => {
+                        let weak = worker.object.borrow().clone();
+                        drop(slab);
+                        return match weak {
+                            Some(weak) => cx.deref_weak(&weak),
+                            None => Err(JsThrow::Type("Worker is not installed".into())),
+                        };
+                    }
                     _ => return Err(JsThrow::Type("stale EventTarget target".into())),
                 }
             };
@@ -722,7 +840,8 @@ pub fn dispatch_event_in_this_world(
 enum DispatchScope {
     /// The default: every world, main first (ADR-0033 D6).
     EveryWorld,
-    /// Only the initiating world, because the caller fans out itself.
+    /// Only the initiating world: the caller fans out itself, or the event is
+    /// no other world's business.
     ThisWorld,
 }
 
@@ -733,6 +852,15 @@ fn dispatch_inner(
     seed: Option<&JsValue>,
     scope: DispatchScope,
 ) -> Result<bool, JsThrow> {
+    // The document and its window are shared by every world; the rest are
+    // objects of one. Their keys are numbers each world counts from zero, so
+    // elsewhere the same key is an unrelated object, or none.
+    let scope = match target {
+        EventTargetKey::Node(_) | EventTargetKey::Window => scope,
+        EventTargetKey::MediaQueryList(_)
+        | EventTargetKey::AbortSignal(_)
+        | EventTargetKey::Host(_) => DispatchScope::ThisWorld,
+    };
     // Per-dispatch scratch: each world's wrapper over the one shared
     // `EventData`, minted only when that world turns out to have a listener on
     // the node being visited (ADR-0033 D6). A page with no utility-world
@@ -1004,6 +1132,7 @@ fn invoke_listeners_in_every_world(
         {
             continue;
         }
+        copy_for_other_worlds(cx, event);
         // Another world's listener throwing is that world's script error, and
         // is reported there by `invoke_listeners`. It must not abort the
         // dispatch for the world that started it.
@@ -1138,11 +1267,23 @@ fn invoke_listeners(
         && let Some(handler) = handler
         && cx.scope.is_function(&handler)
     {
-        match cx
-            .scope
-            .call(&handler, &this, std::slice::from_ref(event_value))
-        {
+        // HTML's "special error event handling": the global object's `onerror`
+        // takes the parts of an `ErrorEvent` as five arguments, and returning
+        // `true` is what says it was handled.
+        let error_arguments = error_handler_arguments(cx, key, event);
+        let result = match &error_arguments {
+            Some(arguments) => cx.scope.call(&handler, &this, arguments),
+            None => cx
+                .scope
+                .call(&handler, &this, std::slice::from_ref(event_value)),
+        };
+        match result {
             Err(error) => cx.report_callback_error(&error),
+            Ok(value) if error_arguments.is_some() => {
+                if matches!(value, JsValue::Bool(true)) {
+                    crate::imp::event::set_canceled_flag(cx, event);
+                }
+            }
             // HTML's **event handler processing algorithm**, step 5: a handler
             // that returns `false` cancels the event. This is the `onsubmit=
             // "…; return false"` / `onclick="return false"` idiom, and it is
@@ -1151,14 +1292,34 @@ fn invoke_listeners(
             // why the branch above discards its result.
             //
             // Only `false` exactly: `undefined` (the common case) must not
-            // cancel. `onerror` on the Window inverts the test, and
-            // `beforeunload` uses the value differently again — neither exists
-            // here, so neither is special-cased.
+            // cancel. `beforeunload` uses the value differently again — it
+            // does not exist here, so it is not special-cased.
             Ok(JsValue::Bool(false)) => crate::imp::event::set_canceled_flag(cx, event),
             Ok(_) => {}
         }
     }
     Ok(())
+}
+
+/// The arguments the global object's `onerror` is called with for `event`, or
+/// `None` when this is any other handler.
+fn error_handler_arguments(
+    cx: &BindCx<'_>,
+    key: EventTargetKey,
+    event: &Rc<RefCell<EventData>>,
+) -> Option<[JsValue; 5]> {
+    let event = event.borrow();
+    if key != EventTargetKey::Window || event.event_type != "error" {
+        return None;
+    }
+    let error = event.error.as_deref()?;
+    Some([
+        JsValue::String(error.message.clone()),
+        JsValue::String(error.filename.clone()),
+        JsValue::Number(f64::from(error.lineno)),
+        JsValue::Number(f64::from(error.colno)),
+        event.detail.value_in(cx.state.id),
+    ])
 }
 
 /// Creates and dispatches a trusted `popstate` at the window, carrying the
@@ -1168,45 +1329,85 @@ fn invoke_listeners(
 /// is the only way script learns *which* entry it landed on.
 /// `state` is the entry's **serialized** state; each world materializes its
 /// own copy (ADR-0033 D5), so a `popstate` reaches every world with a readable
-/// state rather than one world with a value and the rest with `null`.
-pub fn fire_pop_state(cx: &BindCx<'_>, state: Option<&str>) -> Result<(), JsThrow> {
+/// state rather than one world with a value and the rest with `null`. Through
+/// the cache `history.state` uses, because the two are the same object.
+pub fn fire_pop_state(
+    cx: &BindCx<'_>,
+    state: Option<&Arc<SerializedValue>>,
+) -> Result<(), JsThrow> {
     let mut data = EventData::new("popstate".to_owned(), false, false, false);
     data.is_trusted = true;
-    data.detail = state.map_or(EventDetail::None, |s| EventDetail::Serialized(s.to_owned()));
+    if let Some(state) = state {
+        let value = crate::imp::history::materialize(cx, state)?;
+        data.detail =
+            EventDetail::Shared(SharedValue::received(Arc::clone(state), cx.state.id, value));
+    }
     let data = cx.new_event_data("PopStateEvent", data);
+    cx.own_event_value(&data);
     // The page calls this once per world, so this dispatch stays local.
     dispatch_event_in_this_world(cx, EventTargetKey::Window, &data, None)?;
     crate::microtask_checkpoint(cx);
     Ok(())
 }
 
-/// Creates and dispatches a simple engine-generated event (`DOMContentLoaded`,
-/// `load`) with `isTrusted = true`.
 /// Delivers one queued `postMessage` into **this** realm.
 ///
 /// Called from the page's event loop with the receiving frame's world entered,
 /// which is what makes delivery a task rather than a synchronous hop into
 /// another realm (ADR-0035 D4). The body is deserialized here, in the
 /// receiver's realm, so no `JsValue` ever crossed a runtime.
-pub fn deliver_message(cx: &crate::cx::BindCx<'_>, message: &crate::state::PendingMessage) {
-    let mut data = EventData::new("message".to_owned(), false, false, false);
-    data.is_trusted = true;
-    data.detail = EventDetail::Serialized(message.data.clone());
-    data.message = Some(Box::new(MessagePayload {
-        origin: message.origin.clone(),
-        source: Some(message.source),
-        last_event_id: String::new(),
-    }));
-    let data = cx.new_event_data("MessageEvent", data);
+pub fn deliver_message(cx: &BindCx<'_>, message: &crate::state::PendingMessage) {
     // `Window` needs no frame in the key: the listener registry is per *world*
     // and a frame has its own worlds, so entering the target's world already
     // disambiguates. ADR-0035 D8 predicted a `Window(FrameId)` variant; the
     // per-world registry made it unnecessary.
-    if dispatch_event(cx, EventTargetKey::Window, &data).is_ok() {
+    fire_message(
+        cx,
+        EventTargetKey::Window,
+        &message.data,
+        message.origin.clone(),
+        Some(message.source),
+    );
+}
+
+/// Rebuilds a posted value in this realm and fires it at `target` as a
+/// `message`. One that cannot be rebuilt — this realm is out of memory — is
+/// announced as `messageerror`.
+pub(crate) fn fire_message(
+    cx: &BindCx<'_>,
+    target: EventTargetKey,
+    message: &Arc<SerializedValue>,
+    origin: String,
+    source: Option<oxidepage_base::FrameId>,
+) {
+    let (event_type, detail) = match cx.deserialize(message) {
+        Ok(value) => (
+            "message",
+            EventDetail::Shared(SharedValue::received(
+                Arc::clone(message),
+                cx.state.id,
+                value,
+            )),
+        ),
+        Err(_) => ("messageerror", EventDetail::None),
+    };
+    let mut data = EventData::new(event_type.to_owned(), false, false, false);
+    data.is_trusted = true;
+    data.detail = detail;
+    data.message = Some(Box::new(MessagePayload {
+        origin,
+        source,
+        last_event_id: String::new(),
+    }));
+    let data = cx.new_event_data("MessageEvent", data);
+    cx.own_event_value(&data);
+    if dispatch_event(cx, target, &data).is_ok() {
         crate::microtask_checkpoint(cx);
     }
 }
 
+/// Creates and dispatches a simple engine-generated event (`DOMContentLoaded`,
+/// `load`) with `isTrusted = true`.
 pub fn fire_simple_event(
     cx: &BindCx<'_>,
     target: EventTargetKey,

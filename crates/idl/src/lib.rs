@@ -15,11 +15,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use weedle::Definition;
 use weedle::argument::{Argument, ArgumentList};
-use weedle::attribute::{ExtendedAttribute, ExtendedAttributeList};
+use weedle::attribute::{ExtendedAttribute, ExtendedAttributeList, IdentifierOrString};
 use weedle::common::Identifier;
 use weedle::interface::{
     AttributeInterfaceMember, ConstMember, InterfaceMember, StringifierOrInheritOrStatic,
@@ -72,6 +72,9 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
     Ok(match interface {
         "EventTarget" => "this_event_target",
         "Window" => "this_window",
+        "Worker" => "this_worker",
+        // One object is both: the realm's global.
+        "WorkerGlobalScope" | "DedicatedWorkerGlobalScope" => "this_worker_scope",
         "Node" => "this_node",
         "Element" | "HTMLElement" | "HTMLUnknownElement" => "this_element",
         // Per-tag interfaces with no members yet: they are element-backed, so
@@ -174,7 +177,7 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
         // payload shape rather than on the brand.
         "Event" | "CustomEvent" | "PopStateEvent" | "SubmitEvent" | "UIEvent" | "MouseEvent"
         | "WheelEvent" | "PointerEvent" | "KeyboardEvent" | "FocusEvent" | "InputEvent"
-        | "CompositionEvent" | "ProgressEvent" | "MessageEvent" => "this_event",
+        | "CompositionEvent" | "ProgressEvent" | "MessageEvent" | "ErrorEvent" => "this_event",
         // Brands with no state of their own: a Location *is* the document URL,
         // and the session history lives in `FrameShared::history`.
         "Location" => "this_location",
@@ -184,6 +187,8 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
         "NamedNodeMap" => "this_named_node_map",
         "Attr" => "this_attr",
         "Navigator" => "this_navigator",
+        "WorkerNavigator" => "this_worker_navigator",
+        "WorkerLocation" => "this_worker_location",
         "Screen" => "this_screen",
         "Performance" => "this_performance",
         "PerformanceTiming" => "this_performance_timing",
@@ -265,11 +270,14 @@ fn snake(name: &str) -> String {
 fn rust_ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
         "type", "match", "move", "ref", "loop", "impl", "trait", "struct", "enum", "fn", "let",
-        "const", "static", "use", "mod", "pub", "crate", "super", "self", "where", "for", "while",
-        "if", "else", "return", "break", "continue", "in", "as", "dyn", "box", "unsafe", "extern",
-        "true", "false", "async", "await",
+        "const", "static", "use", "mod", "pub", "where", "for", "while", "if", "else", "return",
+        "break", "continue", "in", "as", "dyn", "box", "unsafe", "extern", "true", "false",
+        "async", "await",
     ];
-    if KEYWORDS.contains(&name) {
+    if matches!(name, "self" | "super" | "crate") {
+        // The path keywords have no raw form.
+        format!("{name}_")
+    } else if KEYWORDS.contains(&name) {
         format!("r#{name}")
     } else {
         name.to_owned()
@@ -486,10 +494,53 @@ enum Member {
     Iterable,
 }
 
+/// The kinds of global object an interface or a member exists on (WebIDL's
+/// exposure set).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Exposure {
+    window: bool,
+    worker: bool,
+}
+
+impl Exposure {
+    /// What an interface without `[Exposed]` gets. The standard requires the
+    /// attribute everywhere; here its absence means the common case, so a
+    /// worker never gains an interface by omission.
+    const WINDOW: Self = Self {
+        window: true,
+        worker: false,
+    };
+
+    /// Whether everything in `other` is in `self` too.
+    fn covers(self, other: Self) -> bool {
+        (self.window || !other.window) && (self.worker || !other.worker)
+    }
+
+    /// The `GlobalKind` a registration line is limited to, for a member of an
+    /// interface exposed on `interface`; `None` when it needs no check.
+    fn guard_in(self, interface: Self) -> Option<&'static str> {
+        if self == interface {
+            None
+        } else if self.window {
+            Some("Window")
+        } else {
+            Some("Worker")
+        }
+    }
+}
+
+/// A member together with where its implementation lives and where it exists.
+struct ExposedMember {
+    imp_module: String,
+    member: Member,
+    exposure: Exposure,
+}
+
 struct Interface {
     name: String,
     parent: Option<String>,
-    members: Vec<(String, Member)>, // (imp module, member)
+    exposure: Exposure,
+    members: Vec<ExposedMember>,
     constructor: Option<Vec<Arg>>,
     has_constructor: bool,
     /// `[LegacyFactoryFunction=Image(…)]`: extra global constructors that build
@@ -498,6 +549,30 @@ struct Interface {
     /// The identifiers of the members declared `[Unscopable]`, own and from
     /// included mixins, in declaration order: WebIDL's `@@unscopables`.
     unscopables: Vec<String>,
+}
+
+impl Interface {
+    /// Adds a member, own or from an included mixin.
+    fn push_member(
+        &mut self,
+        imp_module: &str,
+        attrs: Option<&ExtendedAttributeList<'_>>,
+        identifier: Option<&str>,
+        member: Member,
+    ) -> Result<(), CodegenError> {
+        let exposure = member_exposure(attrs, self, identifier.unwrap_or("iterable"))?;
+        if let Some(id) = identifier
+            && unscopable(attrs)
+        {
+            self.unscopables.push(id.to_owned());
+        }
+        self.members.push(ExposedMember {
+            imp_module: imp_module.to_owned(),
+            member,
+            exposure,
+        });
+        Ok(())
+    }
 }
 
 fn integer_lit_i64(lit: &IntegerLit<'_>) -> Result<i64, CodegenError> {
@@ -594,6 +669,8 @@ fn is_event_handler(ty: &Type<'_>) -> bool {
 /// Extended attributes the codegen reads and acts on.
 const CE_REACTIONS: &str = "CEReactions";
 const LEGACY_FACTORY_FUNCTION: &str = "LegacyFactoryFunction";
+/// Which globals the interface or member exists on ([`exposure`]).
+const EXPOSED: &str = "Exposed";
 /// Collected into the interface's `@@unscopables` object ([`unscopable`]). It
 /// is observable: an event handler content attribute is compiled inside
 /// `with (document) with (element)`, so without it `onclick="remove()"` would
@@ -615,6 +692,98 @@ const IGNORED_EXTENDED_ATTRS: &[&str] = &["SameObject", "NewObject", "PutForward
 /// The type-level attribute [`setter_arg`] converts by.
 const NULL_TO_EMPTY: &str = "LegacyNullToEmptyString";
 
+/// The name of an extended attribute, whatever shape it has.
+fn attribute_name<'a>(attr: &ExtendedAttribute<'a>) -> &'a str {
+    match attr {
+        ExtendedAttribute::NoArgs(a) => a.0.0,
+        ExtendedAttribute::Ident(a) => a.lhs_identifier.0,
+        ExtendedAttribute::IdentList(a) => a.identifier.0,
+        ExtendedAttribute::ArgList(a) => a.identifier.0,
+        ExtendedAttribute::NamedArgList(a) => a.lhs_identifier.0,
+    }
+}
+
+/// Reads `[Exposed=Window]` / `[Exposed=(Window,Worker)]`, `None` when the list
+/// has none. A global this engine does not have is an error rather than an
+/// empty set: a misspelled one would silently hide the interface.
+fn exposure(
+    attrs: Option<&ExtendedAttributeList<'_>>,
+    context: &str,
+) -> Result<Option<Exposure>, CodegenError> {
+    let mut found = None;
+    for attr in attrs.iter().flat_map(|attrs| &attrs.body.list) {
+        if attribute_name(attr) != EXPOSED {
+            continue;
+        }
+        if found.is_some() {
+            return err(format!("{context}: more than one [{EXPOSED}]"));
+        }
+        let globals: Vec<&str> = match attr {
+            ExtendedAttribute::Ident(a) => match &a.rhs {
+                IdentifierOrString::Identifier(id) => vec![id.0],
+                IdentifierOrString::String(text) => vec![text.0],
+            },
+            ExtendedAttribute::IdentList(a) => a.list.body.list.iter().map(|id| id.0).collect(),
+            _ => return err(format!("{context}: [{EXPOSED}] names no global")),
+        };
+        let mut set = Exposure {
+            window: false,
+            worker: false,
+        };
+        for global in globals {
+            match global {
+                "Window" => set.window = true,
+                "Worker" => set.worker = true,
+                other => {
+                    return err(format!(
+                        "{context}: [{EXPOSED}] names unknown global `{other}`"
+                    ));
+                }
+            }
+        }
+        if !set.window && !set.worker {
+            return err(format!("{context}: [{EXPOSED}] names no global"));
+        }
+        found = Some(set);
+    }
+    Ok(found)
+}
+
+/// Where a member exists: where its own `[Exposed]` says, or wherever its
+/// interface does. It cannot exist where the interface does not.
+fn member_exposure(
+    attrs: Option<&ExtendedAttributeList<'_>>,
+    interface: &Interface,
+    member: &str,
+) -> Result<Exposure, CodegenError> {
+    let context = format!("{}.{member}", interface.name);
+    let Some(own) = exposure(attrs, &context)? else {
+        return Ok(interface.exposure);
+    };
+    if !interface.exposure.covers(own) {
+        return err(format!(
+            "{context}: [{EXPOSED}] names a global the interface does not exist on"
+        ));
+    }
+    Ok(own)
+}
+
+/// Rejects any extended attribute on a construct whose list the codegen does
+/// not read (a partial, a mixin, an `includes`), so that it cannot be a silent
+/// gap: `[Exposed]` there would otherwise do nothing.
+fn reject_attributes(
+    attrs: Option<&ExtendedAttributeList<'_>>,
+    context: &str,
+) -> Result<(), CodegenError> {
+    match attrs.and_then(|attrs| attrs.body.list.first()) {
+        Some(attr) => err(format!(
+            "{context}: unsupported extended attribute `[{}]`",
+            attribute_name(attr)
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Reads a member's extended attribute list and returns whether it is
 /// `[CEReactions]` — the annotation that scopes the member's glue in a custom
 /// element reactions stack entry (ADR-0021).
@@ -627,16 +796,10 @@ fn ce_reactions(
     };
     let mut found = false;
     for attr in &attrs.body.list {
-        let name = match attr {
-            ExtendedAttribute::NoArgs(a) => a.0.0,
-            ExtendedAttribute::Ident(a) => a.lhs_identifier.0,
-            ExtendedAttribute::IdentList(a) => a.identifier.0,
-            ExtendedAttribute::ArgList(a) => a.identifier.0,
-            ExtendedAttribute::NamedArgList(a) => a.lhs_identifier.0,
-        };
+        let name = attribute_name(attr);
         if name == CE_REACTIONS {
             found = true;
-        } else if name != UNSCOPABLE && !IGNORED_EXTENDED_ATTRS.contains(&name) {
+        } else if name != UNSCOPABLE && name != EXPOSED && !IGNORED_EXTENDED_ATTRS.contains(&name) {
             return err(format!("{context}: unknown extended attribute `[{name}]`"));
         }
     }
@@ -670,6 +833,9 @@ fn legacy_factories(
     };
     let mut found = Vec::new();
     for attr in &attrs.body.list {
+        if attribute_name(attr) == EXPOSED {
+            continue; // Read by `exposure`.
+        }
         let ExtendedAttribute::NamedArgList(named) = attr else {
             return err(format!(
                 "{interface}: unsupported interface extended attribute {attr:?}"
@@ -821,10 +987,15 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
             .map_err(|e| CodegenError(format!("reading {}: {e}", path.display())))?;
         sources.push((path.clone(), text));
     }
+    generate_from(&sources)
+}
 
+/// [`generate`] over sources already read, each with the path to name in an
+/// error.
+fn generate_from(sources: &[(PathBuf, String)]) -> Result<String, CodegenError> {
     // Parse everything first.
     let mut parsed = Vec::new();
-    for (path, text) in &sources {
+    for (path, text) in sources {
         let defs = weedle::parse(text)
             .map_err(|e| CodegenError(format!("parsing {}: {e}", path.display())))?;
         parsed.push(defs);
@@ -920,6 +1091,8 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
     let mut mixins: HashMap<String, Vec<&MixinMember<'_>>> = HashMap::new();
     for def in &definitions {
         if let Definition::InterfaceMixin(mixin) = def {
+            let context = format!("mixin {}", mixin.identifier.0);
+            reject_attributes(mixin.attributes.as_ref(), &context)?;
             mixins.insert(
                 mixin.identifier.0.to_owned(),
                 mixin.members.body.iter().collect(),
@@ -938,9 +1111,12 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
             }
             index.insert(name.clone(), interfaces.len());
             let factories = legacy_factories(&universe, interface.attributes.as_ref(), &name)?;
+            let exposure =
+                exposure(interface.attributes.as_ref(), &name)?.unwrap_or(Exposure::WINDOW);
             interfaces.push(Interface {
                 parent: interface.inheritance.map(|i| i.identifier.0.to_owned()),
                 name,
+                exposure,
                 members: Vec::new(),
                 constructor: None,
                 has_constructor: false,
@@ -962,22 +1138,17 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
             .ok_or_else(|| CodegenError(format!("partial for unknown interface `{name}`")))?;
         let imp_module = imp_module_for(name);
         for member in members {
-            match member {
-                InterfaceMember::Const(konst) => {
-                    interfaces[idx]
-                        .members
-                        .push((imp_module.clone(), const_member(konst, name)?));
-                }
-                InterfaceMember::Attribute(attr) => {
-                    interfaces[idx]
-                        .members
-                        .push((imp_module.clone(), attribute_member(&universe, attr, name)?));
-                    if unscopable(attr.attributes.as_ref()) {
-                        interfaces[idx]
-                            .unscopables
-                            .push(attr.identifier.0.to_owned());
-                    }
-                }
+            let (attrs, id, converted) = match member {
+                InterfaceMember::Const(konst) => (
+                    konst.attributes.as_ref(),
+                    Some(konst.identifier.0),
+                    const_member(konst, name)?,
+                ),
+                InterfaceMember::Attribute(attr) => (
+                    attr.attributes.as_ref(),
+                    Some(attr.identifier.0),
+                    attribute_member(&universe, attr, name)?,
+                ),
                 InterfaceMember::Operation(op) => {
                     if op.modifier.is_some() {
                         return err(format!("{name}: static/stringifier ops unsupported"));
@@ -990,32 +1161,29 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
                         op.attributes.as_ref(),
                         name,
                     )?;
-                    if unscopable(op.attributes.as_ref())
-                        && let Some(id) = &op.identifier
-                    {
-                        interfaces[idx].unscopables.push(id.0.to_owned());
-                    }
-                    interfaces[idx].members.push((imp_module.clone(), member));
+                    (
+                        op.attributes.as_ref(),
+                        op.identifier.as_ref().map(|id| id.0),
+                        member,
+                    )
                 }
                 InterfaceMember::Constructor(ctor) => {
                     let context = format!("{name} constructor");
-                    reject_ce_reactions(ctor.attributes.as_ref(), &context)?;
+                    reject_attributes(ctor.attributes.as_ref(), &context)?;
                     let (args, variadic) = convert_args(&universe, &ctor.args.body, &context)?;
                     if !matches!(variadic, Variadic::None) {
                         return err(format!("{context}: variadic constructors unsupported"));
                     }
                     interfaces[idx].constructor = Some(args);
                     interfaces[idx].has_constructor = true;
+                    continue;
                 }
-                InterfaceMember::Iterable(_) => {
-                    interfaces[idx]
-                        .members
-                        .push((imp_module.clone(), Member::Iterable));
-                }
+                InterfaceMember::Iterable(_) => (None, None, Member::Iterable),
                 other => {
                     return err(format!("{name}: unsupported member kind: {other:?}"));
                 }
-            }
+            };
+            interfaces[idx].push_member(&imp_module, attrs, id, converted)?;
         }
         Ok(())
     };
@@ -1027,6 +1195,8 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
                 process_members(&mut interfaces, interface.identifier.0, &members)?;
             }
             Definition::PartialInterface(partial) => {
+                let context = format!("partial {}", partial.identifier.0);
+                reject_attributes(partial.attributes.as_ref(), &context)?;
                 let members: Vec<&InterfaceMember<'_>> = partial.members.body.iter().collect();
                 process_members(&mut interfaces, partial.identifier.0, &members)?;
             }
@@ -1042,6 +1212,8 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
         };
         let target = includes.lhs_identifier.0;
         let mixin_name = includes.rhs_identifier.0;
+        let context = format!("{target} includes {mixin_name}");
+        reject_attributes(includes.attributes.as_ref(), &context)?;
         let idx = *index
             .get(target)
             .ok_or_else(|| CodegenError(format!("includes for unknown interface `{target}`")))?;
@@ -1051,18 +1223,14 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
         let imp_module = snake(mixin_name);
         for member in members {
             let (attrs, id) = match member {
+                MixinMember::Const(konst) => (konst.attributes.as_ref(), Some(konst.identifier.0)),
                 MixinMember::Attribute(attr) => (attr.attributes.as_ref(), Some(attr.identifier.0)),
                 MixinMember::Operation(op) => (
                     op.attributes.as_ref(),
                     op.identifier.as_ref().map(|id| id.0),
                 ),
-                _ => (None, None),
+                MixinMember::Stringifier(_) => (None, None),
             };
-            if let Some(id) = id
-                && unscopable(attrs)
-            {
-                interfaces[idx].unscopables.push(id.to_owned());
-            }
             let converted = match member {
                 MixinMember::Const(konst) => const_member(konst, mixin_name)?,
                 MixinMember::Attribute(attr) if is_event_handler(&attr.type_.type_) => {
@@ -1104,9 +1272,7 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
                     return err(format!("{mixin_name}: bare stringifier unsupported"));
                 }
             };
-            interfaces[idx]
-                .members
-                .push((imp_module.clone(), converted));
+            interfaces[idx].push_member(&imp_module, attrs, id, converted)?;
         }
     }
 
@@ -1115,12 +1281,13 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
 
     // === Emission ===
     let mut glue = String::new();
-    let mut registration = String::new();
+    let mut registration = Registration::default();
     let mut handler_types = BTreeSet::new();
 
     for &i in &order {
         let interface = &interfaces[i];
-        emit_interface(interface, &mut glue, &mut registration, &mut handler_types)?;
+        let target = registration.of(interface.exposure);
+        emit_interface(interface, &mut glue, target, &mut handler_types)?;
     }
 
     let mut out = String::new();
@@ -1129,7 +1296,8 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
          // DO NOT EDIT. Regenerate with `cargo xtask codegen`.\n\n\
          use oxidepage_js::{HostCall, JsThrow, JsValue};\n\n\
          use crate::cx::{BindCx, CtorSpec};\n\
-         use crate::imp;\n\n",
+         use crate::imp;\n\
+         use crate::state::GlobalKind;\n\n",
     );
 
     // The event types that have a handler, straight from the `EventHandler`
@@ -1147,14 +1315,65 @@ pub fn generate(idl_dir: &Path) -> Result<String, CodegenError> {
     out.push_str("];\n\n");
 
     out.push_str(
-        "/// Registers every IDL-defined interface: prototypes, methods,\n\
-         /// accessors, constants, and constructors, in inheritance order.\n\
-         pub(crate) fn register_interfaces(cx: &BindCx<'_>) -> Result<(), JsThrow> {\n",
+        "/// Registers every IDL-defined interface that exists on this kind of\n\
+         /// global: prototypes, methods, accessors, constants, and constructors,\n\
+         /// in inheritance order.\n\
+         pub(crate) fn register_interfaces(\n\
+         \x20   cx: &BindCx<'_>,\n\
+         \x20   global: GlobalKind,\n\
+         ) -> Result<(), JsThrow> {\n\
+         \x20   register_shared(cx, global)?;\n\
+         \x20   match global {\n\
+         \x20       GlobalKind::Window => register_window(cx),\n\
+         \x20       GlobalKind::Worker => register_worker(cx),\n\
+         \x20   }\n\
+         }\n\n",
     );
-    out.push_str(&registration);
-    out.push_str("    Ok(())\n}\n\n");
+    for (signature, body) in [
+        (
+            "/// `[Exposed=(Window,Worker)]`. A member that exists on one of the two\n\
+             /// checks which global it is on.\n\
+             fn register_shared(cx: &BindCx<'_>, global: GlobalKind)",
+            &registration.shared,
+        ),
+        (
+            "/// `[Exposed=Window]`, and every interface that does not say.\n\
+             fn register_window(cx: &BindCx<'_>)",
+            &registration.window,
+        ),
+        (
+            "/// `[Exposed=Worker]`.\n\
+             fn register_worker(cx: &BindCx<'_>)",
+            &registration.worker,
+        ),
+    ] {
+        let _ = writeln!(
+            out,
+            "{signature} -> Result<(), JsThrow> {{\n{body}    Ok(())\n}}\n"
+        );
+    }
     out.push_str(&glue);
     Ok(out)
+}
+
+/// The registration code, by where its interfaces exist. The shared ones run
+/// first: a parent exists wherever its child does ([`topo_order`] checks), so
+/// it is in the same group or in the shared one.
+#[derive(Default)]
+struct Registration {
+    shared: String,
+    window: String,
+    worker: String,
+}
+
+impl Registration {
+    fn of(&mut self, exposure: Exposure) -> &mut String {
+        match (exposure.window, exposure.worker) {
+            (true, true) => &mut self.shared,
+            (_, false) => &mut self.window,
+            (false, true) => &mut self.worker,
+        }
+    }
 }
 
 fn topo_order(interfaces: &[Interface]) -> Result<Vec<usize>, CodegenError> {
@@ -1175,6 +1394,12 @@ fn topo_order(interfaces: &[Interface]) -> Result<Vec<usize>, CodegenError> {
             let ready = match &interface.parent {
                 None => true,
                 Some(parent) => match index.get(parent.as_str()) {
+                    Some(&p) if !interfaces[p].exposure.covers(interface.exposure) => {
+                        return err(format!(
+                            "interface `{}` exists on a global its parent `{parent}` does not",
+                            interface.name
+                        ));
+                    }
                     Some(&p) => done[p],
                     None => {
                         return err(format!(
@@ -1358,7 +1583,16 @@ fn emit_interface(
     );
 
     let mut has_iterable = false;
-    for (imp_module, member) in &interface.members {
+    for ExposedMember {
+        imp_module,
+        member,
+        exposure,
+    } in &interface.members
+    {
+        let guard = exposure.guard_in(interface.exposure);
+        if let Some(global) = guard {
+            let _ = writeln!(registration, "    if global == GlobalKind::{global} {{");
+        }
         match member {
             Member::Const { name: cname, value } => {
                 let _ = writeln!(
@@ -1373,7 +1607,11 @@ fn emit_interface(
                         "event handler attribute `{attr_name}` must be named `on<type>`"
                     ));
                 };
-                handler_types.insert(event_type.to_owned());
+                // The list is the `on*` *content* attributes, which only a
+                // document has.
+                if exposure.window {
+                    handler_types.insert(event_type.to_owned());
+                }
 
                 let attr_snake = snake(attr_name);
                 let getter_fn = format!("gen_{iface_snake}_get_{attr_snake}");
@@ -1508,6 +1746,9 @@ fn emit_interface(
                 );
             }
         }
+        if guard.is_some() {
+            registration.push_str("    }\n");
+        }
     }
 
     if has_iterable {
@@ -1633,5 +1874,111 @@ mod tests {
         // `toJSON` is declared on the read-only base and delegates to its imp
         // module (which re-exports the shared implementation).
         assert!(generated.contains("imp::dom_rect_read_only::to_json"));
+    }
+
+    /// Generates from one inline source.
+    fn generate_idl(source: &str) -> Result<String, String> {
+        generate_from(&[(PathBuf::from("test.webidl"), source.to_owned())])
+            .map_err(|error| error.to_string())
+    }
+
+    /// The body of one of the generated registration functions.
+    fn registration<'a>(generated: &'a str, function: &str) -> &'a str {
+        let start = generated
+            .find(&format!("fn {function}("))
+            .unwrap_or_else(|| panic!("no `{function}` in the output"));
+        let body = &generated[start..];
+        &body[..body.find("\n}\n").expect("a function ends")]
+    }
+
+    #[test]
+    fn an_interface_is_registered_where_it_is_exposed() {
+        let generated = generate_idl(
+            "[Exposed=(Window,Worker)] interface EventTarget {};\n\
+             [Exposed=Window] interface Screen : EventTarget {};\n\
+             interface History : EventTarget {};\n\
+             [Exposed=Worker] interface WorkerGlobalScope : EventTarget {};\n",
+        )
+        .expect("valid IDL");
+        let shared = registration(&generated, "register_shared");
+        assert!(shared.contains("\"EventTarget\"") && !shared.contains("\"Screen\""));
+        // No attribute means `Window` only.
+        let window = registration(&generated, "register_window");
+        assert!(window.contains("\"Screen\"") && window.contains("\"History\""));
+        assert!(!window.contains("begin_interface(\"EventTarget\""));
+        let worker = registration(&generated, "register_worker");
+        assert!(worker.contains("\"WorkerGlobalScope\"") && !worker.contains("\"Screen\""));
+    }
+
+    #[test]
+    fn a_member_may_exist_on_fewer_globals_than_its_interface() {
+        let generated = generate_idl(
+            "[Exposed=(Window,Worker)] interface Performance {\n\
+             \x20 double now();\n\
+             \x20 [Exposed=Window] readonly attribute double timing;\n\
+             };\n",
+        )
+        .expect("valid IDL");
+        let shared = registration(&generated, "register_shared");
+        let (before, after) = shared
+            .split_once("if global == GlobalKind::Window {")
+            .expect("the member is guarded");
+        assert!(before.contains("\"now\"") && !before.contains("\"timing\""));
+        assert!(after.contains("\"timing\""));
+    }
+
+    /// A mixin's members exist where the interface that includes it does.
+    #[test]
+    fn mixin_members_follow_the_including_interface() {
+        let generated = generate_idl(
+            "interface mixin Body { readonly attribute boolean bodyUsed; };\n\
+             [Exposed=(Window,Worker)] interface Response {};\n\
+             Response includes Body;\n",
+        )
+        .expect("valid IDL");
+        let shared = registration(&generated, "register_shared");
+        assert!(shared.contains("\"bodyUsed\"") && !shared.contains("if global =="));
+    }
+
+    /// A mistake in `[Exposed]` stops the build: the alternative is an
+    /// interface that silently does not exist, or exists where it should not.
+    #[test]
+    fn a_wrong_exposure_is_an_error() {
+        for (idl, expected) in [
+            (
+                "[Exposed=Wndow] interface Screen {};",
+                "unknown global `Wndow`",
+            ),
+            (
+                "[Exposed=(Window,SharedWorker)] interface Screen {};",
+                "unknown global `SharedWorker`",
+            ),
+            ("[Exposed] interface Screen {};", "names no global"),
+            (
+                "[Exposed=Window, Exposed=Worker] interface Screen {};",
+                "more than one [Exposed]",
+            ),
+            (
+                "interface Screen { [Exposed=Worker] readonly attribute double width; };",
+                "Screen.width: [Exposed] names a global the interface does not exist on",
+            ),
+            (
+                "interface EventTarget {};\n\
+                 [Exposed=(Window,Worker)] interface Performance : EventTarget {};",
+                "exists on a global its parent `EventTarget` does not",
+            ),
+            (
+                "interface Screen {};\n\
+                 [Exposed=Window] partial interface Screen { readonly attribute double width; };",
+                "partial Screen: unsupported extended attribute `[Exposed]`",
+            ),
+            (
+                "[Exposed=Window] interface mixin Body { readonly attribute boolean bodyUsed; };",
+                "mixin Body: unsupported extended attribute `[Exposed]`",
+            ),
+        ] {
+            let error = generate_idl(idl).expect_err(idl);
+            assert!(error.contains(expected), "{idl}\n  gave: {error}");
+        }
     }
 }

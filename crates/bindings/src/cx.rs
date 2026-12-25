@@ -11,6 +11,7 @@ use oxidepage_dom::{NodeData, NodeKind};
 use oxidepage_js::{HostCall, HostFn, JsObject, JsScope, JsThrow, JsValue, PropertyDef};
 
 use crate::collections::CollectionData;
+use crate::console::{ScriptError, ScriptErrorKind};
 use crate::cssdata::{RuleData, RuleListData, SheetData, StyleDeclData};
 use crate::events::{EventData, EventTargetKey};
 use crate::filedata::{BlobData, FileInput, FileReaderData};
@@ -19,12 +20,13 @@ use crate::netdata::{
     XhrRef,
 };
 use crate::state::{
-    AbortSignalData, AttrData, HostData, InterfaceEntry, IntersectionObserverData, IoEntryView,
-    JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData, ResizeObserverData,
-    RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldState,
+    AbortSignalData, AttrData, GlobalKind, HostData, InterfaceEntry, IntersectionObserverData,
+    IoEntryView, JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData,
+    ResizeObserverData, RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldState,
 };
 use crate::storage::StorageHandle;
 use crate::window_open::WindowProxyData;
+use crate::worker::{WorkerData, WorkerEntry, WorkerId};
 
 /// Glue-function signature emitted by the codegen.
 pub(crate) type NativeFn = fn(&BindCx<'_>, &HostCall) -> Result<JsValue, JsThrow>;
@@ -235,14 +237,6 @@ fn file_data(file: FileInput) -> Rc<BlobData> {
         file.name,
         file.last_modified,
     ))
-}
-
-/// Decodes a Latin-1 string (one JS code unit per byte) back into the bytes it
-/// stands for — the return half of the `blobPartBytes` bootstrap helper. A code
-/// point above U+00FF cannot occur, and is truncated rather than given a second,
-/// silently-wrong meaning.
-fn latin1_bytes(s: &str) -> Vec<u8> {
-    s.chars().map(|c| c as u32 as u8).collect()
 }
 
 impl BindCx<'_> {
@@ -780,6 +774,7 @@ impl BindCx<'_> {
                         | HostData::Xhr(_)
                         | HostData::XhrUpload(_)
                         | HostData::FileReader(_)
+                        | HostData::Worker(_)
                 )
             )
         {
@@ -794,6 +789,15 @@ impl BindCx<'_> {
 
     /// `this` as the realm's one Window/global object.
     pub(crate) fn this_window(&self, value: &JsValue) -> Result<EventTargetKey, JsThrow> {
+        self.this_global(value, "Window")
+    }
+
+    /// `this` as the global object of a worker.
+    pub(crate) fn this_worker_scope(&self, value: &JsValue) -> Result<EventTargetKey, JsThrow> {
+        self.this_global(value, "WorkerGlobalScope")
+    }
+
+    fn this_global(&self, value: &JsValue, expected: &str) -> Result<EventTargetKey, JsThrow> {
         // WebIDL's ES binding substitutes the current realm's global object for
         // a `null` or `undefined` receiver, which is what an unqualified call
         // (`matchMedia(...)`) passes. Any other foreign receiver still fails the
@@ -805,7 +809,7 @@ impl BindCx<'_> {
         if self.scope.strict_equals(value, &JsValue::Object(global)) {
             Ok(EventTargetKey::Window)
         } else {
-            Err(JsThrow::Type("receiver is not a Window".into()))
+            Err(JsThrow::Type(format!("receiver is not a {expected}")))
         }
     }
 
@@ -882,6 +886,83 @@ impl BindCx<'_> {
             HostData::Navigator(navigator) => Some(Rc::clone(navigator)),
             _ => None,
         })
+    }
+
+    pub(crate) fn this_worker_navigator(
+        &self,
+        value: &JsValue,
+    ) -> Result<Rc<NavigatorData>, JsThrow> {
+        self.slab_data(value, "WorkerNavigator", |data| match data {
+            HostData::WorkerNavigator(navigator) => Some(Rc::clone(navigator)),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn new_worker_navigator(&self) -> Result<JsValue, JsThrow> {
+        self.new_slab_object(
+            "WorkerNavigator",
+            HostData::WorkerNavigator(Rc::clone(&self.state.navigator)),
+        )
+    }
+
+    /// The `location` of a worker; a brand, like [`Self::this_location`].
+    pub(crate) fn this_worker_location(&self, value: &JsValue) -> Result<u64, JsThrow> {
+        self.slab_data(value, "WorkerLocation", |data| {
+            matches!(data, HostData::WorkerLocation).then_some(0)
+        })
+    }
+
+    pub(crate) fn new_worker_location(&self) -> Result<JsValue, JsThrow> {
+        self.new_slab_object("WorkerLocation", HostData::WorkerLocation)
+    }
+
+    pub(crate) fn this_worker(&self, value: &JsValue) -> Result<Rc<WorkerData>, JsThrow> {
+        self.slab_data(value, "Worker", |data| match data {
+            HostData::Worker(worker) => Some(Rc::clone(worker)),
+            _ => None,
+        })
+    }
+
+    /// The `Worker` object of a worker the embedder has just accepted, kept
+    /// alive until [`crate::worker::forget_worker`].
+    pub(crate) fn new_worker(&self, id: WorkerId) -> Result<JsValue, JsThrow> {
+        let data = Rc::new(WorkerData {
+            id,
+            key: std::cell::Cell::new(0),
+            object: RefCell::new(None),
+        });
+        let key = self
+            .state
+            .slab
+            .borrow_mut()
+            .insert(HostData::Worker(Rc::clone(&data)));
+        data.key.set(key);
+        let proto = self.interface_proto("Worker")?;
+        let object = JsValue::Object(
+            self.scope
+                .new_host_object(Some(&proto), TAG_SLAB, key)
+                .map_err(JsThrow::from)?,
+        );
+        *data.object.borrow_mut() = Some(self.weak_ref(&object)?);
+        self.state.workers.borrow_mut().insert(
+            id,
+            WorkerEntry {
+                data,
+                object: object.clone(),
+            },
+        );
+        Ok(object)
+    }
+
+    fn weak_ref(&self, value: &JsValue) -> Result<JsValue, JsThrow> {
+        let new_weak_ref = self.with_js(|js| js.new_weak_ref.clone())?;
+        self.call_helper(&new_weak_ref, std::slice::from_ref(value))
+    }
+
+    /// What a [`Self::weak_ref`] refers to; `undefined` once it is collected.
+    pub(crate) fn deref_weak(&self, weak: &JsValue) -> Result<JsValue, JsThrow> {
+        let deref = self.with_js(|js| js.deref_weak_ref.clone())?;
+        self.call_helper(&deref, std::slice::from_ref(weak))
     }
 
     pub(crate) fn this_screen(&self, value: &JsValue) -> Result<Rc<ScreenData>, JsThrow> {
@@ -1351,18 +1432,15 @@ impl BindCx<'_> {
     /// Reads an `ArrayBuffer` or `ArrayBufferView` argument's bytes, or `None`
     /// when the value is neither.
     ///
-    /// `JsScope` can *create* an `ArrayBuffer` but not read one, and the IDL
-    /// codegen rejects buffer types outright, so the bytes come back through
-    /// the `blobPartBytes` bootstrap helper as a Latin-1 string — one JS code
-    /// unit per byte, which is exactly recoverable and needs no new engine
-    /// surface.
+    /// The IDL codegen rejects buffer types, so the caller declares an `any`
+    /// and asks here.
     pub(crate) fn buffer_source_bytes(&self, value: &JsValue) -> Result<Option<Vec<u8>>, JsThrow> {
-        let helper = self.with_js(|js| js.blob_part_bytes.clone())?;
-        let encoded = self.call_helper(&helper, std::slice::from_ref(value))?;
-        let JsValue::String(s) = encoded else {
+        if !matches!(value, JsValue::Object(_)) {
             return Ok(None);
-        };
-        Ok(Some(latin1_bytes(&s)))
+        }
+        let helper = self.with_js(|js| js.buffer_source.clone())?;
+        let source = self.call_helper(&helper, std::slice::from_ref(value))?;
+        Ok(self.scope.buffer_bytes(&source))
     }
 
     /// Normalizes a `sequence<BlobPart>` argument into a real JS array,
@@ -1557,9 +1635,7 @@ impl BindCx<'_> {
             handle: Rc::clone(&handle),
             rules: RefCell::new(None),
         })?;
-        let new_weak_ref = self.with_js(|js| js.new_weak_ref.clone())?;
-        *handle.wrapper.borrow_mut() =
-            self.call_helper(&new_weak_ref, std::slice::from_ref(&wrapper))?;
+        *handle.wrapper.borrow_mut() = self.weak_ref(&wrapper)?;
         Ok(wrapper)
     }
 
@@ -1573,8 +1649,7 @@ impl BindCx<'_> {
             crate::cssdata::SheetRef::Constructed(handle) => {
                 let weak = handle.wrapper.borrow().clone();
                 if !weak.is_undefined() {
-                    let deref = self.with_js(|js| js.deref_weak_ref.clone())?;
-                    let live = self.call_helper(&deref, &[weak])?;
+                    let live = self.deref_weak(&weak)?;
                     if !live.is_undefined() {
                         return Ok(live);
                     }
@@ -1607,7 +1682,7 @@ impl BindCx<'_> {
 
     /// Creates a slab-backed host object wrapped in the (unnamed) collection
     /// indexing proxy — for the CSSOM `*List` interfaces.
-    fn new_indexed(&self, interface: &str, data: HostData) -> Result<JsValue, JsThrow> {
+    pub(crate) fn new_indexed(&self, interface: &str, data: HostData) -> Result<JsValue, JsThrow> {
         self.new_indexed_with_names(interface, data, false)
     }
 
@@ -2774,13 +2849,14 @@ impl BindCx<'_> {
     /// Reports a callback exception without unwinding (spec "report the
     /// exception").
     pub(crate) fn report_callback_error(&self, error: &oxidepage_js::JsError) {
+        let kind = ScriptErrorKind::Callback;
+        if self.state.global_kind() == GlobalKind::Worker {
+            crate::worker::report_worker_exception(self, kind, error);
+            return;
+        }
         self.state
             .hooks
-            .report_error(crate::console::ScriptError::from_js(
-                crate::console::ScriptErrorKind::Callback,
-                error,
-                self.state.epoch_now_ms(),
-            ));
+            .report_error(ScriptError::from_js(kind, error, self.state.epoch_now_ms()));
     }
 
     /// Reports an engine-side failure — no JS exception to structure, only a
@@ -2791,12 +2867,10 @@ impl BindCx<'_> {
     /// log entry, and telling it an exception was thrown when none was is
     /// exactly what the `kind` discriminant exists to prevent.
     pub(crate) fn report_engine_error(&self, message: String) {
-        self.state
-            .hooks
-            .report_error(crate::console::ScriptError::engine(
-                crate::console::ScriptErrorKind::Resource,
-                message,
-                self.state.epoch_now_ms(),
-            ));
+        self.state.hooks.report_error(ScriptError::engine(
+            ScriptErrorKind::Resource,
+            message,
+            self.state.epoch_now_ms(),
+        ));
     }
 }

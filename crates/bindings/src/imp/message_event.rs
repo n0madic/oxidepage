@@ -1,15 +1,18 @@
 //! `MessageEvent`: what `postMessage` delivers (ADR-0035 D4).
 //!
-//! The body rides in [`EventDetail::Serialized`], the same slot
+//! The body rides in [`EventDetail::Shared`], the same slot
 //! `PopStateEvent.state` uses and for the same reason — every world that
 //! receives the event materializes its own copy rather than one world seeing
 //! the value and the rest seeing `null`. The rest of the fields live in
 //! [`MessagePayload`].
+//!
+//! Only `postMessage` clones. An event script constructs carries the very value
+//! it was given, cloneable or not (ADR-0049).
 
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
-use crate::events::{EventData, EventDetail, MessagePayload};
+use crate::events::{EventData, EventDetail, MessagePayload, SharedValue};
 use crate::imp::event::{EventRef, parse_event_init};
 
 pub(crate) fn constructor(
@@ -30,10 +33,7 @@ pub(crate) fn constructor(
         if let Ok(value) = cx.scope.get(obj, "data")
             && !value.is_undefined()
         {
-            data.detail = match crate::imp::history::serialize_for_event(cx, &value)? {
-                Some(text) => EventDetail::Serialized(text),
-                None => EventDetail::None,
-            };
+            data.detail = EventDetail::Shared(SharedValue::constructed(cx.state.id, value));
         }
         if let Ok(value) = cx.scope.get(obj, "origin")
             && !value.is_undefined()
@@ -47,16 +47,13 @@ pub(crate) fn constructor(
         }
     }
     data.message = Some(Box::new(payload));
-    let (value, _) = cx.new_event_object("MessageEvent", data)?;
+    let (value, data) = cx.new_event_object("MessageEvent", data)?;
+    cx.own_event_value(&data);
     Ok(value)
 }
 
 pub(crate) fn data(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
-    let serialized = match &this.borrow().detail {
-        EventDetail::Serialized(text) => Some(text.clone()),
-        _ => None,
-    };
-    crate::imp::history::deserialize_state(cx, serialized.as_deref())
+    crate::events::shared_value(cx, &this)
 }
 
 pub(crate) fn origin(_cx: &BindCx<'_>, this: EventRef) -> Result<String, JsThrow> {
@@ -98,9 +95,7 @@ pub(crate) fn source(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow
 /// dispatched, and it replaces every member it has an argument for.
 ///
 /// Arguments are converted first, as WebIDL does before the method body runs,
-/// so a bad `source` throws without touching the event. `data` is stored the
-/// way the constructor stores it: serialized, so every world that receives
-/// the event gets its own copy (see the module docs).
+/// so a bad `source` throws without touching the event.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn init_message_event(
     cx: &BindCx<'_>,
@@ -124,16 +119,13 @@ pub(crate) fn init_message_event(
     } else {
         data
     };
-    let detail = match crate::imp::history::serialize_for_event(cx, &data)? {
-        Some(text) => EventDetail::Serialized(text),
-        None => EventDetail::None,
-    };
     if this.borrow().dispatching {
         return Ok(());
     }
     crate::imp::event::init_event(cx, this.clone(), event_type, bubbles, cancelable)?;
+    cx.own_event_value(&this);
     let mut ev = this.borrow_mut();
-    ev.detail = detail;
+    ev.detail = EventDetail::Shared(SharedValue::constructed(cx.state.id, data));
     ev.message = Some(Box::new(MessagePayload {
         origin,
         source,

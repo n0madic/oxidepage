@@ -106,4 +106,7 @@ pub struct LoopStats {
     pub jobs_run: u64,
     /// Jobs parked because the page was mid-navigation or mid-parse.
     pub jobs_deferred: u64,
+    /// Threads started for dedicated workers. A worker terminated in the task
+    /// that created it never gets one.
+    pub worker_threads: u64,
 }

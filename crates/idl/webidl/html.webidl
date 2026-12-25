@@ -534,10 +534,11 @@ interface Screen {
   readonly attribute unsigned long pixelDepth;
 };
 
+[Exposed=(Window,Worker)]
 interface Performance {
   readonly attribute double timeOrigin;
   double now();
-  [SameObject] readonly attribute PerformanceTiming timing;
+  [Exposed=Window, SameObject] readonly attribute PerformanceTiming timing;
 };
 
 // Legacy Navigation Timing Level 1. Values are Unix-epoch milliseconds; a
@@ -671,6 +672,7 @@ dictionary MessageEventInit : EventInit {
   DOMString lastEventId = "";
 };
 
+[Exposed=(Window,Worker)]
 interface MessageEvent : Event {
   constructor(DOMString type, optional MessageEventInit eventInitDict = {});
   readonly attribute any data;

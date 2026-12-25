@@ -107,6 +107,26 @@ impl NetEvent {
             | NetEvent::AuthRequired { id, .. } => *id,
         }
     }
+
+    /// The same event under another number: a request made on someone's behalf
+    /// is known to them by theirs.
+    #[must_use]
+    pub fn renumbered(mut self, new: RequestId) -> Self {
+        match &mut self {
+            NetEvent::Headers { id, .. }
+            | NetEvent::Chunk { id, .. }
+            | NetEvent::Done { id, .. }
+            | NetEvent::Error { id, .. }
+            | NetEvent::AuthRequired { id, .. } => *id = new,
+        }
+        self
+    }
+
+    /// Whether this is the last event of its request.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, NetEvent::Done { .. } | NetEvent::Error { .. })
+    }
 }
 
 /// The net stack a whole browser shares: one tokio runtime, one hyper
@@ -375,7 +395,7 @@ pub type NetObserver = Rc<dyn Fn(NetworkEvent, Option<oxidepage_base::FrameId>)>
 
 /// A callback handed each completed [`ResourceTiming`] and the browsing
 /// context that started the request, if one named itself (ADR-0044).
-pub type TimingSink = Rc<dyn Fn(ResourceTiming, Option<oxidepage_base::FrameId>)>;
+pub type TimingSink = Rc<dyn Fn(RequestId, ResourceTiming, Option<oxidepage_base::FrameId>)>;
 
 /// What [`NetService::open`] remembers about a request still in flight.
 #[derive(Clone, Debug, Default)]
@@ -552,7 +572,7 @@ impl NetService {
         if let Some(entry) = completed {
             let sink = self.timing_sink.borrow().clone();
             if let Some(sink) = sink {
-                sink(entry, frame);
+                sink(id, entry, frame);
             }
         }
         // Cloned out of the `RefCell` before the call: an observer that starts
@@ -1235,6 +1255,13 @@ impl NetService {
         self.engine
             .blob_urls()
             .register(url, bytes, content_type, creator)
+    }
+
+    /// The page's blob URL store: for a worker's thread, which registers its
+    /// own URLs in it, and for a loader that must read one at once.
+    #[must_use]
+    pub fn blob_urls(&self) -> Arc<crate::BlobUrlStore> {
+        Arc::clone(self.engine.blob_urls())
     }
 
     /// `URL.revokeObjectURL`.

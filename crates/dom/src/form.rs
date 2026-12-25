@@ -20,7 +20,7 @@
 //! invalidation machinery works the moment the bits are populated: every mutator
 //! here snapshots the element first, then re-derives, then hints a restyle.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use html5ever::{local_name, ns};
 use oxidepage_base::NodeId;
@@ -88,12 +88,12 @@ pub struct FormState {
 #[derive(Debug, Clone)]
 pub struct SelectedFile {
     pub name: String,
-    /// `Rc`, not `Vec`: `input.files` mints a fresh `FileList` on **every**
+    /// `Arc`, not `Vec`: `input.files` mints a fresh `FileList` on **every**
     /// property read (there is no `[SameObject]` cache, because an embedder can
     /// replace the selection at any time), and building the entry list for a
     /// form post reads them again. With an owned `Vec` a page that touched
     /// `input.files[0]` twice copied a 200 MB upload twice.
-    pub bytes: Rc<Vec<u8>>,
+    pub bytes: Arc<Vec<u8>>,
     /// The MIME type, guessed from the extension when the embedder gave none.
     pub content_type: String,
     /// Unix milliseconds, for `File.lastModified`.

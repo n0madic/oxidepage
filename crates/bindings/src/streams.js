@@ -15,7 +15,9 @@
 ((platform) => {
     "use strict";
 
-    const { AbortController, AbortSignal, addEventListener, removeEventListener } = platform;
+    const {
+        AbortController, AbortSignal, addEventListener, removeEventListener, markInterface,
+    } = platform;
 
     const PromiseCtor = Promise;
     const promiseThen = Promise.prototype.then;
@@ -162,6 +164,7 @@
     };
 
     const expose = (ctor) => {
+        markInterface(ctor); // none of these is serializable
         const proto = ctor.prototype;
         for (const name of Reflect.ownKeys(proto)) {
             if (name === "constructor") continue;

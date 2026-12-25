@@ -36,7 +36,8 @@ reusable components rather than as a monolith or as bindings over C libraries.
 - Not a general-purpose browser UI; no tabs, chrome, extensions.
 - No multi-process site isolation (single-process, multi-threaded).
 - No WebGL, WebGPU, WebRTC, media playback.
-- No service workers / web workers in v1 (`Worker` is absent, not stubbed).
+- No service workers and no shared workers (absent, not stubbed). Dedicated workers were
+  on this list and landed with ADR-0049.
 
 ### 1.3 Primary use cases
 
@@ -677,6 +678,10 @@ the rendering" → DisplayList published → rasterized (optionally off-thread) 
 - **Page thread** (one per `Page`): DOM, JS, style (rayon-parallel internally, but
   synchronous from the loop's perspective), layout, paint. The web's single-threaded
   invariant is embraced, not fought.
+- **Worker threads** (one per dedicated worker, ADR-0049): a JS runtime and an event loop of
+  their own. They share nothing with the page thread but channels of `Send` data, and the
+  page makes their network requests. The page never waits for one, except for a bounded join
+  when it closes.
 - **Net/decode pool** (shared, tokio): HTTP, image decode, font decode. Communicates with
   page threads only through task-source channels.
 - **Raster**: DisplayList is immutable + `Send`; rasterization runs wherever the embedder
@@ -905,8 +910,9 @@ this list alone as it ages:
   slice of `sandbox` are in, as are indexed and named access to a child context
   (`window[0]`, `window.frames['inner']`). Still out: joint session history (a frame's is
   replace-only), `<object>`/`<embed>`/`<frameset>`, and out-of-process frames.
-- **Workers, service workers, WASM** (under QuickJS): absent. WASM arrives with the V8
-  configuration if ever needed.
+- **Service workers, shared workers, WASM** (under QuickJS): absent. WASM arrives with the V8
+  configuration if ever needed. ~~Dedicated workers~~ — **landed** (ADR-0049), without
+  `MessageChannel`, nested workers or shared memory.
 - ~~Shadow DOM: absent in v1~~ — **landed** (ADR-0010); struck through rather than
   deleted so this section stays a legible record of what the original plan punted on.
 - **No speculative HTML parsing beyond prefetch scanning**; no `<link rel=preload>`

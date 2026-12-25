@@ -2,7 +2,10 @@
 // helper functions the Rust side keeps private references to — nothing here
 // is reachable from page script except the globals installed explicitly
 // (DOMException, queueMicrotask).
-(() => {
+//
+// `native` is what the script itself needs from Rust while it runs: see
+// `install_bootstrap`.
+((native) => {
     "use strict";
 
     // === Pristine built-in references ===
@@ -51,41 +54,12 @@
     const objectKeys = Object.keys;
     const defineProp = Object.defineProperty;
     const getOwnPropDesc = Object.getOwnPropertyDescriptor;
-    const objectToString = Object.prototype.toString;
+    const hasOwn = Object.prototype.hasOwnProperty;
+    const ArrayProto = Array.prototype;
 
-    // `postMessage`'s clone step. `JSON.stringify` alone is not it: it turns a
-    // `Map` into `{}` and a `Date` into a string, so a page would be told its
-    // value travelled when it did not. This walks first and refuses anything
-    // outside the subset, which is what makes the limit a `DataCloneError` a
-    // page can see rather than a silent flattening (ADR-0035 D4).
-    const cloneForMessage = (value) => {
-        // The **path** currently being walked, not everything visited. A set of
-        // visited objects makes any second reference to one look like a cycle,
-        // so `postMessage({x: shared, y: shared})` — an ordinary DAG that both
-        // structured clone and `JSON.stringify` handle — was refused with
-        // `DataCloneError`. Removing `v` on the way back out is what makes this
-        // a cycle check.
-        const onPath = new SetCtor();
-        const walk = (v) => {
-            if (v === null) return;
-            const t = typeof v;
-            if (t === "boolean" || t === "number" || t === "string" || t === "undefined") return;
-            if (t === "function" || t === "symbol" || t === "bigint") throw new Error(t);
-            if (onPath.has(v)) throw new Error("cyclic object value");
-            const tag = objectToString.call(v);
-            if (tag !== "[object Object]" && tag !== "[object Array]") {
-                throw new Error(tag.slice(8, -1));
-            }
-            setAdd.call(onPath, v);
-            for (const key of objectKeys(v)) walk(v[key]);
-            setDelete.call(onPath, v);
-        };
-        walk(value);
-        return jsonStringify(value);
-    };
     const SetCtor = Set;
     const setAdd = Set.prototype.add;
-    const setDelete = Set.prototype.delete;
+    const setHas = Set.prototype.has;
     const setForEach = Set.prototype.forEach;
     const mapForEach = Map.prototype.forEach;
     const DateCtor = Date;
@@ -96,7 +70,13 @@
     const ArrayBufferCtor = ArrayBuffer;
     const abSlice = ArrayBuffer.prototype.slice;
     const abIsView = ArrayBuffer.isView;
-    const DataViewCtor = DataView;
+    const abResize = ArrayBuffer.prototype.resize;
+    const abTransfer = ArrayBuffer.prototype.transfer;
+    const abByteLengthGet = getOwnPropDesc(ArrayBuffer.prototype, "byteLength").get;
+    const abMaxByteLengthGet = getOwnPropDesc(ArrayBuffer.prototype, "maxByteLength").get;
+    const abResizableGet = getOwnPropDesc(ArrayBuffer.prototype, "resizable").get;
+    const abDetachedGet = getOwnPropDesc(ArrayBuffer.prototype, "detached").get;
+    const abImmutableGet = getOwnPropDesc(ArrayBuffer.prototype, "immutable").get;
     const dvBufferGet = getOwnPropDesc(DataView.prototype, "buffer").get;
     const dvByteOffsetGet = getOwnPropDesc(DataView.prototype, "byteOffset").get;
     const dvByteLengthGet = getOwnPropDesc(DataView.prototype, "byteLength").get;
@@ -104,22 +84,24 @@
     const taBufferGet = getOwnPropDesc(typedArrayProto, "buffer").get;
     const taByteOffsetGet = getOwnPropDesc(typedArrayProto, "byteOffset").get;
     const taLengthGet = getOwnPropDesc(typedArrayProto, "length").get;
-    const typedArrayCtorByProto = new Map();
+    const taKeys = typedArrayProto.keys;
+    const taSet = typedArrayProto.set;
+    const viewCtors = { __proto__: null };
     for (const Ctor of [
-        Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
-        Int32Array, Uint32Array, Float32Array, Float64Array,
-        typeof BigInt64Array === "function" ? BigInt64Array : undefined,
-        typeof BigUint64Array === "function" ? BigUint64Array : undefined,
+        DataView, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array,
+        Uint32Array, BigInt64Array, BigUint64Array, Float16Array, Float32Array, Float64Array,
     ]) {
-        if (typeof Ctor === "function") mapSet.call(typedArrayCtorByProto, Ctor.prototype, Ctor);
+        viewCtors[Ctor.name] = Ctor;
     }
-    const BooleanCtor = Boolean;
     const NumberCtor = Number;
+    const BigIntCtor = BigInt;
     const StringCtor = String;
     const boolValueOf = Boolean.prototype.valueOf;
     const numValueOf = Number.prototype.valueOf;
     const strValueOf = String.prototype.valueOf;
+    const bigintValueOf = BigInt.prototype.valueOf;
     const ErrorCtor = Error;
+    const errorStackGet = getOwnPropDesc(Error.prototype, "stack").get;
     const errorCtorByName = {
         Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError,
     };
@@ -135,8 +117,10 @@
         QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24,
         DataCloneError: 25,
     };
+    let isDomException;
     class DOMException extends Error {
         #name;
+        static { isDomException = (value) => #name in value; }
         constructor(message = "", name = "Error") {
             super(String(message));
             this.#name = String(name);
@@ -542,158 +526,57 @@
 
     const makeDomException = (name, message) => new DOMException(message, name);
 
-    // === structuredClone (HTML "structured clone") ===
-    // A recursive clone with a memo Map that both breaks cycles and preserves
-    // shared identity (two views over one ArrayBuffer stay shared; the same
-    // nested object referenced twice clones once). Objects whose prototype is
-    // neither a recognized built-in nor `%Object.prototype%`/null — host/slab
-    // objects (DOM nodes, etc.) and functions/symbols — raise DataCloneError.
-    const cloneError = () =>
-        new DOMException("The object could not be cloned.", "DataCloneError");
-    const structuredCloneInner = (value, memo) => {
-        if (value === null) return null;
-        const t = typeof value;
-        if (t === "undefined" || t === "boolean" || t === "number"
-            || t === "string" || t === "bigint") {
-            return value;
-        }
-        if (t === "symbol" || t === "function") throw cloneError();
-
-        const seen = mapGet.call(memo, value);
-        if (seen !== undefined) return seen;
-        const proto = getPrototypeOf(value);
-
-        if (arrayIsArray(value)) {
-            const out = [];
-            mapSet.call(memo, value, out);
-            const len = value.length;
-            for (let i = 0; i < len; i++) {
-                if (i in value) out[i] = structuredCloneInner(value[i], memo);
-            }
-            // Own enumerable non-index string keys are cloned too (`a.foo`).
-            for (const key of objectKeys(value)) {
-                if (!(key in out)) out[key] = structuredCloneInner(value[key], memo);
-            }
-            return out;
-        }
-        // Built-ins are matched by `instanceof` (captured pristine constructors)
-        // so subclass instances clone via their base class, as the spec's
-        // internal-slot cloning does — matching the Array/Error handling here.
-        if (value instanceof MapCtor) {
-            const out = new MapCtor();
-            mapSet.call(memo, value, out);
-            mapForEach.call(value, (v, k) => {
-                mapSet.call(out, structuredCloneInner(k, memo), structuredCloneInner(v, memo));
+    // === Structured clone ===
+    // The walk itself is `clone.js`, parsed the first time a realm clones
+    // anything: most never do, and an `<iframe>` pays for every byte of this
+    // file again (ADR-0049). It gets the built-ins captured above, not the ones
+    // the page may have replaced by then.
+    //
+    // `scriptedInterfaces`: prototypes of the interfaces written in JavaScript.
+    // To the engine their instances are ordinary objects; to a page they are
+    // platform objects, which cannot be cloned.
+    const scriptedInterfaces = new SetCtor();
+    const markInterface = (ctor) => { setAdd.call(scriptedInterfaces, ctor.prototype); };
+    let loadedCloner = null;
+    const cloner = () => {
+        if (loadedCloner === null) {
+            loadedCloner = native.loadCloner()({
+                native, global: globalThis, scriptedInterfaces, viewCtors, errorCtorByName, isDomException, DOMException,
+                MapCtor, mapGet, mapSet, mapHas, mapForEach, SetCtor, setAdd, setHas, setForEach,
+                ObjectCtor, ObjectProto, ArrayProto, getPrototypeOf, objectKeys, defineProp,
+                getOwnPropDesc, hasOwn, arrayIsArray, arrayFrom, jsonStringify, jsonParse,
+                DateCtor, dateGetTime, RegExpCtor, reSourceGet, reFlagsGet, ErrorCtor, errorStackGet,
+                NumberCtor, BigIntCtor, StringCtor, boolValueOf, numValueOf, strValueOf, bigintValueOf,
+                ArrayBufferCtor, abSlice, abResize, abTransfer, abByteLengthGet, abMaxByteLengthGet,
+                abResizableGet, abDetachedGet, abImmutableGet, dvBufferGet, dvByteOffsetGet, dvByteLengthGet,
+                Uint8ArrayCtor, taBufferGet, taByteOffsetGet, taLengthGet, taKeys, taSet,
             });
-            return out;
         }
-        if (value instanceof SetCtor) {
-            const out = new SetCtor();
-            mapSet.call(memo, value, out);
-            setForEach.call(value, (v) => { setAdd.call(out, structuredCloneInner(v, memo)); });
-            return out;
-        }
-        if (value instanceof DateCtor) {
-            const out = new DateCtor(dateGetTime.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof RegExpCtor) {
-            const out = new RegExpCtor(reSourceGet.call(value), reFlagsGet.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof ArrayBufferCtor) {
-            const out = abSlice.call(value, 0);
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof DataViewCtor) {
-            const clonedBuf = structuredCloneInner(dvBufferGet.call(value), memo);
-            const out = new DataViewCtor(
-                clonedBuf, dvByteOffsetGet.call(value), dvByteLengthGet.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (abIsView(value)) {
-            // A typed array (DataView already handled). Resolve its base
-            // constructor by walking the prototype chain, so subclasses clone as
-            // the base type.
-            let p = proto;
-            let TaCtor;
-            while (p !== null && TaCtor === undefined) {
-                TaCtor = mapGet.call(typedArrayCtorByProto, p);
-                p = getPrototypeOf(p);
-            }
-            if (TaCtor !== undefined) {
-                const clonedBuf = structuredCloneInner(taBufferGet.call(value), memo);
-                const out = new TaCtor(
-                    clonedBuf, taByteOffsetGet.call(value), taLengthGet.call(value));
-                mapSet.call(memo, value, out);
-                return out;
-            }
-        }
-        if (value instanceof BooleanCtor) {
-            const out = ObjectCtor(boolValueOf.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof NumberCtor) {
-            const out = ObjectCtor(numValueOf.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof StringCtor) {
-            const out = ObjectCtor(strValueOf.call(value));
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof DOMException) {
-            const out = new DOMException(value.message, value.name);
-            mapSet.call(memo, value, out);
-            return out;
-        }
-        if (value instanceof ErrorCtor) {
-            const name = value.name;
-            const Ctor = errorCtorByName[name] || ErrorCtor;
-            const out = new Ctor(String(value.message));
-            mapSet.call(memo, value, out);
-            if (value.stack !== undefined) {
-                try { out.stack = value.stack; } catch (e) { /* read-only stack */ }
-            }
-            if ("cause" in value) out.cause = structuredCloneInner(value.cause, memo);
-            if (!(name in errorCtorByName)) {
-                defineProp(out, "name", {
-                    value: name, writable: true, enumerable: false, configurable: true,
-                });
-            }
-            return out;
-        }
-        // Plain object (own enumerable string-keyed properties only). Any other
-        // exotic prototype is an object we cannot structurally clone.
-        if (proto === ObjectProto || proto === null) {
-            const out = proto === null ? objectCreate(null) : {};
-            mapSet.call(memo, value, out);
-            for (const key of objectKeys(value)) {
-                out[key] = structuredCloneInner(value[key], memo);
-            }
-            return out;
-        }
-        throw cloneError();
+        return loadedCloner;
     };
-    const structuredClone = function structuredClone(value, options) {
-        if (options !== null && options !== undefined) {
-            const transfer = options.transfer;
-            if (transfer !== null && transfer !== undefined) {
-                // Transfer would detach the originals — unsupported, so a
-                // non-empty list is a DataCloneError rather than a silent no-op.
-                const len = transfer.length;
-                if (typeof len === "number" && len > 0) throw cloneError();
-            }
+    const serialize = (value, transfer) => cloner().serialize(value, transfer);
+    const detach = (given) => cloner().detach(given);
+    const deserialize = (text, buffers, hosts) => cloner().deserialize(text, buffers, hosts);
+    // `postMessage(message, transfer)` and `postMessage(message, { transfer })`
+    // are two overloads; WebIDL picks the list for whatever is iterable.
+    const transferOf = (list) => {
+        if (list === undefined || list === null) return undefined;
+        if (typeof list !== "object" && typeof list !== "function") {
+            throw new TypeError("postMessage: the second argument is neither a sequence nor an object");
         }
-        return structuredCloneInner(value, new MapCtor());
+        const iterator = list[Symbol.iterator];
+        return iterator === undefined || iterator === null ? list.transfer : list;
     };
-    globalThis.structuredClone = structuredClone;
+    globalThis.structuredClone = function structuredClone(value, options = undefined) {
+        if (arguments.length === 0) {
+            throw new TypeError("structuredClone: 1 argument required, but only 0 present");
+        }
+        if (options === undefined || options === null) return cloner().cloneLocally(value, undefined);
+        if (typeof options !== "object" && typeof options !== "function") {
+            throw new TypeError("structuredClone: options is not an object");
+        }
+        return cloner().cloneLocally(value, options.transfer);
+    };
 
     // Deferred-promise construction: fetch/XHR completions (delivered from
     // Rust) call the captured resolve/reject.
@@ -737,28 +620,20 @@
         return arrayFrom(parts);
     };
 
-    // An `ArrayBuffer`/`ArrayBufferView` part's bytes as a Latin-1 string (one
-    // code unit per byte), or `null` for anything else. `JsScope` can create an
-    // ArrayBuffer but not read one, and a Latin-1 string round-trips exactly —
-    // Rust maps each code point straight back to a byte.
-    //
-    // Chunked, because `apply` with a hundred thousand arguments overflows the
-    // engine's argument stack.
-    const blobPartBytes = (part) => {
-        let view;
-        if (part instanceof ArrayBuffer) {
-            view = new Uint8Array(part);
-        } else if (ArrayBuffer.isView(part)) {
-            view = new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
-        } else {
-            return null;
+    // `JsScope::buffer_bytes` reads an `ArrayBuffer` or a typed array; a
+    // `DataView` goes to it as the typed array over the same bytes. WebIDL's
+    // `BufferSource` has no room for shared memory, and a view of some is not
+    // an object to be turned into text either.
+    const bufferSource = (value) => {
+        if (!abIsView(value)) return value;
+        const isDataView = value instanceof viewCtors.DataView;
+        const buffer = (isDataView ? dvBufferGet : taBufferGet).call(value);
+        // Throws for any other kind of buffer, and only for that.
+        try { abByteLengthGet.call(buffer); } catch (e) {
+            throw new TypeError("A view of a SharedArrayBuffer cannot be used here");
         }
-        const fromCharCode = String.fromCharCode;
-        let out = "";
-        for (let i = 0; i < view.length; i += 8192) {
-            out += fromCharCode.apply(null, view.subarray(i, i + 8192));
-        }
-        return out;
+        if (!isDataView) return value;
+        return new Uint8ArrayCtor(buffer, dvByteOffsetGet.call(value), dvByteLengthGet.call(value));
     };
 
     // Runs a custom-element constructor as an upgrade: `Reflect.construct(C,
@@ -780,7 +655,28 @@
     let nextPerformanceNotification = () => null;
     const performanceNotification = (first) => nextPerformanceNotification(first);
 
-    const installLateGlobals = (installStreams) => {
+    // `isWindow` is false for a worker's global object, which gets the shared
+    // part only: what `[Exposed=Window]` is for the interfaces the IDL installs.
+    const installLateGlobals = (installStreams, isWindow) => {
+        // WebIDL puts the members of a `[Global]` interface on the global object
+        // itself. `name` is `[Replaceable]` besides: assigning it, or declaring
+        // a variable of that name, makes it an ordinary property.
+        if (!isWindow) {
+            const scope = globalThis.DedicatedWorkerGlobalScope.prototype;
+            for (const key of Object.keys(scope)) {
+                const member = Object.getOwnPropertyDescriptor(scope, key);
+                if (key === "name") {
+                    member.set = (value) => {
+                        reflectDefineProperty(globalThis, key, {
+                            value, writable: true, enumerable: true, configurable: true,
+                        });
+                    };
+                }
+                reflectDefineProperty(globalThis, key, member);
+                delete scope[key];
+            }
+        }
+
         // `AbortSignal.abort()` / `AbortSignal.timeout()` are static factories
         // (the codegen emits no static operations). Both build a controller and
         // return its signal; the default abort reason (AbortError) is supplied
@@ -860,6 +756,7 @@
             const ENTRY_FIELDS = ["name", "entryType", "startTime", "duration"];
 
             const PerformanceEntry = function PerformanceEntry() { illegal(); };
+            markInterface(PerformanceEntry);
             getters(PerformanceEntry, ENTRY_FIELDS, "PerformanceEntry");
             reflectDefineProperty(globalThis, "PerformanceEntry", {
                 value: PerformanceEntry, writable: true, enumerable: false, configurable: true,
@@ -889,7 +786,9 @@
             };
 
             // PerformanceTiming attribute names, which a mark may not take and
-            // a measure may reference.
+            // a measure may reference — in a document. A worker has no
+            // `performance.timing`: there the names are ordinary mark names,
+            // and referring to one that was never marked is a TypeError.
             const timingAttrs = {
                 navigationStart: 1, unloadEventStart: 1, unloadEventEnd: 1,
                 redirectStart: 1, redirectEnd: 1, fetchStart: 1,
@@ -900,7 +799,7 @@
                 domComplete: 1, loadEventStart: 1, loadEventEnd: 1,
             };
             const cloneDetail = (detail) =>
-                detail === undefined || detail === null ? null : structuredCloneInner(detail, new MapCtor());
+                detail === undefined || detail === null ? null : cloner().cloneLocally(detail, undefined);
 
             const PerformanceMark = subclass("PerformanceMark", function PerformanceMark(markName, markOptions) {
                 if (constructing) return;
@@ -911,7 +810,7 @@
                     throw new TypeError("Failed to construct 'PerformanceMark': 1 argument required");
                 }
                 const name = String(markName);
-                if (timingAttrs[name] === 1) {
+                if (isWindow && timingAttrs[name] === 1) {
                     throw new DOMException(
                         "'" + name + "' is part of the PerformanceTiming interface, and cannot be used as a mark name.",
                         "SyntaxError");
@@ -998,7 +897,9 @@
             // must be reset per document — before anything reads or adds to
             // them. The epoch changes with every document.
             let lastEpoch = nativeDocumentEpoch();
-            let lastNav = performance.timing.navigationStart;
+            const navigationStart = () =>
+                (isWindow ? performance.timing.navigationStart : performance.timeOrigin);
+            let lastNav = navigationStart();
             const maybeReset = () => {
                 const epoch = nativeDocumentEpoch();
                 if (epoch !== lastEpoch) {
@@ -1008,7 +909,7 @@
                     observers = [];
                     dropped = { mark: 0, measure: 0, resource: 0 };
                     lastEpoch = epoch;
-                    lastNav = performance.timing.navigationStart;
+                    lastNav = navigationStart();
                 }
             };
             // Hands a new entry to every observer of its type. Delivery is a
@@ -1053,13 +954,18 @@
                 return chronological(userEntries.concat(resources));
             };
 
-            // Resolves a string mark reference to a timestamp: a recorded mark,
-            // a non-zero PerformanceTiming attribute, else a SyntaxError.
+            // Resolves a string mark reference to a timestamp: a non-zero
+            // PerformanceTiming attribute, a recorded mark, else a SyntaxError.
+            // The attribute goes first: no mark on a page can have its name, and
+            // a worker's mark that does is still not what the name refers to.
             const resolveMark = (ref) => {
                 const name = String(ref);
-                const m = mapGet.call(marksByName, name);
-                if (m !== undefined) return m.startTime;
                 if (timingAttrs[name] === 1) {
+                    if (!isWindow) {
+                        throw new TypeError(
+                            "Failed to execute 'measure' on 'Performance': '" + name
+                            + "' is part of the PerformanceTiming interface, which a worker does not have.");
+                    }
                     const v = performance.timing[name];
                     if (v === 0) {
                         throw new DOMException(
@@ -1068,6 +974,8 @@
                     }
                     return v - performance.timeOrigin;
                 }
+                const m = mapGet.call(marksByName, name);
+                if (m !== undefined) return m.startTime;
                 throw new DOMException(
                     "Failed to execute 'measure' on 'Performance': The mark '"
                     + name + "' does not exist.", "SyntaxError");
@@ -1214,6 +1122,7 @@
                 }
             }
             interfaceOf(PerformanceObserverEntryList);
+            markInterface(PerformanceObserverEntryList);
 
             // `observe({ entryTypes })` and `observe({ type })` are two modes an
             // observer may not mix. `types` is the union of what it asked for.
@@ -1303,6 +1212,7 @@
                 }
             }
             interfaceOf(PerformanceObserver);
+            markInterface(PerformanceObserver);
             defineProp(PerformanceObserver, "supportedEntryTypes", {
                 get: { supportedEntryTypes() { return OBSERVABLE; } }.supportedEntryTypes,
                 enumerable: true, configurable: true,
@@ -1361,7 +1271,7 @@
         // draws from the OS CSPRNG. `crypto.subtle` is not implemented (v1).
         if (typeof nativeRandomBytes === "function" && globalThis.crypto === undefined) {
             const getRandomValues = function getRandomValues(view) {
-                if (!abIsView(view) || view instanceof DataViewCtor
+                if (!abIsView(view) || view instanceof DataView
                     || view instanceof Float32Array || view instanceof Float64Array) {
                     throw new DOMException(
                         "Failed to execute 'getRandomValues' on 'Crypto': The provided "
@@ -1531,6 +1441,7 @@
             reflectDefineProperty(TextEncoder.prototype, Symbol.toStringTag,
                 { value: "TextEncoder", writable: false, enumerable: false, configurable: true });
             defGlobal("TextEncoder", TextEncoder);
+            markInterface(TextEncoder);
         }
         if (globalThis.TextDecoder === undefined) {
             const toBytes = (input) => {
@@ -1588,11 +1499,12 @@
             reflectDefineProperty(TextDecoder.prototype, Symbol.toStringTag,
                 { value: "TextDecoder", writable: false, enumerable: false, configurable: true });
             defGlobal("TextDecoder", TextDecoder);
+            markInterface(TextDecoder);
         }
 
         // === requestIdleCallback / cancelIdleCallback ===
         // Shim over `setTimeout`; the deadline reports a fixed 50 ms budget.
-        if (globalThis.requestIdleCallback === undefined) {
+        if (isWindow && globalThis.requestIdleCallback === undefined) {
             const idleTimers = new MapCtor();
             let idleHandle = 0;
             defGlobal("requestIdleCallback", function requestIdleCallback(callback, options) {
@@ -1640,7 +1552,7 @@
         // prototype chain wins over a stored key of the same name:
         // `localStorage.length` is the item count even after
         // `setItem("length", …)`.
-        wrapStorageGlobals();
+        if (isWindow) wrapStorageGlobals();
 
         // === StorageEvent ===
         // Constructible by script (VueUse mints one on every `useStorage` write)
@@ -1649,7 +1561,7 @@
         // this constructor and dispatches it at the window (ADR-0027 D13). Still
         // a bootstrap class rather than a generated interface because it carries
         // no host state — it is an `Event` subclass with five readonly fields.
-        if (globalThis.StorageEvent === undefined && typeof globalThis.Event === "function") {
+        if (isWindow && globalThis.StorageEvent === undefined && typeof globalThis.Event === "function") {
             const orNull = (v) => v === undefined || v === null ? null : StringCtor(v);
             class StorageEvent extends globalThis.Event {
                 #key; #oldValue; #newValue; #url; #storageArea;
@@ -1885,6 +1797,7 @@
                 reflectDefineProperty(Ctor.prototype, Symbol.toStringTag,
                     { value: tag, writable: false, enumerable: false, configurable: true });
                 defGlobal(tag, Ctor);
+                markInterface(Ctor);
             }
 
             const docProto = globalThis.Document.prototype;
@@ -1904,7 +1817,7 @@
 
         // === Streams, and `Response.body` over them (ADR-0048) ===
         const { oneChunkStream } = installStreams({
-            AbortController, AbortSignal,
+            AbortController, AbortSignal, markInterface,
             addEventListener: globalThis.EventTarget.prototype.addEventListener,
             removeEventListener: globalThis.EventTarget.prototype.removeEventListener,
         });
@@ -2055,13 +1968,13 @@
     return {
         newWrapperMap, cacheGet, cacheSet, newWeakRef, derefWeakRef,
         collectionProxy, installIterable, installValueIterator, adoptedSheetsProxy,
-        setToStringTag, setUnscopables, makeDomException, structuredClone,
-        jsonStringify, jsonParse, cloneForMessage,
+        setToStringTag, setUnscopables, makeDomException,
+        jsonParse, serialize, detach, deserialize, transferOf,
         makePromise, resolvedPromise, recordPairs, installParamsIterable,
         freeze, initStyleProps, styleProxy, datasetProxy, deleteProperty,
-        blobParts, blobPartBytes,
+        blobParts, bufferSource,
         ceConstruct, installLateGlobals, enqueueMicrotask, newStorageEvent,
         setStorageKeys, performanceNotification,
         objectPrototype: Object.prototype,
     };
-})()
+})

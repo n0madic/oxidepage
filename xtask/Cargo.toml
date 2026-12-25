@@ -22,6 +22,7 @@ oxidepage-js = { workspace = true }
 # The WPT `url/` runner serves vendored files over loopback so those tests
 # load and run over the real network stack.
 tokio = { workspace = true, features = ["rt", "net", "io-util", "macros"] }
+url = { workspace = true }
 
 [lints]
 workspace = true
