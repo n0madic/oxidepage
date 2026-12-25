@@ -41,6 +41,7 @@ pub(crate) fn constructor(
         name: options.name,
         credentials: options.credentials,
         initiator: cx.state.frame.initiator(),
+        is_secure_context: cx.state.is_secure_context(),
     });
     cx.new_worker(id).inspect_err(|_| host.terminate(id))
 }

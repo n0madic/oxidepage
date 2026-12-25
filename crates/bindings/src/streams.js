@@ -1218,5 +1218,7 @@
         return stream.object;
     };
 
-    return { oneChunkStream };
+    const isReadableStream = (object) => brands.ReadableStream(object) !== undefined;
+
+    return { oneChunkStream, isReadableStream };
 })

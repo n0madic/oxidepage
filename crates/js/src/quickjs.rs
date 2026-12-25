@@ -15,7 +15,7 @@
 //!   alive forever.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use rquickjs::class::{JsClass, Readable, Trace, Tracer};
@@ -68,6 +68,9 @@ struct RealmInner {
     context: Context,
     rt: Runtime,
     fin: FinalizedQueue,
+    /// The engine's class id for host objects, once this realm has made one
+    /// (`0`, which names no class, until then). See `as_host_object`.
+    host_class: Cell<u32>,
 }
 
 /// A QuickJS realm.
@@ -95,6 +98,7 @@ impl QuickJsRealm {
                 context,
                 rt,
                 fin: Rc::new(RefCell::new(Vec::new())),
+                host_class: Cell::new(0),
             }),
         })
     }
@@ -257,6 +261,13 @@ pub struct QuickScope<'js> {
     inner: Rc<RealmInner>,
 }
 
+/// The engine's class id of `value`, or `0` for anything but an object.
+#[allow(unsafe_code)]
+fn raw_class_id(value: &Value<'_>) -> u32 {
+    // SAFETY: reads one field of a live value and runs no script.
+    unsafe { qjs::JS_GetClassID(value.as_raw()) }
+}
+
 /// Converts a JS string to Rust, replacing every unpaired surrogate with
 /// U+FFFD (the WHATWG "convert to a scalar value string" operation). QuickJS
 /// keeps lone surrogates internally, so a direct UTF-8 conversion fails on
@@ -351,7 +362,15 @@ impl<'js> QuickScope<'js> {
     /// promise job in [`Self::pump_jobs`], say) and surfaces as a stack-less
     /// "RustClass object expected" blamed on unrelated script. So the check
     /// must swallow what it itself raised.
+    ///
+    /// And so almost every miss is answered before the check, from the class
+    /// id, which throws nothing. That is not only cheaper: making an error
+    /// takes a backtrace, and taking a backtrace calls the page's own
+    /// `Error.prepareStackTrace` when it has set one.
     fn as_host_object(&self, object: &Object<'js>) -> Option<(u32, u64)> {
+        if raw_class_id(object.as_value()) != self.inner.host_class.get() {
+            return None;
+        }
         // Anything already pending is not ours to drop, and QuickJS would let
         // the check's throw overwrite it, so park it across the check.
         let parked = self.ctx.has_exception().then(|| self.ctx.catch());
@@ -664,13 +683,8 @@ impl<'js> JsScope for QuickScope<'js> {
         }
     }
 
-    #[allow(unsafe_code)]
     fn class_id(&self, value: &JsValue) -> u32 {
-        let Ok(value) = self.export(value) else {
-            return 0;
-        };
-        // SAFETY: reads one field of a live value and runs no script.
-        unsafe { qjs::JS_GetClassID(value.as_raw()) }
+        self.export(value).map_or(0, |value| raw_class_id(&value))
     }
 
     fn new_function(&self, name: &str, length: u32, f: HostFn) -> Result<JsObject, JsError> {
@@ -720,6 +734,7 @@ impl<'js> JsScope for QuickScope<'js> {
             None => rquickjs::Class::instance(self.ctx.clone(), payload),
         }
         .map_err(|e| self.error_from(e))?;
+        self.inner.host_class.set(raw_class_id(instance.as_value()));
         Ok(self.import_obj(instance.into_inner()))
     }
 

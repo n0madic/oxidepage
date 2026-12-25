@@ -261,6 +261,25 @@ pub(crate) fn set_request_header(
     Ok(())
 }
 
+/// A `Document` as a request body: its markup. Only `send()` takes one;
+/// `fetch()` turns it into text as it does any other object.
+fn document_body(cx: &BindCx<'_>, document: NodeId) -> crate::imp::body::Body {
+    use oxidepage_dom::serialize;
+
+    let dom = cx.state.dom.borrow();
+    let (markup, content_type) = if dom.is_html_document(document) {
+        let markup = serialize::inner_html(&dom, document);
+        (markup, "text/html;charset=UTF-8")
+    } else {
+        let markup = serialize::xml_serialize(&dom, document);
+        (markup, "application/xml;charset=UTF-8")
+    };
+    crate::imp::body::Body {
+        bytes: markup.into_bytes(),
+        content_type: Some(content_type.to_owned()),
+    }
+}
+
 pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), JsThrow> {
     {
         let x = this.borrow();
@@ -286,7 +305,11 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
     } else {
         body
     };
-    let body_bytes = match crate::imp::body::extract(cx, &body_value)? {
+    let extracted = match cx.this_document(&body_value) {
+        Ok(document) => Some(document_body(cx, document)),
+        Err(_) => crate::imp::body::extract(cx, &body_value)?,
+    };
+    let body_bytes = match extracted {
         None => None,
         Some(extracted) => {
             // The body's default `Content-Type` applies only if the author did
@@ -320,6 +343,7 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
     let request = NetRequest {
         // Script-initiated: no driver override.
         header_overrides: None,
+        blob: None,
         method,
         url,
         headers,

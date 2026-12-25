@@ -46,13 +46,18 @@ pub(crate) fn constructor(
         }
         _ => (200, String::new(), Vec::new()),
     };
-    let body_bytes = match &body {
-        JsValue::Undefined | JsValue::Null => Vec::new(),
-        other => cx
-            .scope
-            .coerce_string(other)
-            .map_err(JsThrow::from)?
-            .into_bytes(),
+    let mut headers = HeadersData::from_pairs(&header_pairs);
+    let body = match crate::imp::body::extract(cx, &body)? {
+        None => Vec::new(),
+        Some(extracted) => {
+            // As on a request, the body's own type loses to one the caller set.
+            if let Some(content_type) = extracted.content_type
+                && headers.get("content-type").is_none()
+            {
+                headers.append("content-type", &content_type)?;
+            }
+            extracted.bytes
+        }
     };
     let data = ResponseData {
         status,
@@ -60,8 +65,8 @@ pub(crate) fn constructor(
         url: String::new(),
         redirected: false,
         resp_type: "default".to_owned(),
-        headers: Rc::new(RefCell::new(HeadersData::from_pairs(&header_pairs))),
-        body: body_bytes,
+        headers: Rc::new(RefCell::new(headers)),
+        body,
         body_used: Cell::new(false),
     };
     cx.new_net_object("Response", HostData::Response(Rc::new(data)))

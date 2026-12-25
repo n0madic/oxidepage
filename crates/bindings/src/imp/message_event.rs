@@ -84,7 +84,6 @@ pub(crate) fn last_event_id(_cx: &BindCx<'_>, this: EventRef) -> Result<String, 
 pub(crate) fn source(cx: &BindCx<'_>, this: EventRef) -> Result<JsValue, JsThrow> {
     let source = this.borrow().message.as_ref().and_then(|m| m.source);
     match source {
-        Some(frame) if frame == cx.state.frame.frame() => cx.global_value(),
         Some(frame) if cx.frame_state(frame).is_some() => cx.new_frame_proxy(frame),
         _ => Ok(JsValue::Null),
     }

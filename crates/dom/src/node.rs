@@ -457,6 +457,9 @@ pub struct ElementData {
     /// records it because `iframe.contentDocument` is a plain DOM question and
     /// `bindings` cannot see the frame table.
     pub(crate) content_document: Option<NodeId>,
+    /// HTML's `[[CryptographicNonce]]`, once it is something other than the
+    /// `nonce` attribute's value. See [`DomTree::nonce`](crate::DomTree::nonce).
+    pub(crate) nonce: Option<Box<str>>,
     /// Set by the parser for `annotation-xml` HTML integration points.
     pub(crate) mathml_annotation_xml_integration_point: bool,
     /// HTML `<script>` "already started" flag (parser bookkeeping).
@@ -489,6 +492,7 @@ impl ElementData {
             template_contents: None,
             shadow_root: None,
             content_document: None,
+            nonce: None,
             mathml_annotation_xml_integration_point: false,
             script_already_started: false,
             script_force_async: false,

@@ -221,6 +221,11 @@ this realm may not reach, rather than throwing — that is what browsers do, and
 one predicate (`same_origin_frame`) decides it for every member, so the sandbox
 rule below lands there too rather than being re-derived per member.
 
+**Amended (2026-12-25, ADR-0050).** Of the members named above, `parent`, `top`,
+`frames`, `length`, `name` and `blur` were not installed until ADR-0050, which
+also made another origin's window throw a `SecurityError` for everything it does
+not show.
+
 **The alternative is a real fork in the road, and it is closed.** Making
 `contentWindow` the child's actual global means the two realms share a
 `Runtime`, because `Persistent::restore` compares runtime pointers and would

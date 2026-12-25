@@ -160,6 +160,68 @@ pub(crate) fn set_translate(cx: &BindCx<'_>, this: NodeId, value: bool) -> Resul
     Ok(())
 }
 
+/// `draggable`: what the attribute says, or the element's default: images and
+/// links are draggable.
+pub(crate) fn draggable(cx: &BindCx<'_>, this: NodeId) -> Result<bool, JsThrow> {
+    let dom = cx.state.dom.borrow();
+    let Some(el) = dom.node(this).as_element() else {
+        return Ok(false);
+    };
+    let attr = |name: &str| el.attr(&oxidepage_dom::node::attr_name(LocalName::from(name)));
+    match attr("draggable") {
+        Some(value) if value.eq_ignore_ascii_case("true") => Ok(true),
+        Some(value) if value.eq_ignore_ascii_case("false") => Ok(false),
+        _ => Ok(match &**el.local_name() {
+            "img" => true,
+            "a" => attr("href").is_some(),
+            _ => false,
+        }),
+    }
+}
+
+pub(crate) fn set_draggable(cx: &BindCx<'_>, this: NodeId, value: bool) -> Result<(), JsThrow> {
+    crate::imp::reflect::set_string(cx, this, "draggable", value.to_string());
+    Ok(())
+}
+
+/// `spellcheck`: what the nearest attribute on the element or an ancestor says,
+/// or that the text is to be checked. Nothing checks it here; the attribute is
+/// the author's wish either way.
+pub(crate) fn spellcheck(cx: &BindCx<'_>, this: NodeId) -> Result<bool, JsThrow> {
+    let dom = cx.state.dom.borrow();
+    let name = oxidepage_dom::node::attr_name(LocalName::from("spellcheck"));
+    let mut current = Some(this);
+    while let Some(id) = current {
+        let Some(node) = dom.get(id) else { break };
+        if let Some(value) = node.as_element().and_then(|el| el.attr(&name)) {
+            if value.eq_ignore_ascii_case("false") {
+                return Ok(false);
+            }
+            if value.is_empty() || value.eq_ignore_ascii_case("true") {
+                return Ok(true);
+            }
+        }
+        current = node.parent();
+    }
+    Ok(true)
+}
+
+pub(crate) fn set_spellcheck(cx: &BindCx<'_>, this: NodeId, value: bool) -> Result<(), JsThrow> {
+    crate::imp::reflect::set_string(cx, this, "spellcheck", value.to_string());
+    Ok(())
+}
+
+/// `nonce`: the element's own copy, which the content attribute sets and the
+/// property changes without touching the attribute.
+pub(crate) fn nonce(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
+    Ok(cx.state.dom.borrow().nonce(this))
+}
+
+pub(crate) fn set_nonce(cx: &BindCx<'_>, this: NodeId, value: String) -> Result<(), JsThrow> {
+    cx.state.dom.borrow_mut().set_nonce(this, &value);
+    Ok(())
+}
+
 /// `hidden`: `"until-found"` when the attribute is in that state, otherwise
 /// whether the attribute is present.
 pub(crate) fn hidden(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {

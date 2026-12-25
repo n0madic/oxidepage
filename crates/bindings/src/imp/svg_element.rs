@@ -1,11 +1,11 @@
-//! `SVGElement` implementation. Its only member is `dataset` — the
-//! `HTMLOrSVGElement` mixin's `DOMStringMap`, backed exactly like
-//! [`crate::imp::html_element::dataset`].
+//! `SVGElement` implementation: `dataset` and `nonce`, the `HTMLOrSVGElement`
+//! mixin's, backed exactly like [`crate::imp::html_element`]'s.
 
 use oxidepage_base::NodeId;
 use oxidepage_js::{JsThrow, JsValue};
 
 use crate::cx::BindCx;
+pub(crate) use crate::imp::html_element::{nonce, set_nonce};
 
 /// `svgElement.dataset` — the live `DOMStringMap` over the element's `data-*`
 /// attributes. `[SameObject]`, so repeated reads return one cached Proxy.

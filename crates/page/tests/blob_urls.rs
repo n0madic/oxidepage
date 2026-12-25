@@ -132,3 +132,84 @@ fn only_the_origin_revokes_and_unloading_revokes_everything() {
         "the outgoing document's URL died with it"
     );
 }
+
+/// A request keeps the blob its URL named when it was made, so revoking the URL
+/// on the next line does not reach it: from script, from a worker, and from an
+/// element or a link, whose load starts only after the task.
+#[test]
+fn revoking_a_url_does_not_reach_a_request_already_made() {
+    let page = page_with("<!doctype html><body></body>");
+    let title = settled_title(
+        &page,
+        r#"
+        const got = [];
+        const mint = (text, type) => URL.createObjectURL(new Blob([text], { type }));
+        const once = (text, type, use) => {
+            const url = mint(text, type);
+            use(url);
+            URL.revokeObjectURL(url);
+            return url;
+        };
+        const put = (name, set) => new Promise((done) => {
+            const element = document.createElement(name);
+            element.onload = () => done(element);
+            element.onerror = () => done('failed');
+            set(element);
+            document.body.append(element);
+        });
+        const waits = [];
+        once('fetched', '', (url) => waits.push(fetch(url).then((r) => r.text()).then((t) => got.push(t))));
+        once('xhr', '', (url) => waits.push(new Promise((done) => {
+            const request = new XMLHttpRequest();
+            request.open('GET', url);
+            request.onloadend = () => { got.push(request.responseText || 'xhr failed'); done(); };
+            request.send();
+        })));
+        once('got.push("script")', 'text/javascript', (url) => waits.push(put('script', (s) => { s.src = url; })));
+        once('body { color: rgb(1, 2, 3) }', 'text/css', (url) =>
+            waits.push(put('link', (l) => { l.rel = 'stylesheet'; l.href = url; })
+                .then(() => got.push(getComputedStyle(document.body).color))));
+        once('<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"/>', 'image/svg+xml', (url) =>
+            waits.push(put('img', (i) => { i.src = url; }).then((i) => got.push('img:' + (i.naturalWidth ?? i)))));
+        once('<p id="p">framed</p>', 'text/html', (url) =>
+            waits.push(put('iframe', (f) => { f.src = url; })
+                .then((f) => got.push(f.contentDocument.getElementById('p')?.textContent ?? 'no frame'))));
+        waits.push(new Promise((done) => {
+            const worker = new Worker(mint(
+                `const url = URL.createObjectURL(new Blob(['worker']));
+                 fetch(url).then((r) => r.text()).then(postMessage, (e) => postMessage(e.name));
+                 URL.revokeObjectURL(url);`, 'text/javascript'));
+            worker.onmessage = ({ data }) => { got.push(data); worker.terminate(); done(); };
+        }));
+        Promise.all(waits).then(() => { document.title = got.sort().join('|'); });
+        "#,
+    );
+    assert_eq!(title, "fetched|framed|img:7|rgb(1, 2, 3)|script|worker|xhr");
+}
+
+/// Kept for what had asked, and for nothing that asks later.
+#[test]
+fn a_revoked_url_stays_revoked_for_every_later_request() {
+    let page = page_with("<!doctype html><body></body>");
+    let title = settled_title(
+        &page,
+        r#"
+        const got = [];
+        const url = URL.createObjectURL(new Blob(['got.push("ran")'], { type: 'text/javascript' }));
+        const add = () => new Promise((done) => {
+            const script = document.createElement('script');
+            script.onload = () => done('load');
+            script.onerror = () => done('error');
+            script.src = url;
+            document.body.append(script);
+        });
+        const first = add();
+        URL.revokeObjectURL(url);
+        const fetched = fetch(url).then(() => 'fetched', (e) => e.name);
+        Promise.all([first, fetched])
+            .then((answers) => { got.push(...answers); return add(); })
+            .then((answer) => { got.push(answer); document.title = got.join('|'); });
+        "#,
+    );
+    assert_eq!(title, "ran|load|TypeError|error");
+}

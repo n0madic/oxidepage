@@ -16,7 +16,7 @@ use oxidepage_bindings::{
     PrivateStorageAreas, ScriptError, SharedStorage, StorageAreaKind, WorldState, install,
 };
 use oxidepage_dom::{ParseOptions, parse_document};
-use oxidepage_js::{JsEngine, JsRealm, JsValue, QuickJsEngine, RealmOptions};
+use oxidepage_js::{JsEngine, JsRealm, JsValue, QuickJsEngine, QuickJsRealm, RealmOptions};
 use oxidepage_net::NetRequest;
 
 #[derive(Default)]
@@ -99,14 +99,21 @@ struct Harness {
     // must drop before the realm.
     state: Rc<WorldState>,
     hooks: Rc<TestHooks>,
-    realm: oxidepage_js::QuickJsRealm,
+    realm: QuickJsRealm,
 }
 
 impl Harness {
     fn new() -> Self {
+        Self::with_realm(|_| {})
+    }
+
+    /// A harness whose realm went through `prepare` before anything of the
+    /// page's was installed in it.
+    fn with_realm(prepare: impl FnOnce(&QuickJsRealm)) -> Self {
         let realm = QuickJsEngine
             .new_realm(RealmOptions::default())
             .expect("realm");
+        prepare(&realm);
         let dom = Rc::new(RefCell::new(
             parse_document(
                 "<!DOCTYPE html><html><body></body></html>",
@@ -271,21 +278,26 @@ fn blob_accepts_buffer_source_parts() {
 
 /// WebIDL's `BufferSource` leaves shared memory out, and a view of some is still
 /// a view: neither its bytes nor its text is what was asked for.
+///
+/// Script cannot make any here, as no page is isolated. The engine still can,
+/// so this takes the constructor from before the page's globals were set up.
 #[test]
 fn a_view_of_shared_memory_is_not_a_blob_part() {
-    let h = Harness::new();
+    let h = Harness::with_realm(|realm| {
+        realm
+            .with_scope(|scope| scope.eval("globalThis.Shared = SharedArrayBuffer;", "test.js"))
+            .expect("the engine has shared memory");
+    });
+    assert_eq!(h.string("typeof SharedArrayBuffer"), "undefined");
     for view in ["Uint8Array", "DataView"] {
         assert_eq!(
-            threw(
-                &h,
-                &format!("new Blob([new {view}(new SharedArrayBuffer(4))])")
-            ),
+            threw(&h, &format!("new Blob([new {view}(new Shared(4))])")),
             "TypeError",
             "{view}"
         );
     }
     // The buffer itself is no view, and like any other object it is text.
-    assert_eq!(h.number("new Blob([new SharedArrayBuffer(4)]).size"), 26.0);
+    assert_eq!(h.number("new Blob([new Shared(4)]).size"), 26.0);
 }
 
 #[test]

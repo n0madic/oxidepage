@@ -203,6 +203,7 @@ fn a_panic_in_the_thread_is_an_error_event() {
         name: String::new(),
         credentials: Credentials::SameOrigin,
         owner_origin: url::Origin::new_opaque(),
+        is_secure_context: false,
         frame: oxidepage_base::MAIN_FRAME,
         navigator: NavigatorData::default(),
         options: RealmOptions::default(),

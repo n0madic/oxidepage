@@ -90,7 +90,8 @@ scheme gate, outside the redirect loop, so every consumer gets it and an
 - Memory: an unrevoked URL keeps its copy until its creator's document
   unloads, bounded by the cap above. A revoked URL frees its bytes at once.
   That includes the case where a load is still in flight, because it holds its
-  own `Bytes` handle.
+  own `Bytes` handle. Since ADR-0050 a request takes that handle when it is
+  created, not when it runs, so revoking the URL on the next line is safe.
 - `data:` and `blob:` now share one rule: answered above the gate and never
   through a redirect. A new early return belongs beside them, not in the
   allowlist.

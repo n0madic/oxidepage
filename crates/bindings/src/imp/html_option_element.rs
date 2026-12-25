@@ -5,7 +5,7 @@
 //! single-selection `<select>` must deselect the siblings, which the DOM does.
 
 use oxidepage_base::NodeId;
-use oxidepage_js::JsThrow;
+use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
 use crate::imp::reflect::{bool_reflector, set_string, string_reflector};
@@ -15,6 +15,36 @@ pub(crate) use crate::imp::form_support::form;
 bool_reflector!(disabled, set_disabled, "disabled");
 string_reflector!(label, set_label, "label");
 bool_reflector!(default_selected, set_default_selected, "selected");
+
+/// `new Option(text, value, defaultSelected, selected)`.
+///
+/// `selected` decides alone whether the option starts out selected: without it
+/// one that is selected by default is not.
+pub(crate) fn factory_option(
+    cx: &BindCx<'_>,
+    _call: &HostCall,
+    text: String,
+    value: Option<String>,
+    default_selected: bool,
+    selected: bool,
+) -> Result<JsValue, JsThrow> {
+    let document = cx.state.frame.document();
+    let option = super::document::create_element(cx, document, "option".to_owned(), JsValue::Null)?;
+    if !text.is_empty() {
+        super::node::set_text_content(cx, option, Some(text))?;
+    }
+    if let Some(value) = value {
+        set_string(cx, option, "value", value);
+    }
+    if default_selected {
+        set_default_selected(cx, option, true)?;
+    }
+    cx.state
+        .dom
+        .borrow_mut()
+        .set_option_selected(option, selected);
+    cx.node_to_js(option)
+}
 
 /// `option.value` falls back to the option's text when the attribute is absent
 /// — handled in the DOM, so this is the shared getter.

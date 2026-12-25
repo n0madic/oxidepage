@@ -521,4 +521,6 @@ pub(crate) enum PendingNet {
     },
     /// An `XMLHttpRequest`: update the XHR state and fire its events.
     Xhr { xhr: Rc<RefCell<XhrData>> },
+    /// A `sendBeacon()`, `size` bytes long: nobody hears how it ends.
+    Beacon { size: usize },
 }

@@ -332,10 +332,29 @@ v1 limits.
   and the History API (`pushState`/`replaceState`/`popstate`). The per-page
   network budget is CLI-configurable (`--max-bytes`, `--max-requests`). No
   `crypto.subtle`, no `Response.clone`, no persistent storage;
-  `sendBeacon` is omitted (tracking-only); `PerformanceObserver` was too, until
-  ADR-0048. `Blob`/`File`
+  `sendBeacon` was omitted (tracking-only) until ADR-0050, and
+  `PerformanceObserver` until ADR-0048.
+  `SharedArrayBuffer` is hidden, as on any page that is not cross-origin
+  isolated (ADR-0050). `Blob`/`File`
   and `Response.blob()` arrived later, with ADR-0032 Phase 4. Decisions and v1
   limits: ADR-0012.
+- **Window proxies and the members pages probe (ADR-0050)**: done. A frame's
+  `contentWindow` answers `parent`, `top`, `frames`, `length`, `name`,
+  `frameElement`, `origin` and child frames by index as a window does, refuses
+  what another origin may not see with a `SecurityError`, and is gone in the same
+  statement that removes its `<iframe>`; a frame's *globals* stay unreachable.
+  Request bodies send the bytes of an `ArrayBuffer` or a view, and a request
+  keeps the blob its URL named, so revoking the URL on the next line is safe.
+  New on `window`: `isSecureContext`, `origin`, `crossOriginIsolated`,
+  `reportError`, `opener` (always `null`), `outerWidth`/`outerHeight`,
+  `screenX`/`screenY`, `status`; on documents `hidden`, `visibilityState`,
+  `lastModified`, `getElementsByName`; on elements `draggable`, `spellcheck`,
+  `nonce`; and `navigator.sendBeacon`, `Option()` and the `Crypto` interface.
+  Still absent among what pages look for: `crypto.subtle`, a 2D canvas, `Range`
+  and `Selection`, `MessageChannel`, `BroadcastChannel`, `trustedTypes`,
+  `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, a script-inserted
+  `<script type=module>`, and an `error` event for the page's own uncaught
+  exceptions.
 - **CSS transforms, containing blocks, inline SVG (v1)**: done. What a real page
   needs to *look* right, found by diffing against headless Chrome: `transform` is
   applied at paint time (rasterizer CTM + PDF `cm`; 3D flattened to 2D);
@@ -690,7 +709,8 @@ v1 limits.
   `WindowProxy` does, and `w.focus()` is reported to the embedder as
   `PageEvent::FocusRequested` rather than acted on — there is no window manager
   to raise anything. **Not implemented:** named `window.open` targets,
-  `window.opener`, cross-page `postMessage` and `noopener` (`noreferrer` keeps
+  a way back to the opener (`window.opener` is always `null`, as after
+  `noopener`), cross-page `postMessage` and `noopener` (`noreferrer` keeps
   the `Referer` back and still returns a proxy;
   `open(u, "x")` twice opens two pages); network events on the `PageEvent` bus
   (stage 6 needs a bounded response-body LRU regardless, and a half-version now
@@ -928,7 +948,9 @@ around plain data is cloned through its traps, where a browser refuses it, and
 `window` itself, whose `postMessage` posts to its own listeners as a task with
 `event.source === window`. An object reached across a frame boundary carries the *accessing* realm's
 prototypes, and a child's globals (`contentWindow.myVar`) are unreachable —
-both deliberate (ADR-0035 D4). The one exception is `contentWindow.document`,
+both deliberate (ADR-0035 D4). The proxy's own members (`parent`, `top`, `length`,
+`name`, `frameElement`, `origin`, …) answer as a window's do, and everything another
+origin may not see is a `SecurityError` (ADR-0050). The one exception is `contentWindow.document`,
 which is the frame's document in the accessing realm's wrapper, exactly what
 `contentDocument` returns, and a `SecurityError` cross-origin. Indexed and named access to a child context
 (`window[0]`, `window.frames[0]`, `window.frames['inner']`) is present and
@@ -950,8 +972,9 @@ and so does the `load` HTML fires for an `<iframe>` with no `src` (or an empty
 one): it arrives in that turn rather than inside `appendChild`, so a handler
 assigned just after the insertion still runs where a browser would already
 have fired. `contentDocument.open()`/`write()` from the embedder's realm is
-refused (the frame's parser belongs to the frame's realm), and removal still
-clears `contentDocument` a turn later. Removing `src` later navigates
+refused (the frame's parser belongs to the frame's realm), while removal
+clears `contentDocument` and `contentWindow` at once and tears the context down a
+turn later (ADR-0050). Removing `src` later navigates
 to `about:blank` and fires `load` again, and several source changes in one
 task are one navigation with one `load`, as a browser's cancellation makes
 them.

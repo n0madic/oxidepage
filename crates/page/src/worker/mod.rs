@@ -536,6 +536,7 @@ impl WorkerTable {
                 name: entry.request.name.clone(),
                 credentials: script_credentials(&entry.request),
                 owner_origin: entry.request.initiator.origin.clone(),
+                is_secure_context: entry.request.is_secure_context,
                 frame: entry.request.frame,
                 navigator: navigator.clone(),
                 options,

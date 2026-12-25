@@ -1,8 +1,9 @@
 //! Extracting a request body (Fetch's "extract a body").
 //!
-//! One definition, shared by `fetch()` and `XMLHttpRequest.send()`, because a
-//! body type that only one of them understood would be a trap: `FormData` would
-//! reach the wire as the string `"[object FormData]"` through the other.
+//! One definition, shared by `fetch()`, `Request`, `Response` and
+//! `XMLHttpRequest.send()`, because a body type that only one of them understood
+//! would be a trap: `FormData` would reach the wire as the string
+//! `"[object FormData]"` through the other.
 //!
 //! Each body type carries a **default `Content-Type`**, which the caller applies
 //! only if it did not set one itself. For `FormData` that is not a nicety: the
@@ -48,6 +49,24 @@ pub(crate) fn extract(cx: &BindCx<'_>, value: &JsValue) -> Result<Option<Body>, 
             bytes: params.serialize().into_bytes(),
             content_type: Some("application/x-www-form-urlencoded;charset=UTF-8".to_owned()),
         }));
+    }
+
+    // The bytes themselves, and no `Content-Type`: a buffer does not say what
+    // is in it.
+    if let Some(bytes) = cx.buffer_source_bytes(value)? {
+        return Ok(Some(Body {
+            bytes,
+            content_type: None,
+        }));
+    }
+
+    // Bodies are whole byte strings here, and a stream has none to give yet.
+    // Refused, because the text `[object ReadableStream]` is not what anybody
+    // meant to send.
+    if cx.is_readable_stream(value)? {
+        return Err(JsThrow::Type(
+            "a ReadableStream is not supported as a body".to_owned(),
+        ));
     }
 
     // Everything else stringifies, as the spec's USVString branch does.

@@ -300,20 +300,38 @@ fn deeply_nested_values_can_be_cloned() {
            };
            const received = [];
            addEventListener('message', (e) => { received.push(e.data); });
+           // How deep JSON itself goes, there and back.
+           const jsonDepth = () => {
+               let value = 'end', n = 0;
+               try {
+                   while (n < 2 * DEPTH) {
+                       for (let i = 0; i < 10; i++) value = [value];
+                       JSON.parse(JSON.stringify(value));
+                       n += 10;
+                   }
+               } catch {}
+               return n;
+           };
          </script></body>",
         PageOptions::default(),
     )
     .expect("load");
-    // As text every level is one of JSON's, or three where it takes a node, and
-    // an unoptimized engine's JSON gives up at a little over 400 of those.
+    // As text every level is one of JSON's, or three where it takes a node. How
+    // many of those the engine's JSON has stack for depends on how the engine
+    // was compiled: a little over 400 unoptimized on macOS, fewer on Windows.
+    // The rest is room for what is on the stack besides.
+    let json_depth: usize = eval(&page, "jsonDepth()").parse().expect("a number");
+    assert!(json_depth >= 100, "JSON gives up at {json_depth}");
+    let plain = (json_depth * 7 / 10).min(900);
+    let node = plain / 3;
     for (shape, as_text) in [
-        ("object", 300),
-        ("array", 300),
-        ("sparse", 100),
-        ("set", 100),
-        ("mapKey", 100),
-        ("mapValue", 100),
-        ("cause", 100),
+        ("object", plain),
+        ("array", plain),
+        ("sparse", node),
+        ("set", node),
+        ("mapKey", node),
+        ("mapValue", node),
+        ("cause", node),
     ] {
         eval(
             &page,
@@ -345,13 +363,18 @@ fn deeply_nested_values_can_be_cloned() {
     // given every array a `toJSON`.
     eval(
         &page,
-        "Array.prototype.toJSON = () => 'wrong'; \
-         [wrap, unwrap] = shapes.object; part = nest(wrap); \
-         while (depth(part, unwrap) > 300) part = unwrap(part); \
-         postMessage(part, '*'); 'ok'",
+        &format!(
+            "Array.prototype.toJSON = () => 'wrong'; \
+             [wrap, unwrap] = shapes.object; part = nest(wrap); \
+             while (depth(part, unwrap) > {plain}) part = unwrap(part); \
+             postMessage(part, '*'); 'ok'"
+        ),
     );
     page.settle(BUDGET);
-    assert_eq!(eval(&page, "depth(received.pop(), unwrap)"), "300");
+    assert_eq!(
+        eval(&page, "depth(received.pop(), unwrap)"),
+        plain.to_string()
+    );
 }
 
 /// Walking without recursion must not show: getters run in the order HTML's

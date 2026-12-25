@@ -262,6 +262,48 @@ impl BindCx<'_> {
         self.state.frame.global.frame_state(frame)
     }
 
+    /// The state of a browsing context that is still part of the page.
+    ///
+    /// `None` as soon as its `<iframe>`, or one around that, has left its
+    /// document. The page discards the context as a task (ADR-0035 D5), and
+    /// that delay is not for script to see: HTML discards it with the removal.
+    pub(crate) fn live_frame(
+        &self,
+        frame: oxidepage_base::FrameId,
+    ) -> Option<Rc<crate::state::FrameShared>> {
+        let state = self.frame_state(frame)?;
+        let dom = self.state.dom.borrow();
+        let mut current = Rc::clone(&state);
+        while let Some(parent) = current.parent_frame() {
+            let owner = dom.owner_of_content_document(current.document())?;
+            if !dom.get(owner)?.is_connected() {
+                return None;
+            }
+            current = self.frame_state(parent)?;
+        }
+        Some(state)
+    }
+
+    /// The contexts nested directly in `frame` that are still part of it, which
+    /// is none once it has gone itself.
+    pub(crate) fn live_child_frames(
+        &self,
+        frame: oxidepage_base::FrameId,
+    ) -> Vec<oxidepage_base::FrameId> {
+        if self.live_frame(frame).is_none() {
+            return Vec::new();
+        }
+        let mut children = self.state.frame.global.child_frames(frame);
+        let dom = self.state.dom.borrow();
+        children.retain(|&child| {
+            self.frame_state(child)
+                .and_then(|state| dom.owner_of_content_document(state.document()))
+                .and_then(|owner| dom.get(owner))
+                .is_some_and(oxidepage_dom::Node::is_connected)
+        });
+        children
+    }
+
     /// The `<iframe>` element embedding `frame`, in its parent's document.
     pub(crate) fn frame_owner(&self, frame: oxidepage_base::FrameId) -> Option<NodeId> {
         let state = self.frame_state(frame)?;
@@ -339,6 +381,29 @@ impl BindCx<'_> {
         self.state.mutation_microtask_queued.set(true);
         self.call_helper(&enqueue, &[notify])?;
         Ok(())
+    }
+
+    /// `reportError(value)`.
+    pub(crate) fn report_thrown(&self, value: &JsValue) -> Result<(), JsThrow> {
+        let throw = self.with_js(|js| js.throw_value.clone())?;
+        if let Err(error) =
+            self.scope
+                .call(&throw, &JsValue::Undefined, std::slice::from_ref(value))
+        {
+            crate::worker::report_exception(self, ScriptErrorKind::Uncaught, &error);
+        }
+        Ok(())
+    }
+
+    /// `document.lastModified` for a `Last-Modified` header, or for now when
+    /// there is none that names a date.
+    pub(crate) fn format_last_modified(&self, header: Option<String>) -> Result<String, JsThrow> {
+        let format = self.with_js(|js| js.format_last_modified.clone())?;
+        let header = header.map_or(JsValue::Null, JsValue::String);
+        match self.call_helper(&format, &[header])? {
+            JsValue::String(text) => Ok(text),
+            _ => Ok(String::new()),
+        }
     }
 
     fn call_helper(&self, helper: &JsValue, args: &[JsValue]) -> Result<JsValue, JsThrow> {
@@ -1451,6 +1516,16 @@ impl BindCx<'_> {
         Ok(self.scope.buffer_bytes(&source))
     }
 
+    /// Whether `value` is one of this realm's `ReadableStream`s.
+    pub(crate) fn is_readable_stream(&self, value: &JsValue) -> Result<bool, JsThrow> {
+        if !matches!(value, JsValue::Object(_)) {
+            return Ok(false);
+        }
+        let helper = self.with_js(|js| js.is_readable_stream.clone())?;
+        let answer = self.call_helper(&helper, std::slice::from_ref(value))?;
+        Ok(matches!(answer, JsValue::Bool(true)))
+    }
+
     /// Normalizes a `sequence<BlobPart>` argument into a real JS array,
     /// throwing a `TypeError` for a non-iterable (an omitted `parts` is an
     /// empty list).
@@ -1747,8 +1822,13 @@ impl BindCx<'_> {
         &self,
         window: crate::window_open::OpenedWindow,
     ) -> Result<JsValue, JsThrow> {
-        let data = Rc::new(WindowProxyData::Sibling(window));
-        self.new_slab_object("WindowProxy", HostData::WindowProxy(data))
+        self.wrap_window(WindowProxyData::Sibling(window))
+    }
+
+    fn wrap_window(&self, data: WindowProxyData) -> Result<JsValue, JsThrow> {
+        let target = self.new_slab_object("WindowProxy", HostData::WindowProxy(Rc::new(data)))?;
+        let wrap = self.with_js(|js| js.window_proxy.clone())?;
+        self.call_helper(&wrap, &[target])
     }
 
     /// Wraps one of this page's browsing contexts.
@@ -1762,16 +1842,18 @@ impl BindCx<'_> {
     /// `event.source === iframe.contentWindow` is *the* `postMessage` check,
     /// and `window.frames[i] === window[i]` has to hold for an index to be
     /// worth anything. Minting a fresh slab object per access made each of
-    /// those false.
+    /// those false. For the realm's own context the one object is its global.
     pub(crate) fn new_frame_proxy(
         &self,
         frame: oxidepage_base::FrameId,
     ) -> Result<JsValue, JsThrow> {
+        if frame == self.state.frame.frame() {
+            return self.global_value();
+        }
         if let Some(cached) = self.state.frame_proxies.borrow().get(&frame) {
             return Ok(JsValue::Object(cached.clone()));
         }
-        let data = Rc::new(WindowProxyData::Frame(frame));
-        let value = self.new_slab_object("WindowProxy", HostData::WindowProxy(data))?;
+        let value = self.wrap_window(WindowProxyData::Frame(frame))?;
         if let JsValue::Object(object) = &value {
             self.state
                 .frame_proxies
@@ -2859,7 +2941,7 @@ impl BindCx<'_> {
     pub(crate) fn report_callback_error(&self, error: &oxidepage_js::JsError) {
         let kind = ScriptErrorKind::Callback;
         if self.state.global_kind() == GlobalKind::Worker {
-            crate::worker::report_worker_exception(self, kind, error);
+            crate::worker::report_exception(self, kind, error);
             return;
         }
         self.state

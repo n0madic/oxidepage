@@ -92,8 +92,9 @@ to reach the page from that point.
   same script.
 - **New dependency: `scoped-tls`.** It is tiny, `std`-only and long stable,
   and it carries the one `unsafe` the pattern needs, so ours stays at zero.
-- Removal is still a task. A removed `<iframe>` keeps answering
-  `contentDocument` until the next turn, and an `<iframe>` removed and
+- Removal is still a task. ~~A removed `<iframe>` keeps answering
+  `contentDocument` until the next turn~~ (script sees it gone at once since
+  ADR-0050; the context is still torn down in the next turn), and an `<iframe>` removed and
   reinserted in one script shows its old context until the drain replaces it.
 - Calling `contentDocument.open()`/`write()` from the embedder's realm is
   still refused. The frame's parser belongs to the frame's realm.

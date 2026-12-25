@@ -40,7 +40,13 @@ pub(crate) fn content_document(cx: &BindCx<'_>, this: NodeId) -> Result<Option<N
     // reach. `same_origin_frame` is the one place that decides, so a sandbox
     // without `allow-same-origin` — an opaque origin — is refused here too
     // (ADR-0035 D11) rather than only by the members that ask it separately.
-    let Some(state) = cx.state.frame.global.frame_of_document(document) else {
+    let Some(state) = cx
+        .state
+        .frame
+        .global
+        .frame_of_document(document)
+        .and_then(|state| cx.live_frame(state.frame()))
+    else {
         return Ok(None);
     };
     Ok(cx.same_origin_frame(&state).then_some(document))
@@ -57,8 +63,8 @@ pub(crate) fn content_window(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, J
         return Ok(JsValue::Null);
     };
     match cx.state.frame.global.frame_of_document(document) {
-        Some(state) => cx.new_frame_proxy(state.frame()),
-        None => Ok(JsValue::Null),
+        Some(state) if cx.live_frame(state.frame()).is_some() => cx.new_frame_proxy(state.frame()),
+        _ => Ok(JsValue::Null),
     }
 }
 

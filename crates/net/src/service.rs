@@ -816,7 +816,17 @@ impl NetService {
         );
     }
 
+    /// Attaches what a `blob:` URL names, unless the caller has. The request
+    /// runs later, and the script that made it may revoke the URL first.
+    fn capture_blob(&self, mut request: NetRequest) -> NetRequest {
+        if request.blob.is_none() {
+            request.blob = self.engine.blob_urls().capture(&request.url);
+        }
+        request
+    }
+
     fn spawn_fetch(&self, request: NetRequest) -> RequestId {
+        let request = self.capture_blob(request);
         let id = self.next_request_id();
         self.note_request(id, &request);
         // The pause point sits **above** the offline gate, as Chrome's `Fetch`
@@ -1264,9 +1274,26 @@ impl NetService {
         Arc::clone(self.engine.blob_urls())
     }
 
-    /// `URL.revokeObjectURL`.
-    pub fn revoke_blob_url(&self, url: &str) {
-        self.engine.blob_urls().revoke(url);
+    /// `URL.revokeObjectURL`. `awaited` when a load the page already queued
+    /// names `url` ([`BlobUrlStore::revoke_awaited`](crate::BlobUrlStore)).
+    pub fn revoke_blob_url(&self, url: &str, awaited: bool) {
+        if awaited {
+            self.engine.blob_urls().revoke_awaited(url);
+        } else {
+            self.engine.blob_urls().revoke(url);
+        }
+    }
+
+    /// The blob for a load the page queued before now, for
+    /// [`NetRequest::blob`].
+    #[must_use]
+    pub fn awaited_blob(&self, url: &str) -> Option<crate::BlobCapture> {
+        self.engine.blob_urls().capture_awaited(url)
+    }
+
+    /// No load queued before now is still to start.
+    pub fn forget_awaited_blobs(&self) {
+        self.engine.blob_urls().forget_awaited();
     }
 
     /// Revokes every blob URL `frame`'s documents created — its document is
@@ -1336,6 +1363,7 @@ impl NetService {
         &self,
         request: NetRequest,
     ) -> (RequestId, NetResult<FetchOutcome>) {
+        let request = self.capture_blob(request);
         let id = self.next_request_id();
         self.note_request(id, &request);
         let outcome = self.run_blocking(id, request);

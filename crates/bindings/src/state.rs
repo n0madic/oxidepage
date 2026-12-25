@@ -104,9 +104,11 @@ pub trait HostHooks {
         let _ = (url, bytes, content_type, creator);
         false
     }
-    /// `URL.revokeObjectURL`.
-    fn revoke_blob_url(&self, url: &str) {
-        let _ = url;
+    /// `URL.revokeObjectURL`. `awaited` when an element or a navigation asked
+    /// for `url` before the call and its load has yet to start: that load, and
+    /// no other, still gets the blob.
+    fn revoke_blob_url(&self, url: &str, awaited: bool) {
+        let _ = (url, awaited);
     }
     /// `document.cookie` getter: script-visible cookies for `document_url`
     /// (`HttpOnly` cookies excluded).
@@ -752,6 +754,8 @@ pub(crate) struct JsRefs {
     pub new_weak_ref: JsValue,
     pub deref_weak_ref: JsValue,
     pub collection_proxy: JsValue,
+    /// Wraps a `WindowProxy` host object in the `Proxy` script holds.
+    pub window_proxy: JsValue,
     pub install_iterable: JsValue,
     /// Installs @@iterator = %Array.prototype.values% on an indexed-getter
     /// interface prototype that declares no `iterable<>` (WebIDL rule).
@@ -773,6 +777,11 @@ pub(crate) struct JsRefs {
     /// `transferOf(transferOrOptions)`: the transfer list of a `postMessage`
     /// that takes either form.
     pub transfer_of: JsValue,
+    /// Throws its argument: how a value script hands over becomes the same
+    /// structured exception an uncaught one is.
+    pub throw_value: JsValue,
+    /// Formats what `document.lastModified` reads, in the page's time zone.
+    pub format_last_modified: JsValue,
     /// Pristine `JSON.parse`, for `json()` bodies and for a serialized value
     /// that is plain JSON.
     pub json_parse: JsValue,
@@ -792,6 +801,8 @@ pub(crate) struct JsRefs {
     /// `(value) => value`, with a `DataView` replaced by the typed array over
     /// the same bytes: the form `JsScope::buffer_bytes` reads.
     pub buffer_source: JsValue,
+    /// `(value) => boolean`: is it a `ReadableStream` of this realm.
+    pub is_readable_stream: JsValue,
     /// `(target) => Proxy` wrapping a `CSSStyleDeclaration` host object with
     /// camelCase/dashed property access and indexed (`style[0]`) access.
     pub style_proxy: JsValue,
@@ -1387,6 +1398,25 @@ impl PageGlobal {
         self.frames.borrow_mut().remove(&document);
     }
 
+    /// Whether any browsing context has a navigation queued.
+    #[must_use]
+    pub fn has_pending_navigation(&self) -> bool {
+        self.frames_by_id
+            .borrow()
+            .values()
+            .filter_map(Weak::upgrade)
+            .any(|frame| frame.has_pending_navigation())
+    }
+
+    /// Whether any browsing context has a load of `url` queued.
+    pub(crate) fn has_pending_navigation_to(&self, url: &str) -> bool {
+        self.frames_by_id
+            .borrow()
+            .values()
+            .filter_map(Weak::upgrade)
+            .any(|frame| frame.has_pending_navigation_to(url))
+    }
+
     /// The browsing context rendering `document`, if there is one.
     #[must_use]
     pub fn frame_of_document(&self, document: NodeId) -> Option<Rc<FrameShared>> {
@@ -1622,6 +1652,8 @@ pub struct FrameShared {
     /// `document.referrer`: the URL of the document this one was navigated
     /// from, written by the page at commit time.
     pub(crate) referrer: RefCell<String>,
+    /// The `Last-Modified` header this document came with.
+    pub(crate) last_modified: RefCell<Option<String>>,
     /// HTML's **firing submission events** flag: set only while the `submit`
     /// event of a submission is being dispatched, so a `requestSubmit()` or a
     /// submit-button activation raised from inside `onsubmit` cannot recurse
@@ -1907,6 +1939,33 @@ pub struct WorldState {
     pub(crate) pending_conn: RefCell<HashMap<NodeId, JsValue>>,
 }
 
+/// Secure Contexts' "is `url` potentially trustworthy?". A `blob:` URL is what
+/// its creator's origin is.
+fn is_potentially_trustworthy(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+    match url.scheme() {
+        "about" => matches!(url.path(), "blank" | "srcdoc"),
+        "data" | "https" | "wss" | "file" => true,
+        "blob" => match url.origin() {
+            origin @ url::Origin::Tuple(..) => {
+                is_potentially_trustworthy(&origin.ascii_serialization())
+            }
+            url::Origin::Opaque(_) => false,
+        },
+        _ => match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(url::Host::Domain(name)) => {
+                let name = name.strip_suffix('.').unwrap_or(name);
+                name == "localhost" || name.ends_with(".localhost")
+            }
+            None => false,
+        },
+    }
+}
+
 impl FrameShared {
     /// Builds the page-level half, including the engines every world shares.
     #[must_use]
@@ -1982,6 +2041,7 @@ impl FrameShared {
             name: RefCell::new(String::new()),
             history: RefCell::new(SessionHistory::new(initial_url)),
             referrer: RefCell::new(String::new()),
+            last_modified: RefCell::new(None),
             firing_submission_events: Cell::new(false),
             parsing: Cell::new(false),
             ready_state: Cell::new(ReadyState::default()),
@@ -2033,6 +2093,12 @@ impl FrameShared {
             .filter(|(seq, _)| *seq > after)
             .cloned()
             .collect()
+    }
+
+    /// Sets what `document.lastModified` reads: the response's `Last-Modified`
+    /// as it was sent, or `None` (the page, at commit time).
+    pub fn set_last_modified(&self, header: Option<String>) {
+        *self.last_modified.borrow_mut() = header;
     }
 
     /// Which browsing context this state belongs to.
@@ -2216,6 +2282,18 @@ impl FrameShared {
         self.initiator().origin.ascii_serialization()
     }
 
+    /// HTML's "secure context" for this context's document: it and every
+    /// document around it came from where nobody on the network could have
+    /// changed them.
+    #[must_use]
+    pub fn is_secure_context(&self) -> bool {
+        is_potentially_trustworthy(&self.document_url())
+            && self
+                .parent_frame
+                .and_then(|id| self.global.frame_state(id))
+                .is_none_or(|embedder| embedder.is_secure_context())
+    }
+
     /// The key this document's storage areas are looked up by.
     ///
     /// **One function, one answer.** The wrapper installation and the page's
@@ -2304,6 +2382,14 @@ impl FrameShared {
     #[must_use]
     pub fn take_pending_navigation(&self) -> Option<PendingNavigation> {
         self.pending_navigation.borrow_mut().pop_front()
+    }
+
+    /// Whether this context has a load of `url` queued, fragments aside.
+    fn has_pending_navigation_to(&self, url: &str) -> bool {
+        self.pending_navigation.borrow().iter().any(|navigation| {
+            matches!(navigation, PendingNavigation::Load { url: target, .. }
+                if oxidepage_dom::tree::names_resource(target, url))
+        })
     }
 
     /// Whether this context has a navigation queued.
@@ -2512,6 +2598,14 @@ impl WorldState {
         }
     }
 
+    /// `isSecureContext`: a worker is what the document that started it is.
+    pub(crate) fn is_secure_context(&self) -> bool {
+        match &self.worker_scope {
+            Some(scope) => scope.is_secure_context,
+            None => self.frame.is_secure_context(),
+        }
+    }
+
     /// Which kind of global object this world has.
     #[must_use]
     pub fn global_kind(&self) -> GlobalKind {
@@ -2560,9 +2654,11 @@ impl WorldState {
     /// them before the world is destroyed.
     #[must_use]
     pub fn take_pending_net(&self) -> Vec<RequestId> {
-        self.pending_net
-            .borrow_mut()
-            .drain()
+        let pending = std::mem::take(&mut *self.pending_net.borrow_mut());
+        pending
+            .into_iter()
+            // A beacon outlives the document that sent it.
+            .filter(|(_, pending)| !matches!(pending, PendingNet::Beacon { .. }))
             .map(|(id, _)| id)
             .collect()
     }
@@ -2875,12 +2971,7 @@ impl WorldState {
     /// the driver would drop every later event naming the id it still holds.
     #[must_use]
     pub fn reset_for_navigation_with(&self, new_context: bool) -> Vec<RequestId> {
-        let aborted = self
-            .pending_net
-            .borrow_mut()
-            .drain()
-            .map(|(id, _)| id)
-            .collect();
+        let aborted = self.take_pending_net();
         self.frame.pending_scroll_targets.borrow_mut().clear();
         self.event_handlers.borrow_mut().clear();
         // Observers hold stale NodeIds from the previous document; drop the

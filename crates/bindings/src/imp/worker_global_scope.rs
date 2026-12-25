@@ -44,7 +44,8 @@ pub(crate) fn import_scripts(
             "importScripts: a module worker imports with 'import'".into(),
         ));
     }
-    // Every address is resolved before the first is fetched.
+    // Every address is resolved before the first is fetched, and a `blob:` one
+    // is attached to its blob as it is.
     let base = url::Url::parse(&cx.state.frame.document_url());
     let mut resolved = Vec::with_capacity(urls.len());
     for text in urls {
@@ -52,26 +53,31 @@ pub(crate) fn import_scripts(
             Ok(base) => base.join(&text),
             Err(_) => url::Url::parse(&text),
         };
-        resolved.push(url.map_err(|_| {
+        let url = url.map_err(|_| {
             cx.dom_throw(
                 DomExceptionKind::SyntaxError,
                 &format!("importScripts: '{text}' is not a valid URL"),
             )
-        })?);
+        })?;
+        let blob = scope.host.capture_blob(url.as_str());
+        resolved.push((url, blob));
     }
-    for url in resolved {
+    for (url, blob) in resolved {
         let network_error = |reason: &str| {
             cx.dom_throw(
                 DomExceptionKind::NetworkError,
                 &format!("importScripts: '{url}': {reason}"),
             )
         };
-        let script = scope.host.import_script(url.as_str()).map_err(|reason| {
-            // The request was made without CORS, so a status, a type or where
-            // a redirect led may be another origin's to tell.
-            cx.report_engine_error(format!("importScripts: '{url}': {reason}"));
-            network_error("the script could not be loaded")
-        })?;
+        let script = scope
+            .host
+            .import_script(url.as_str(), blob)
+            .map_err(|reason| {
+                // The request was made without CORS, so a status, a type or
+                // where a redirect led may be another origin's to tell.
+                cx.report_engine_error(format!("importScripts: '{url}': {reason}"));
+                network_error("the script could not be loaded")
+            })?;
         match cx.scope.eval(&script.source, &script.url) {
             Ok(_) => {}
             Err(_) if script.muted_errors => {

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use oxidepage_base::{FrameId, MAIN_FRAME};
 use oxidepage_dom::DomTree;
 use oxidepage_js::{JsError, JsRealm, JsThrow, JsValue};
-use oxidepage_net::{Credentials, Initiator};
+use oxidepage_net::{BlobCapture, Credentials, Initiator};
 use oxidepage_style::Viewport;
 
 use crate::clone::SerializedValue;
@@ -55,6 +55,8 @@ pub struct WorkerRequest {
     pub credentials: Credentials,
     /// The document that asked, which decides what is same-origin.
     pub initiator: Initiator,
+    /// Whether that document is a secure context, and so the worker.
+    pub is_secure_context: bool,
 }
 
 /// The page's workers as the embedder runs them.
@@ -96,9 +98,14 @@ pub trait WorkerScopeHost {
     /// script may run. Asked after every call into the engine.
     fn is_stopped(&self) -> bool;
 
+    /// What a `blob:` address names now. `importScripts` asks for all of its
+    /// addresses before it runs any script, as one may revoke the next.
+    fn capture_blob(&self, url: &str) -> Option<BlobCapture>;
+
     /// Fetches one `importScripts` script, waiting for it.
     /// `Err` says why, for the embedder only: script must not see it.
-    fn import_script(&self, url: &str) -> Result<ImportedScript, String>;
+    fn import_script(&self, url: &str, blob: Option<BlobCapture>)
+    -> Result<ImportedScript, String>;
 }
 
 /// A script [`WorkerScopeHost::import_script`] fetched.
@@ -116,6 +123,9 @@ pub struct ImportedScript {
 pub struct WorkerScope {
     pub name: String,
     pub worker_type: WorkerType,
+    /// Whether the document that started it is a secure context, which is what
+    /// makes the worker one.
+    pub is_secure_context: bool,
     pub host: Rc<dyn WorkerScopeHost>,
 }
 
@@ -252,13 +262,16 @@ pub fn deliver_to_worker(cx: &BindCx<'_>, data: &Arc<SerializedValue>) {
     events::fire_message(cx, EventTargetKey::Window, data, String::new(), None);
 }
 
-/// HTML's "report an exception" for a worker's global object: an `error` event
-/// there first, and only what it leaves unhandled goes on to the embedder —
-/// which takes it to the `Worker`.
+/// HTML's "report an exception" for a global object: an `error` event there
+/// first, and only what it leaves unhandled goes on to the embedder, which for
+/// a worker's takes it to the `Worker`.
+///
+/// A worker's every exception comes here, a page's only through `reportError()`:
+/// the ones its own scripts leave uncaught go to the embedder alone (ADR-0025).
 ///
 /// An exception thrown while one is being reported skips the event, or a
 /// handler that throws would report itself forever.
-pub fn report_worker_exception(cx: &BindCx<'_>, kind: ScriptErrorKind, error: &JsError) {
+pub fn report_exception(cx: &BindCx<'_>, kind: ScriptErrorKind, error: &JsError) {
     let report = ScriptError::from_js(kind, error, cx.state.epoch_now_ms());
     if !cx.state.reporting_exception.replace(true) {
         let value = match error {

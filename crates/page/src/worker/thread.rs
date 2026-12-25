@@ -17,14 +17,15 @@ use oxidepage_bindings::{
     BindCx, ConsoleMessage, DialogRequest, DialogResponse, FrameShared, HostHooks, ImportedScript,
     NavigatorData, PrivateStorageAreas, ScriptError, ScriptErrorKind, SerializedValue,
     SharedStorage, StorageAreaKind, WorkerScope, WorkerScopeHost, WorkerType, WorldId, WorldState,
-    install_worker, microtask_checkpoint, report_worker_exception,
+    install_worker, microtask_checkpoint, report_exception,
 };
 use oxidepage_js::{
     JsEngine, JsRealm, JsValue, ModuleSource, PromiseState, QuickJsEngine, QuickJsRealm,
     RealmOptions,
 };
 use oxidepage_net::{
-    BlobUrlStore, Credentials, Initiator, NetRequest, ResourceTiming, ResourceType, ResponseType,
+    BlobCapture, BlobUrlStore, Credentials, Initiator, NetRequest, ResourceTiming, ResourceType,
+    ResponseType,
 };
 use url::Origin;
 
@@ -48,6 +49,7 @@ pub(super) struct Launch {
     /// The origin of the document that started it, which is not the worker's
     /// own when the script is a `data:` URL.
     pub(super) owner_origin: Origin,
+    pub(super) is_secure_context: bool,
     /// The browsing context the worker belongs to, whose blob URLs its own are
     /// counted among.
     pub(super) frame: FrameId,
@@ -134,6 +136,7 @@ fn run(launch: Launch, then: impl FnOnce(&Worker)) -> Result<(), String> {
         name,
         credentials,
         owner_origin,
+        is_secure_context,
         frame,
         navigator,
         options,
@@ -167,6 +170,7 @@ fn run(launch: Launch, then: impl FnOnce(&Worker)) -> Result<(), String> {
         WorkerScope {
             name,
             worker_type,
+            is_secure_context,
             host: Rc::clone(&hooks) as Rc<dyn WorkerScopeHost>,
         },
     )
@@ -290,7 +294,7 @@ impl Worker {
                 },
             };
             if let Some(error) = thrown {
-                report_worker_exception(cx, ScriptErrorKind::Uncaught, &error);
+                report_exception(cx, ScriptErrorKind::Uncaught, &error);
             }
             microtask_checkpoint(cx);
             Ok(())
@@ -466,7 +470,12 @@ impl WorkerHooks {
         waiting.or_else(|| self.inbox.try_recv().ok())
     }
 
-    fn send_request(&self, request: NetRequest) -> RequestId {
+    fn send_request(&self, mut request: NetRequest) -> RequestId {
+        // Here and now, not when the page gets to it: this script may revoke
+        // the URL on its next line.
+        if request.blob.is_none() {
+            request.blob = self.blob_urls.capture(&request.url);
+        }
         let number = self.last_request.get().wrapping_add(1).max(1);
         self.last_request.set(number);
         let id = RequestId::from_parts(number, FIRST_GENERATION);
@@ -526,8 +535,19 @@ impl WorkerScopeHost for WorkerHooks {
         self.context.get().is_some() && self.link.stop.is_raised()
     }
 
-    fn import_script(&self, url: &str) -> Result<ImportedScript, String> {
-        let request = NetRequest::subresource(url, self.initiator()?).of_type(ResourceType::Script);
+    fn capture_blob(&self, url: &str) -> Option<BlobCapture> {
+        self.blob_urls.capture(url)
+    }
+
+    fn import_script(
+        &self,
+        url: &str,
+        blob: Option<BlobCapture>,
+    ) -> Result<ImportedScript, String> {
+        let request = NetRequest {
+            blob,
+            ..NetRequest::subresource(url, self.initiator()?).of_type(ResourceType::Script)
+        };
         let load = self.load_script(request)?;
         let muted_errors = load.response_type == ResponseType::Opaque;
         let script = load.into_script()?;
@@ -651,7 +671,7 @@ impl HostHooks for WorkerHooks {
         registered
     }
 
-    fn revoke_blob_url(&self, url: &str) {
+    fn revoke_blob_url(&self, url: &str, _awaited: bool) {
         self.blob_urls.revoke(url);
         self.created_urls.borrow_mut().remove(url);
     }

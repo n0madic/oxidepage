@@ -309,6 +309,10 @@ pub struct NetRequest {
     /// (`content-length`, `transfer-encoding`, …): letting a driver desync
     /// those is request smuggling, not automation.
     pub header_overrides: Option<Vec<(String, String)>>,
+    /// The blob a `blob:` URL named when this request was created (ADR-0042).
+    /// [`NetService`](crate::NetService) fills it in as it accepts the request;
+    /// a caller sets it when that is too late.
+    pub blob: Option<crate::BlobCapture>,
 }
 
 impl Default for NetRequest {
@@ -318,6 +322,7 @@ impl Default for NetRequest {
             url: String::new(),
             headers: Vec::new(),
             header_overrides: None,
+            blob: None,
             body: None,
             credentials: Credentials::default(),
             mode: RequestMode::default(),
@@ -341,6 +346,7 @@ impl NetRequest {
             url: url.into(),
             headers: Vec::new(),
             header_overrides: None,
+            blob: None,
             body: None,
             credentials: Credentials::Include,
             mode: RequestMode::Navigate,
@@ -409,6 +415,7 @@ impl NetRequest {
             url: url.into(),
             headers: Vec::new(),
             header_overrides: None,
+            blob: None,
             body: None,
             credentials: Credentials::Include,
             mode: RequestMode::NoCors,
@@ -449,6 +456,7 @@ impl NetRequest {
             url: url.into(),
             headers: Vec::new(),
             header_overrides: None,
+            blob: None,
             body: None,
             credentials: Credentials::SameOrigin,
             mode: RequestMode::Cors,
@@ -817,12 +825,11 @@ impl FetchEngine {
         // store, and answering here keeps an `http:` → `blob:` redirect a
         // network error for the same reason.
         if url.scheme() == "blob" {
-            return blob_outcome(
-                &self.blob_urls,
-                &url,
-                &request.method,
-                self.policy.max_response_bytes,
-            );
+            let blob = request
+                .blob
+                .filter(|blob| blob.is_of(&url))
+                .or_else(|| self.blob_urls.capture(&request.url));
+            return blob_outcome(blob, &url, &request.method, self.policy.max_response_bytes);
         }
         if !self.policy.scheme_allowed(url.scheme()) {
             return Err(NetError::blocked(format!(
@@ -1419,7 +1426,7 @@ fn policy_blob_cap(policy: &ResourcePolicy) -> u64 {
 /// Fetch's scheme fetch for `blob:`: `GET` of a registered URL, or a network
 /// error. Any other method is a network error too, as Fetch requires.
 fn blob_outcome(
-    store: &crate::BlobUrlStore,
+    blob: Option<crate::BlobCapture>,
     url: &Url,
     method: &str,
     max_bytes: u64,
@@ -1429,7 +1436,12 @@ fn blob_outcome(
             "blob: URLs answer GET only, not {method}"
         )));
     }
-    let Some((bytes, content_type)) = store.resolve(url) else {
+    let Some(crate::BlobCapture {
+        bytes,
+        content_type,
+        ..
+    }) = blob
+    else {
         return Err(NetError::invalid_url(format!(
             "blob: URL is not registered in this page: {url}"
         )));

@@ -3,9 +3,15 @@
 use std::rc::Rc;
 
 use oxidepage_js::{JsThrow, JsValue};
+use oxidepage_net::{Credentials, NetRequest, RequestMode, ResourceType};
 
 use crate::cx::BindCx;
+use crate::netdata::PendingNet;
 use crate::state::NavigatorData;
+
+/// How many bytes of beacons may be on their way at once (Fetch's quota for
+/// `keepalive` requests).
+const MAX_BEACON_BYTES: usize = 64 * 1024;
 
 macro_rules! string_getter {
     ($name:ident, $field:ident) => {
@@ -119,4 +125,80 @@ pub(crate) fn mime_types(cx: &BindCx<'_>, _this: Rc<NavigatorData>) -> Result<Js
 
 pub(crate) fn java_enabled(_cx: &BindCx<'_>, _this: Rc<NavigatorData>) -> Result<bool, JsThrow> {
     Ok(false)
+}
+
+/// `sendBeacon(url, data)`: a `POST` nobody reads the answer to, which outlives
+/// the document that sent it. `false` when too much is on its way already.
+pub(crate) fn send_beacon(
+    cx: &BindCx<'_>,
+    _this: Rc<NavigatorData>,
+    url: String,
+    data: JsValue,
+) -> Result<bool, JsThrow> {
+    let base = cx.state.dom.borrow().base_url_of(cx.state.frame.document());
+    let url = url::Url::parse(&base)
+        .and_then(|base| base.join(&url))
+        .or_else(|_| url::Url::parse(&url))
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| {
+            JsThrow::Type(format!(
+                "Failed to execute 'sendBeacon' on 'Navigator': '{url}' is not an HTTP(S) URL"
+            ))
+        })?;
+    let (body, content_type) = match super::body::extract(cx, &data)? {
+        Some(body) => (body.bytes, body.content_type),
+        None => (Vec::new(), None),
+    };
+    let size = body.len();
+    let on_the_way = cx
+        .state
+        .pending_net
+        .borrow()
+        .values()
+        .map(|pending| match pending {
+            PendingNet::Beacon { size } => *size,
+            _ => 0,
+        })
+        .sum::<usize>();
+    if on_the_way + size > MAX_BEACON_BYTES {
+        return Ok(false);
+    }
+    // The types a form could send need no one's leave. Any other goes by CORS,
+    // whose preflight is what asks.
+    let simple = content_type.as_deref().is_none_or(|content_type| {
+        let essence = content_type.split(';').next().unwrap_or_default().trim();
+        [
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+            "text/plain",
+        ]
+        .iter()
+        .any(|simple| essence.eq_ignore_ascii_case(simple))
+    });
+    let initiator = cx.state.frame.initiator();
+    let request = NetRequest {
+        method: "POST".to_owned(),
+        headers: content_type
+            .map(|content_type| ("content-type".to_owned(), content_type))
+            .into_iter()
+            .collect(),
+        body: Some(body),
+        credentials: Credentials::Include,
+        mode: if simple {
+            RequestMode::NoCors
+        } else {
+            RequestMode::Cors
+        },
+        resource_type: ResourceType::Other,
+        frame: Some(cx.state.frame.frame()),
+        ..NetRequest::subresource(url, &initiator)
+    };
+    let id = cx.state.hooks.start_fetch(request);
+    cx.state.frame.global.note_net_world(id, cx.state.id);
+    cx.state
+        .pending_net
+        .borrow_mut()
+        .insert(id, PendingNet::Beacon { size });
+    Ok(true)
 }

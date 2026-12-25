@@ -16,16 +16,91 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use oxidepage_base::DomExceptionKind;
-use oxidepage_js::{JsThrow, JsValue};
+use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
+use crate::state::FrameShared;
 use crate::window_open::{WindowOp, WindowProxyData};
+
+/// What this realm may read of the window behind a proxy.
+enum Reach {
+    /// A context of this page with this realm's origin.
+    Open(Rc<FrameShared>),
+    /// A context of this page with another origin.
+    OtherOrigin,
+    /// A context of this page that has been discarded: a window with no
+    /// parent, no children and no name, which anyone may see.
+    Discarded,
+    /// A window on another thread, which cannot be asked.
+    Sibling,
+}
+
+fn reach(cx: &BindCx<'_>, this: &WindowProxyData) -> Reach {
+    match this {
+        WindowProxyData::Sibling(_) => Reach::Sibling,
+        WindowProxyData::Frame(frame) => match cx.live_frame(*frame) {
+            Some(state) if cx.same_origin_frame(&state) => Reach::Open(state),
+            Some(_) => Reach::OtherOrigin,
+            None => Reach::Discarded,
+        },
+    }
+}
+
+/// Reads a member only a same-origin reader sees: `gone` of a discarded
+/// context, `SecurityError` for everyone else.
+fn read_open<T>(
+    cx: &BindCx<'_>,
+    this: &WindowProxyData,
+    member: &str,
+    gone: T,
+    read: impl FnOnce(&FrameShared) -> Result<T, JsThrow>,
+) -> Result<T, JsThrow> {
+    match reach(cx, this) {
+        Reach::Open(state) => read(&state),
+        Reach::Discarded => Ok(gone),
+        Reach::OtherOrigin | Reach::Sibling => Err(cx.dom_throw(
+            DomExceptionKind::SecurityError,
+            &format!(
+                "Failed to read the '{member}' property from 'Window': \
+                 blocked a frame from accessing a cross-origin frame"
+            ),
+        )),
+    }
+}
+
+/// The two questions the bootstrap's `Proxy` around every `WindowProxy` asks
+/// (`windowProxies`): how much of the window the reader may see, as its
+/// `OPEN`, `OTHER_ORIGIN` or `SIBLING`.
+pub(crate) fn reach_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.arg(0))?;
+    Ok(JsValue::Number(match reach(cx, &this) {
+        Reach::Open(_) | Reach::Discarded => 0.0,
+        Reach::OtherOrigin => 1.0,
+        Reach::Sibling => 2.0,
+    }))
+}
+
+/// And its child window at an index, or `undefined`. An origin does not hide
+/// it: `length` and the child windows are what any reader sees.
+pub(crate) fn child_glue(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.arg(0))?;
+    let child = match (&*this, call.arg(1)) {
+        (WindowProxyData::Frame(frame), JsValue::Number(index)) => {
+            cx.live_child_frames(*frame).get(index as usize).copied()
+        }
+        _ => None,
+    };
+    child.map_or(Ok(JsValue::Undefined), |frame| cx.new_frame_proxy(frame))
+}
 
 /// `window.document` through the proxy: a same-origin frame's current
 /// document, wrapped in the accessing realm as `iframe.contentDocument` is.
 /// Anything else is the cross-origin case and throws, as a browser does for a
 /// `WindowProxy` whose `document` it may not read. The frame's *other* globals
 /// stay out of reach: they live in another runtime (ADR-0035 D4).
+///
+/// A context that has left the page keeps its document until the page discards
+/// it, which is a task; after that there is none to give.
 pub(crate) fn document(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsValue, JsThrow> {
     if let WindowProxyData::Frame(frame) = &*this
         && let Some(state) = cx.frame_state(*frame)
@@ -33,11 +108,9 @@ pub(crate) fn document(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsV
     {
         return cx.node_to_js(state.document());
     }
-    Err(cx.dom_throw(
-        DomExceptionKind::SecurityError,
-        "Failed to read the 'document' property from 'WindowProxy': \
-         blocked a frame from accessing a cross-origin frame",
-    ))
+    read_open(cx, &this, "document", JsValue::Null, |state| {
+        cx.node_to_js(state.document())
+    })
 }
 
 pub(crate) fn closed(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<bool, JsThrow> {
@@ -45,8 +118,101 @@ pub(crate) fn closed(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<bool,
         WindowProxyData::Sibling(window) => Ok(window.closed.load(Ordering::Acquire)),
         // A frame is "closed" once its context is gone — which is what a
         // detached `<iframe>` leaves a script holding.
-        WindowProxyData::Frame(frame) => Ok(cx.frame_state(*frame).is_none()),
+        WindowProxyData::Frame(frame) => Ok(cx.live_frame(*frame).is_none()),
     }
+}
+
+/// The window embedding this one; a window nothing embeds is its own parent.
+/// Any reader sees it.
+///
+/// `null` for a sibling is never read: it is always a top-level window, and
+/// the bootstrap answers with the proxy itself.
+pub(crate) fn parent(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsValue, JsThrow> {
+    let WindowProxyData::Frame(frame) = &*this else {
+        return Ok(JsValue::Null);
+    };
+    match cx.live_frame(*frame) {
+        Some(state) => cx.new_frame_proxy(state.parent_frame().unwrap_or(*frame)),
+        None => Ok(JsValue::Null),
+    }
+}
+
+/// The outermost window around this one.
+pub(crate) fn top(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsValue, JsThrow> {
+    let WindowProxyData::Frame(frame) = &*this else {
+        return Ok(JsValue::Null);
+    };
+    let Some(mut state) = cx.live_frame(*frame) else {
+        return Ok(JsValue::Null);
+    };
+    while let Some(parent) = state.parent_frame().and_then(|id| cx.frame_state(id)) {
+        state = parent;
+    }
+    cx.new_frame_proxy(state.frame())
+}
+
+pub(crate) fn opener(_cx: &BindCx<'_>, _this: Rc<WindowProxyData>) -> Result<JsValue, JsThrow> {
+    Ok(JsValue::Null)
+}
+
+/// How many windows are nested directly in this one. Any reader sees it.
+pub(crate) fn length(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<f64, JsThrow> {
+    Ok(match &*this {
+        WindowProxyData::Frame(frame) => cx.live_child_frames(*frame).len() as f64,
+        WindowProxyData::Sibling(_) => 0.0,
+    })
+}
+
+pub(crate) fn name(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<String, JsThrow> {
+    read_open(cx, &this, "name", String::new(), |state| Ok(state.name()))
+}
+
+pub(crate) fn set_name(
+    cx: &BindCx<'_>,
+    this: Rc<WindowProxyData>,
+    value: String,
+) -> Result<(), JsThrow> {
+    read_open(cx, &this, "name", (), |state| {
+        state.set_name(&value);
+        Ok(())
+    })
+}
+
+/// The `<iframe>` holding this window, or `null` for the page's own window and
+/// for one whose embedder is of another origin.
+pub(crate) fn frame_element(
+    cx: &BindCx<'_>,
+    this: Rc<WindowProxyData>,
+) -> Result<JsValue, JsThrow> {
+    read_open(cx, &this, "frameElement", JsValue::Null, |state| {
+        let embedder = state.parent_frame().and_then(|id| cx.frame_state(id));
+        match embedder {
+            Some(embedder) if cx.same_origin_frame(&embedder) => cx
+                .frame_owner(state.frame())
+                .map_or(Ok(JsValue::Null), |owner| cx.node_to_js(owner)),
+            _ => Ok(JsValue::Null),
+        }
+    })
+}
+
+pub(crate) fn origin(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<String, JsThrow> {
+    read_open(cx, &this, "origin", String::from("null"), |state| {
+        Ok(state.origin())
+    })
+}
+
+pub(crate) fn is_secure_context(
+    cx: &BindCx<'_>,
+    this: Rc<WindowProxyData>,
+) -> Result<bool, JsThrow> {
+    read_open(cx, &this, "isSecureContext", false, |state| {
+        Ok(state.is_secure_context())
+    })
+}
+
+/// HTML: the method steps are to do nothing.
+pub(crate) fn blur(_cx: &BindCx<'_>, _this: Rc<WindowProxyData>) -> Result<(), JsThrow> {
+    Ok(())
 }
 
 pub(crate) fn close(_cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<(), JsThrow> {
@@ -86,9 +252,9 @@ pub(crate) fn location(cx: &BindCx<'_>, this: Rc<WindowProxyData>) -> Result<JsV
     // A frame of this page *can* be introspected — same thread, one arena — so
     // a same-origin read answers with a real `location`, as a browser does.
     // Only the cross-origin and cross-thread cases throw.
+    // A discarded one has nowhere to go and says so: `about:blank`.
     if let WindowProxyData::Frame(frame) = &*this
-        && let Some(state) = cx.frame_state(*frame)
-        && cx.same_origin_frame(&state)
+        && matches!(reach(cx, &this), Reach::Open(_) | Reach::Discarded)
     {
         return frame_location_object(cx, *frame);
     }
@@ -321,27 +487,33 @@ fn frame_location_object(
     frame: oxidepage_base::FrameId,
 ) -> Result<JsValue, JsThrow> {
     let object = cx.scope.new_object().map_err(JsThrow::from)?;
-    let read_href = {
-        let cx_state = Rc::clone(&cx.state);
-        move |scope: &dyn oxidepage_js::JsScope| -> Result<JsValue, JsThrow> {
-            let _ = scope;
-            let Some(state) = cx_state.frame.global.frame_state(frame) else {
-                return Ok(JsValue::String(String::from("about:blank")));
-            };
-            let url = cx_state
-                .dom
-                .borrow()
-                .document_url_of(state.document())
-                .to_owned();
-            Ok(JsValue::String(url))
-        }
+    // Every read asks again whether it may: script can keep this object while
+    // the frame goes on to another origin, or is removed.
+    let read_href = move |scope: &dyn oxidepage_js::JsScope| -> Result<JsValue, JsThrow> {
+        let cx = BindCx {
+            scope,
+            state: crate::cx::world_state(scope)?,
+        };
+        read_open(
+            &cx,
+            &WindowProxyData::Frame(frame),
+            "location",
+            JsValue::String(String::from("about:blank")),
+            |state| {
+                let dom = cx.state.dom.borrow();
+                Ok(JsValue::String(
+                    dom.document_url_of(state.document()).to_owned(),
+                ))
+            },
+        )
     };
     let getter = JsValue::Object(
         cx.scope
-            .new_function("get href", 0, {
-                let read_href = read_href.clone();
-                Rc::new(move |scope: &dyn oxidepage_js::JsScope, _call| read_href(scope))
-            })
+            .new_function(
+                "get href",
+                0,
+                Rc::new(move |scope: &dyn oxidepage_js::JsScope, _call| read_href(scope)),
+            )
             .map_err(JsThrow::from)?,
     );
     let navigate = move |scope: &dyn oxidepage_js::JsScope,
@@ -384,10 +556,11 @@ fn frame_location_object(
     }
     let to_string = JsValue::Object(
         cx.scope
-            .new_function("toString", 0, {
-                let read_href = read_href.clone();
-                Rc::new(move |scope: &dyn oxidepage_js::JsScope, _call| read_href(scope))
-            })
+            .new_function(
+                "toString",
+                0,
+                Rc::new(move |scope: &dyn oxidepage_js::JsScope, _call| read_href(scope)),
+            )
             .map_err(JsThrow::from)?,
     );
     cx.scope

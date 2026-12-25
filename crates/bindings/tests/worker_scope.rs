@@ -13,11 +13,11 @@ use oxidepage_bindings::{
     SerializedValue, SharedStorage, StorageAreaKind, WorkerHost, WorkerId, WorkerRequest,
     WorkerScope, WorkerScopeHost, WorkerType, WorldId, WorldState, deliver_from_worker,
     deliver_to_worker, deliver_worker_error, deliver_worker_failure, forget_worker, install,
-    install_worker, microtask_checkpoint, process_finalized, report_worker_exception,
+    install_worker, microtask_checkpoint, process_finalized, report_exception,
 };
 use oxidepage_dom::{ParseOptions, parse_document};
 use oxidepage_js::{JsEngine, JsRealm, JsValue, QuickJsEngine, QuickJsRealm, RealmOptions};
-use oxidepage_net::{Credentials, NetRequest};
+use oxidepage_net::{BlobCapture, Credentials, NetRequest};
 
 #[derive(Default)]
 struct Hooks {
@@ -122,7 +122,14 @@ impl WorkerScopeHost for FakePage {
     fn is_stopped(&self) -> bool {
         self.stops.get() && !self.posted.borrow().is_empty()
     }
-    fn import_script(&self, url: &str) -> Result<ImportedScript, String> {
+    fn capture_blob(&self, _url: &str) -> Option<BlobCapture> {
+        None
+    }
+    fn import_script(
+        &self,
+        url: &str,
+        _blob: Option<BlobCapture>,
+    ) -> Result<ImportedScript, String> {
         self.imported.borrow_mut().push(url.to_owned());
         let scripts = self.scripts.borrow();
         scripts.get(url).cloned().ok_or_else(|| "404".to_owned())
@@ -223,6 +230,7 @@ fn worker_of_type(worker_type: WorkerType) -> (Realm, Rc<FakePage>) {
         WorkerScope {
             name: "counter".to_owned(),
             worker_type,
+            is_secure_context: true,
             host: Rc::clone(&page) as Rc<dyn WorkerScopeHost>,
         },
     )
@@ -247,17 +255,18 @@ fn worker() -> (Realm, Rc<FakePage>) {
 #[test]
 fn a_worker_has_exactly_these_globals() {
     const OWN: &str = "
-        AbortController AbortSignal Blob ByteLengthQueuingStrategy CountQueuingStrategy CustomEvent DOMException DOMRect DOMRectReadOnly
-        DedicatedWorkerGlobalScope ErrorEvent Event EventTarget File FileList FileReader FormData
+        AbortController AbortSignal Blob ByteLengthQueuingStrategy CountQueuingStrategy Crypto
+        CustomEvent DOMException DOMRect DOMRectReadOnly DedicatedWorkerGlobalScope
+        ErrorEvent Event EventTarget File FileList FileReader FormData
         Headers MessageEvent Performance PerformanceEntry PerformanceMark PerformanceMeasure
         PerformanceObserver PerformanceObserverEntryList PerformanceResourceTiming ProgressEvent
         ReadableStream ReadableStreamDefaultController ReadableStreamDefaultReader Request Response
         TextDecoder TextEncoder URL URLSearchParams WorkerGlobalScope WorkerLocation
         WorkerNavigator WritableStream WritableStreamDefaultController WritableStreamDefaultWriter
         XMLHttpRequest XMLHttpRequestEventTarget XMLHttpRequestUpload
-        atob btoa clearInterval clearTimeout close console crypto fetch name onmessage
-        onmessageerror performance postMessage queueMicrotask setInterval setTimeout
-        structuredClone";
+        atob btoa clearInterval clearTimeout close console crossOriginIsolated crypto fetch
+        isSecureContext name onmessage onmessageerror origin performance postMessage
+        queueMicrotask reportError setInterval setTimeout structuredClone";
     const INHERITED: &str = "
         addEventListener dispatchEvent importScripts location navigator onerror
         removeEventListener self";
@@ -521,7 +530,7 @@ fn a_message_reaches_the_worker_as_an_event() {
 fn run_task(worker: &Realm, script: &str) {
     worker.with_cx(|cx| {
         if let Err(error) = cx.scope.eval(script, "https://example.org/dir/worker.js") {
-            report_worker_exception(cx, ScriptErrorKind::Uncaught, &error);
+            report_exception(cx, ScriptErrorKind::Uncaught, &error);
         }
         microtask_checkpoint(cx);
     });

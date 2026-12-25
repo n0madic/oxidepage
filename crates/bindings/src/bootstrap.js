@@ -247,6 +247,87 @@
         },
     });
 
+    // What a window shows whoever holds its proxy, beside `window`, `self`,
+    // `frames` and its child windows by index (HTML's cross-origin
+    // properties); and what only the window's own thread could answer.
+    const nameSet = (...names) => {
+        const set = objectCreate(null);
+        for (const name of names) set[name] = true;
+        return set;
+    };
+    const ITSELF = nameSet("window", "self", "frames");
+    const SHOWN_TO_ALL = nameSet("closed", "close", "focus", "blur", "location",
+        "postMessage", "parent", "top", "opener", "length");
+    const UNKNOWN_OF_SIBLING = nameSet("opener", "length", "name", "frameElement",
+        "origin", "isSecureContext");
+    const { toStringTag, hasInstance, isConcatSpreadable } = Symbol;
+
+    // `iframe.contentWindow` and its kind: a Proxy over the `WindowProxy` host
+    // object. `reach(target)` says what the reader may see of that window and
+    // `child(target, i)` is its i-th child window. The checks here decide what
+    // reads as absent, refused or `undefined`; the members themselves check
+    // again, so nothing rests on this layer (ADR-0035 D4).
+    const OPEN = 0, OTHER_ORIGIN = 1, SIBLING = 2;
+    const windowProxies = (reach, child) => (target) => {
+        const refused = (prop) => new DOMException(
+            `Failed to access '${StringCtor(prop)}' on 'Window': blocked a frame `
+            + "from accessing a cross-origin frame", "SecurityError");
+        // An expando is the reader's own: it lives on the proxy's target.
+        const setOwn = (t, prop, value) => reflectDefineProperty(t, prop, {
+            value, writable: true, enumerable: true, configurable: true,
+        });
+        const isAbsent = (t, prop) => reach(t) === SIBLING && prop in UNKNOWN_OF_SIBLING;
+        const proxy = new Proxy(target, {
+            get(t, prop) {
+                if (prop in ITSELF) return proxy;
+                const how = reach(t);
+                const i = indexOf(prop);
+                if (i !== null && how !== SIBLING) {
+                    const found = child(t, i);
+                    if (found === undefined && how === OTHER_ORIGIN) throw refused(prop);
+                    return found;
+                }
+                if (how === OTHER_ORIGIN && !(prop in SHOWN_TO_ALL)) {
+                    if (prop === "then" || prop === toStringTag || prop === hasInstance
+                        || prop === isConcatSpreadable) return undefined;
+                    throw refused(prop);
+                }
+                if (reflectGetOwnPropertyDescriptor(t, prop) !== undefined) {
+                    return reflectGet(t, prop, t);
+                }
+                if (prop === toStringTag) return "Window";
+                if (how === SIBLING) {
+                    // `window.open` makes top-level windows only.
+                    if (prop === "parent" || prop === "top") return proxy;
+                    if (prop in UNKNOWN_OF_SIBLING) return undefined;
+                }
+                return reflectGet(t, prop, t);
+            },
+            set(t, prop, value) {
+                if (prop in ITSELF) return false;
+                const how = reach(t);
+                if (how === OTHER_ORIGIN && prop !== "location") throw refused(prop);
+                if (indexOf(prop) !== null) return false;
+                if (prop === "opener" || isAbsent(t, prop)) return setOwn(t, prop, value);
+                return reflectSet(t, prop, value, t);
+            },
+            has(t, prop) {
+                if (prop in ITSELF) return true;
+                const how = reach(t);
+                const i = indexOf(prop);
+                if (i !== null && how !== SIBLING) return child(t, i) !== undefined;
+                if (how === OTHER_ORIGIN && !(prop in SHOWN_TO_ALL)) {
+                    if (prop === "then") return false;
+                    throw refused(prop);
+                }
+                return isAbsent(t, prop)
+                    ? reflectGetOwnPropertyDescriptor(t, prop) !== undefined
+                    : reflectHas(t, prop);
+            },
+        });
+        return proxy;
+    };
+
     // CSSStyleDeclaration: a Proxy adding CSS-property access by IDL attribute
     // (style.backgroundColor), by dashed name (style["background-color"]), and
     // by index (style[0] === the declared property name). `initStyleProps`
@@ -559,6 +640,19 @@
     const deserialize = (text, buffers, hosts) => cloner().deserialize(text, buffers, hosts);
     // `postMessage(message, transfer)` and `postMessage(message, { transfer })`
     // are two overloads; WebIDL picks the list for whatever is iterable.
+    const throwValue = (value) => { throw value; };
+
+    // HTML's `lastModified`: the date in the page's own time zone.
+    const formatLastModified = (header) => {
+        let date = new DateCtor(header ?? NaN);
+        if (dateGetTime.call(date) !== dateGetTime.call(date)) date = new DateCtor();
+        const two = (n) => (n < 10 ? "0" : "") + n;
+        const year = date.getFullYear();
+        return `${two(date.getMonth() + 1)}/${two(date.getDate())}/`
+            + `${year < 1000 ? "0" : ""}${year < 100 ? "0" : ""}${two(year)} `
+            + `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+    };
+
     const transferOf = (list) => {
         if (list === undefined || list === null) return undefined;
         if (typeof list !== "object" && typeof list !== "function") {
@@ -636,6 +730,10 @@
         return new Uint8ArrayCtor(buffer, dvByteOffsetGet.call(value), dvByteLengthGet.call(value));
     };
 
+    // Filled in by `installLateGlobals`, where the streams are installed.
+    let readableStreamCheck = () => false;
+    const isReadableStream = (object) => readableStreamCheck(object);
+
     // Runs a custom-element constructor as an upgrade: `Reflect.construct(C,
     // [], C)` sets `new.target = C`, so the QuickJS subclass trampoline pins
     // the resulting object's prototype to `C.prototype`. The native
@@ -658,23 +756,76 @@
     // `isWindow` is false for a worker's global object, which gets the shared
     // part only: what `[Exposed=Window]` is for the interfaces the IDL installs.
     const installLateGlobals = (installStreams, isWindow) => {
+        // Makes a class a WebIDL interface object of this global.
+        const interfaceOf = (ctor) => {
+            for (const name of reflectOwnKeys(ctor.prototype)) {
+                if (name === "constructor") continue;
+                const desc = getOwnPropDesc(ctor.prototype, name);
+                desc.enumerable = true;
+                defineProp(ctor.prototype, name, desc);
+            }
+            defineProp(ctor.prototype, Symbol.toStringTag, {
+                value: ctor.name, writable: false, enumerable: false, configurable: true,
+            });
+            reflectDefineProperty(globalThis, ctor.name, {
+                value: ctor, writable: true, enumerable: false, configurable: true,
+            });
+        };
+
+        // HTML exposes it only to an agent cluster that is isolated from other
+        // origins (`crossOriginIsolated`), which no document here ever is.
+        reflectDeleteProperty(globalThis, "SharedArrayBuffer");
+
+        // `[Replaceable]` attributes: assigning one, or declaring a variable of
+        // its name, makes it an ordinary property.
+        const REPLACEABLE = ["origin", "performance", "screen", "parent", "length",
+            "innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio",
+            "screenX", "screenY", "screenLeft", "screenTop",
+            "scrollX", "scrollY", "pageXOffset", "pageYOffset"];
+        const replaceable = (name) => {
+            const member = getOwnPropDesc(globalThis, name);
+            if (member === undefined) return;
+            member.set = { set(value) {
+                reflectDefineProperty(globalThis, name, {
+                    value, writable: true, enumerable: true, configurable: true,
+                });
+            } }.set;
+            defineProp(member.set, "name", { value: `set ${name}` });
+            reflectDefineProperty(globalThis, name, member);
+        };
+        for (const name of REPLACEABLE) replaceable(name);
+
+        if (isWindow) {
+            // `null`, as this engine tracks no opener. Assigning `null` disowns
+            // an opener, so it leaves the attribute alone; any other value
+            // replaces it.
+            replaceable("opener");
+            const opener = getOwnPropDesc(globalThis, "opener");
+            const replaceOpener = opener.set;
+            opener.set = { set opener(value) {
+                if (value !== null) replaceOpener(value);
+            } };
+            opener.set = getOwnPropDesc(opener.set, "opener").set;
+            reflectDefineProperty(globalThis, "opener", opener);
+
+            // The status bar's text: HTML has it hold what was last assigned.
+            let status = "";
+            const holder = {
+                get status() { return status; },
+                set status(value) { status = `${value}`; },
+            };
+            reflectDefineProperty(globalThis, "status", getOwnPropDesc(holder, "status"));
+        }
+
         // WebIDL puts the members of a `[Global]` interface on the global object
-        // itself. `name` is `[Replaceable]` besides: assigning it, or declaring
-        // a variable of that name, makes it an ordinary property.
+        // itself.
         if (!isWindow) {
             const scope = globalThis.DedicatedWorkerGlobalScope.prototype;
             for (const key of Object.keys(scope)) {
-                const member = Object.getOwnPropertyDescriptor(scope, key);
-                if (key === "name") {
-                    member.set = (value) => {
-                        reflectDefineProperty(globalThis, key, {
-                            value, writable: true, enumerable: true, configurable: true,
-                        });
-                    };
-                }
-                reflectDefineProperty(globalThis, key, member);
+                reflectDefineProperty(globalThis, key, getOwnPropDesc(scope, key));
                 delete scope[key];
             }
+            replaceable("name");
         }
 
         // `AbortSignal.abort()` / `AbortSignal.timeout()` are static factories
@@ -1075,21 +1226,6 @@
             // Exactly the types this timeline records, so a page can tell that
             // paint, navigation or layout-shift entries will never come.
             const OBSERVABLE = objectFreeze(["mark", "measure", "resource"]);
-            const interfaceOf = (ctor) => {
-                for (const name of reflectOwnKeys(ctor.prototype)) {
-                    if (name === "constructor") continue;
-                    const desc = getOwnPropDesc(ctor.prototype, name);
-                    desc.enumerable = true;
-                    defineProp(ctor.prototype, name, desc);
-                }
-                defineProp(ctor.prototype, Symbol.toStringTag, {
-                    value: ctor.name, writable: false, enumerable: false, configurable: true,
-                });
-                reflectDefineProperty(globalThis, ctor.name, {
-                    value: ctor, writable: true, enumerable: false, configurable: true,
-                });
-            };
-
             let listEntries = null;
             const newEntryList = (entries) => {
                 listEntries = entries;
@@ -1270,44 +1406,61 @@
         // A non-cryptographic-strength note does not apply: `__oxide_randomBytes`
         // draws from the OS CSPRNG. `crypto.subtle` is not implemented (v1).
         if (typeof nativeRandomBytes === "function" && globalThis.crypto === undefined) {
-            const getRandomValues = function getRandomValues(view) {
-                if (!abIsView(view) || view instanceof DataView
-                    || view instanceof Float32Array || view instanceof Float64Array) {
-                    throw new DOMException(
-                        "Failed to execute 'getRandomValues' on 'Crypto': The provided "
-                        + "ArrayBufferView is not an integer-typed array.", "TypeMismatchError");
-                }
-                const byteLength = view.byteLength;
-                if (byteLength > 65536) {
-                    throw new DOMException(
-                        "Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's "
-                        + "byte length exceeds the number of bytes of entropy available.",
-                        "QuotaExceededError");
-                }
-                const bytes = nativeRandomBytes(byteLength);
-                const dest = new Uint8Array(view.buffer, view.byteOffset, byteLength);
-                for (let i = 0; i < byteLength; i++) dest[i] = bytes[i];
-                return view;
-            };
             const hex = [];
             for (let i = 0; i < 256; i++) hex.push((i < 16 ? "0" : "") + i.toString(16));
-            const randomUUID = function randomUUID() {
-                const b = nativeRandomBytes(16);
-                b[6] = (b[6] & 0x0f) | 0x40; // version 4
-                b[8] = (b[8] & 0x3f) | 0x80; // variant 10xx
-                return hex[b[0]] + hex[b[1]] + hex[b[2]] + hex[b[3]] + "-"
-                    + hex[b[4]] + hex[b[5]] + "-" + hex[b[6]] + hex[b[7]] + "-"
-                    + hex[b[8]] + hex[b[9]] + "-"
-                    + hex[b[10]] + hex[b[11]] + hex[b[12]] + hex[b[13]] + hex[b[14]] + hex[b[15]];
-            };
-            const cryptoObj = objectCreate(ObjectProto);
-            def(cryptoObj, "getRandomValues", getRandomValues);
-            def(cryptoObj, "randomUUID", randomUUID);
-            reflectDefineProperty(cryptoObj, Symbol.toStringTag,
-                { value: "Crypto", writable: false, enumerable: false, configurable: true });
-            reflectDefineProperty(globalThis, "crypto", {
-                value: cryptoObj, writable: false, enumerable: true, configurable: true,
-            });
+            let making = true;
+            class Crypto {
+                #brand;
+                constructor() {
+                    if (!making) throw new TypeError("Illegal constructor");
+                }
+                getRandomValues(array) {
+                    // The read is the brand check: it throws for anything that
+                    // is not a `Crypto`.
+                    this.#brand;
+                    if (arguments.length < 1) {
+                        throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': "
+                            + "1 argument required, but only 0 present.");
+                    }
+                    if (!abIsView(array)) {
+                        throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': "
+                            + "parameter 1 is not of type 'ArrayBufferView'.");
+                    }
+                    if (array instanceof DataView || array instanceof Float16Array
+                        || array instanceof Float32Array || array instanceof Float64Array) {
+                        throw new DOMException(
+                            "Failed to execute 'getRandomValues' on 'Crypto': The provided "
+                            + "ArrayBufferView is not an integer-typed array.", "TypeMismatchError");
+                    }
+                    const byteLength = array.byteLength;
+                    if (byteLength > 65536) {
+                        throw new DOMException(
+                            "Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's "
+                            + "byte length exceeds the number of bytes of entropy available.",
+                            "QuotaExceededError");
+                    }
+                    const bytes = nativeRandomBytes(byteLength);
+                    const dest = new Uint8Array(array.buffer, array.byteOffset, byteLength);
+                    for (let i = 0; i < byteLength; i++) dest[i] = bytes[i];
+                    return array;
+                }
+                randomUUID() {
+                    this.#brand;
+                    const b = nativeRandomBytes(16);
+                    b[6] = (b[6] & 0x0f) | 0x40; // version 4
+                    b[8] = (b[8] & 0x3f) | 0x80; // variant 10xx
+                    return hex[b[0]] + hex[b[1]] + hex[b[2]] + hex[b[3]] + "-"
+                        + hex[b[4]] + hex[b[5]] + "-" + hex[b[6]] + hex[b[7]] + "-"
+                        + hex[b[8]] + hex[b[9]] + "-"
+                        + hex[b[10]] + hex[b[11]] + hex[b[12]] + hex[b[13]] + hex[b[14]] + hex[b[15]];
+                }
+            }
+            interfaceOf(Crypto);
+            markInterface(Crypto);
+            const cryptoObj = new Crypto();
+            making = false;
+            defineProp(globalThis, "crypto",
+                getOwnPropDesc({ get crypto() { return cryptoObj; } }, "crypto"));
         }
 
         // === CSS namespace (escape + supports) ===
@@ -1816,11 +1969,12 @@
         }
 
         // === Streams, and `Response.body` over them (ADR-0048) ===
-        const { oneChunkStream } = installStreams({
+        const { oneChunkStream, isReadableStream } = installStreams({
             AbortController, AbortSignal, markInterface,
             addEventListener: globalThis.EventTarget.prototype.addEventListener,
             removeEventListener: globalThis.EventTarget.prototype.removeEventListener,
         });
+        readableStreamCheck = isReadableStream;
         // The body is buffered natively, so the stream yields it as one chunk
         // on the first read; taking (or cancelling) it marks the body used.
         const ResponseProto = globalThis.Response.prototype;
@@ -1967,12 +2121,12 @@
 
     return {
         newWrapperMap, cacheGet, cacheSet, newWeakRef, derefWeakRef,
-        collectionProxy, installIterable, installValueIterator, adoptedSheetsProxy,
+        collectionProxy, windowProxies, installIterable, installValueIterator, adoptedSheetsProxy,
         setToStringTag, setUnscopables, makeDomException,
         jsonParse, serialize, detach, deserialize, transferOf,
         makePromise, resolvedPromise, recordPairs, installParamsIterable,
         freeze, initStyleProps, styleProxy, datasetProxy, deleteProperty,
-        blobParts, bufferSource,
+        blobParts, bufferSource, isReadableStream, throwValue, formatLastModified,
         ceConstruct, installLateGlobals, enqueueMicrotask, newStorageEvent,
         setStorageKeys, performanceNotification,
         objectPrototype: Object.prototype,

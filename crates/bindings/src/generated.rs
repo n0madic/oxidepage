@@ -1490,6 +1490,29 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_getter(
         &proto_document,
+        "lastModified",
+        gen_document_get_last_modified,
+    )?;
+    cx.define_getter(&proto_document, "hidden", gen_document_get_hidden)?;
+    cx.define_getter(
+        &proto_document,
+        "visibilityState",
+        gen_document_get_visibility_state,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onvisibilitychange",
+        gen_document_get_onvisibilitychange,
+        gen_document_set_onvisibilitychange,
+    )?;
+    cx.define_method(
+        &proto_document,
+        "getElementsByName",
+        1,
+        gen_document_get_elements_by_name,
+    )?;
+    cx.define_getter(
+        &proto_document,
         "currentScript",
         gen_document_get_current_script,
     )?;
@@ -2604,6 +2627,8 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_getter(&proto_window, "closed", gen_window_get_closed)?;
     cx.define_method(&proto_window, "close", 0, gen_window_close)?;
+    cx.define_method(&proto_window, "focus", 0, gen_window_focus)?;
+    cx.define_method(&proto_window, "blur", 0, gen_window_blur)?;
     cx.define_method(&proto_window, "matchMedia", 1, gen_window_match_media)?;
     cx.define_method(&proto_window, "open", 0, gen_window_open)?;
     cx.define_method(&proto_window, "alert", 0, gen_window_alert)?;
@@ -3204,6 +3229,18 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor_ce(
         &proto_html_element,
+        "draggable",
+        gen_html_element_get_draggable,
+        gen_html_element_set_draggable,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_element,
+        "spellcheck",
+        gen_html_element_get_spellcheck,
+        gen_html_element_set_spellcheck,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_element,
         "innerText",
         gen_html_element_get_inner_text,
         gen_html_element_set_inner_text,
@@ -3225,6 +3262,12 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "tabIndex",
         gen_html_element_get_tab_index,
         gen_html_element_set_tab_index,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "nonce",
+        gen_html_element_get_nonce,
+        gen_html_element_set_nonce,
     )?;
     cx.define_getter(&proto_html_element, "dataset", gen_html_element_get_dataset)?;
     cx.define_method(&proto_html_element, "click", 0, gen_html_element_click)?;
@@ -5154,6 +5197,12 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         &proto_html_option_element,
         CtorSpec::Illegal,
     )?;
+    cx.define_legacy_factory(
+        "Option",
+        &proto_html_option_element,
+        0,
+        gen_option_legacy_factory,
+    )?;
 
     let proto_html_opt_group_element =
         cx.begin_interface("HTMLOptGroupElement", Some("HTMLElement"))?;
@@ -5352,6 +5401,7 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         0,
         gen_navigator_java_enabled,
     )?;
+    cx.define_method(&proto_navigator, "sendBeacon", 1, gen_navigator_send_beacon)?;
     cx.finish_interface("Navigator", &proto_navigator, CtorSpec::Illegal)?;
 
     let proto_screen = cx.begin_interface("Screen", None)?;
@@ -5595,11 +5645,33 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     cx.define_getter(&proto_window_proxy, "closed", gen_window_proxy_get_closed)?;
     cx.define_method(&proto_window_proxy, "close", 0, gen_window_proxy_close)?;
     cx.define_method(&proto_window_proxy, "focus", 0, gen_window_proxy_focus)?;
+    cx.define_method(&proto_window_proxy, "blur", 0, gen_window_proxy_blur)?;
     cx.define_accessor(
         &proto_window_proxy,
         "location",
         gen_window_proxy_get_location,
         gen_window_proxy_set_location,
+    )?;
+    cx.define_getter(&proto_window_proxy, "parent", gen_window_proxy_get_parent)?;
+    cx.define_getter(&proto_window_proxy, "top", gen_window_proxy_get_top)?;
+    cx.define_getter(&proto_window_proxy, "opener", gen_window_proxy_get_opener)?;
+    cx.define_getter(&proto_window_proxy, "length", gen_window_proxy_get_length)?;
+    cx.define_accessor(
+        &proto_window_proxy,
+        "name",
+        gen_window_proxy_get_name,
+        gen_window_proxy_set_name,
+    )?;
+    cx.define_getter(
+        &proto_window_proxy,
+        "frameElement",
+        gen_window_proxy_get_frame_element,
+    )?;
+    cx.define_getter(&proto_window_proxy, "origin", gen_window_proxy_get_origin)?;
+    cx.define_getter(
+        &proto_window_proxy,
+        "isSecureContext",
+        gen_window_proxy_get_is_secure_context,
     )?;
     cx.define_method(
         &proto_window_proxy,
@@ -5821,6 +5893,12 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 
     let proto_svg_element = cx.begin_interface("SVGElement", Some("Element"))?;
     cx.define_getter(&proto_svg_element, "dataset", gen_svg_element_get_dataset)?;
+    cx.define_accessor(
+        &proto_svg_element,
+        "nonce",
+        gen_svg_element_get_nonce,
+        gen_svg_element_set_nonce,
+    )?;
     cx.finish_interface("SVGElement", &proto_svg_element, CtorSpec::Illegal)?;
 
     let proto_svga_element = cx.begin_interface("SVGAElement", Some("SVGElement"))?;
@@ -7598,6 +7676,47 @@ fn gen_document_set_onreadystatechange(
     let a0 = call.arg(0);
     imp::document::set_onreadystatechange(cx, this, a0)?;
     Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_last_modified(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(JsValue::String(imp::document::last_modified(cx, this)?))
+}
+
+fn gen_document_get_hidden(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(JsValue::Bool(imp::document::hidden(cx, this)?))
+}
+
+fn gen_document_get_visibility_state(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(JsValue::String(imp::document::visibility_state(cx, this)?))
+}
+
+fn gen_document_get_onvisibilitychange(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    imp::document::onvisibilitychange(cx, this)
+}
+
+fn gen_document_set_onvisibilitychange(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    cx.require_args(call, 1, "Document.onvisibilitychange setter")?;
+    let a0 = call.arg(0);
+    imp::document::set_onvisibilitychange(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_elements_by_name(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    cx.require_args(call, 1, "Document.getElementsByName")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::document::get_elements_by_name(cx, this, a0)
 }
 
 fn gen_document_get_current_script(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
@@ -10295,6 +10414,18 @@ fn gen_window_close(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow
     Ok(JsValue::Undefined)
 }
 
+fn gen_window_focus(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    imp::window::focus(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_blur(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    imp::window::blur(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
 fn gen_window_match_media(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window(&call.this)?;
     cx.require_args(call, 1, "Window.matchMedia")?;
@@ -11522,6 +11653,32 @@ fn gen_html_element_set_access_key(cx: &BindCx<'_>, call: &HostCall) -> Result<J
     Ok(JsValue::Undefined)
 }
 
+fn gen_html_element_get_draggable(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Bool(imp::html_element::draggable(cx, this)?))
+}
+
+fn gen_html_element_set_draggable(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLElement.draggable setter")?;
+    let a0 = cx.arg_bool(call, 0);
+    imp::html_element::set_draggable(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_spellcheck(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Bool(imp::html_element::spellcheck(cx, this)?))
+}
+
+fn gen_html_element_set_spellcheck(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLElement.spellcheck setter")?;
+    let a0 = cx.arg_bool(call, 0);
+    imp::html_element::set_spellcheck(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
 fn gen_html_element_get_inner_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_element(&call.this)?;
     Ok(JsValue::String(imp::html_element::inner_text(cx, this)?))
@@ -11571,6 +11728,19 @@ fn gen_html_element_set_tab_index(cx: &BindCx<'_>, call: &HostCall) -> Result<Js
     cx.require_args(call, 1, "HTMLElement.tabIndex setter")?;
     let a0 = cx.arg_i32(call, 0)?;
     imp::html_element::set_tab_index(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_nonce(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::String(imp::html_element::nonce(cx, this)?))
+}
+
+fn gen_html_element_set_nonce(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLElement.nonce setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::html_element::set_nonce(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
 
@@ -15323,6 +15493,14 @@ fn gen_html_option_element_get_form(cx: &BindCx<'_>, call: &HostCall) -> Result<
     cx.opt_node_to_js(ret)
 }
 
+fn gen_option_legacy_factory(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let a0 = cx.arg_dom_string_or(call, 0, "")?;
+    let a1 = cx.arg_opt_dom_string(call, 1)?;
+    let a2 = cx.arg_bool_or(call, 2, false);
+    let a3 = cx.arg_bool_or(call, 3, false);
+    imp::html_option_element::factory_option(cx, call, a0, a1, a2, a3)
+}
+
 fn gen_html_opt_group_element_get_disabled(
     cx: &BindCx<'_>,
     call: &HostCall,
@@ -15735,6 +15913,16 @@ fn gen_navigator_get_mime_types(cx: &BindCx<'_>, call: &HostCall) -> Result<JsVa
 fn gen_navigator_java_enabled(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_navigator(&call.this)?;
     Ok(JsValue::Bool(imp::navigator::java_enabled(cx, this)?))
+}
+
+fn gen_navigator_send_beacon(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_navigator(&call.this)?;
+    cx.require_args(call, 1, "Navigator.sendBeacon")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    Ok(JsValue::Bool(imp::navigator::send_beacon(
+        cx, this, a0, a1,
+    )?))
 }
 
 fn gen_screen_get_width(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
@@ -16286,6 +16474,12 @@ fn gen_window_proxy_focus(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, J
     Ok(JsValue::Undefined)
 }
 
+fn gen_window_proxy_blur(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    imp::window_proxy::blur(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
 fn gen_window_proxy_get_location(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window_proxy(&call.this)?;
     imp::window_proxy::location(cx, this)
@@ -16297,6 +16491,62 @@ fn gen_window_proxy_set_location(cx: &BindCx<'_>, call: &HostCall) -> Result<JsV
     let a0 = call.arg(0);
     imp::window_proxy::set_location(cx, this, a0)?;
     Ok(JsValue::Undefined)
+}
+
+fn gen_window_proxy_get_parent(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    imp::window_proxy::parent(cx, this)
+}
+
+fn gen_window_proxy_get_top(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    imp::window_proxy::top(cx, this)
+}
+
+fn gen_window_proxy_get_opener(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    imp::window_proxy::opener(cx, this)
+}
+
+fn gen_window_proxy_get_length(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    Ok(JsValue::Number(imp::window_proxy::length(cx, this)?))
+}
+
+fn gen_window_proxy_get_name(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    Ok(JsValue::String(imp::window_proxy::name(cx, this)?))
+}
+
+fn gen_window_proxy_set_name(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    cx.require_args(call, 1, "WindowProxy.name setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::window_proxy::set_name(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_proxy_get_frame_element(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    imp::window_proxy::frame_element(cx, this)
+}
+
+fn gen_window_proxy_get_origin(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    Ok(JsValue::String(imp::window_proxy::origin(cx, this)?))
+}
+
+fn gen_window_proxy_get_is_secure_context(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window_proxy(&call.this)?;
+    Ok(JsValue::Bool(imp::window_proxy::is_secure_context(
+        cx, this,
+    )?))
 }
 
 fn gen_window_proxy_post_message(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
@@ -16650,6 +16900,19 @@ fn gen_intersection_observer_entry_get_target(
 fn gen_svg_element_get_dataset(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_element(&call.this)?;
     imp::svg_element::dataset(cx, this)
+}
+
+fn gen_svg_element_get_nonce(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::String(imp::svg_element::nonce(cx, this)?))
+}
+
+fn gen_svg_element_set_nonce(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "SVGElement.nonce setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::svg_element::set_nonce(cx, this, a0)?;
+    Ok(JsValue::Undefined)
 }
 
 fn gen_svga_element_get_href(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {

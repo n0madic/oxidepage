@@ -37,7 +37,7 @@ pub mod record;
 pub mod service;
 pub mod timing;
 
-pub use blob::{BlobUrlError, BlobUrlStore};
+pub use blob::{BlobCapture, BlobUrlError, BlobUrlStore};
 pub use cache::{CachePartition, HttpCache};
 pub use client::HttpClient;
 pub use cookies::{CookieJar, CookieSource, CookieView, SameSiteContext};

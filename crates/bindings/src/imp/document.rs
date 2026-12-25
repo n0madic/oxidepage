@@ -261,6 +261,52 @@ pub(crate) fn set_onreadystatechange(
     Ok(())
 }
 
+pub(crate) fn onvisibilitychange(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
+    Ok(crate::imp::event_handler(cx, this, "visibilitychange"))
+}
+
+pub(crate) fn set_onvisibilitychange(
+    cx: &BindCx<'_>,
+    this: NodeId,
+    value: JsValue,
+) -> Result<(), JsThrow> {
+    crate::imp::set_event_handler(cx, this, "visibilitychange", value);
+    Ok(())
+}
+
+/// The browsing context rendering `this`, whichever realm is asking.
+fn frame_of(cx: &BindCx<'_>, this: NodeId) -> Option<std::rc::Rc<crate::state::FrameShared>> {
+    cx.state.frame.global.frame_of_document(this)
+}
+
+/// A page here is visible; a document with no browsing context is not.
+pub(crate) fn hidden(cx: &BindCx<'_>, this: NodeId) -> Result<bool, JsThrow> {
+    Ok(frame_of(cx, this).is_none())
+}
+
+pub(crate) fn visibility_state(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
+    let state = if hidden(cx, this)? {
+        "hidden"
+    } else {
+        "visible"
+    };
+    Ok(state.to_owned())
+}
+
+/// When the document last changed as its response says, or the time of asking.
+pub(crate) fn last_modified(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
+    let header = frame_of(cx, this).and_then(|frame| frame.last_modified.borrow().clone());
+    cx.format_last_modified(header)
+}
+
+pub(crate) fn get_elements_by_name(
+    cx: &BindCx<'_>,
+    this: NodeId,
+    name: String,
+) -> Result<JsValue, JsThrow> {
+    cx.new_collection("NodeList", CollectionData::ByName { root: this, name })
+}
+
 pub(crate) fn content_type(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
     Ok(cx
         .state

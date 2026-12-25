@@ -477,6 +477,32 @@ fn finalized_host_objects_are_reported() {
 /// exception stays pending it is picked up by the *next* thing that inspects
 /// the context, surfacing as a stack-less "RustClass object expected" against
 /// whichever innocent script ran afterwards.
+/// Probing a value that is not a host object makes no error, so a page's own
+/// `Error.prepareStackTrace` never hears of the engine's brand checks.
+#[test]
+fn host_payload_miss_calls_no_page_hook() {
+    let r = realm();
+    r.with_scope(|s| {
+        let host = s.new_host_object(None, 7, 1).unwrap();
+        assert_eq!(s.host_payload(&JsValue::Object(host)), Some((7, 1)));
+        s.eval(
+            "globalThis.calls = 0; Error.prepareStackTrace = () => { calls++; return ''; };",
+            "t.js",
+        )
+        .unwrap();
+        for source in ["({})", "[]", "(() => 0)", "new Map()", "new Proxy({}, {})"] {
+            let value = s.eval(source, "t.js").unwrap();
+            assert_eq!(s.host_payload(&value), None, "{source}");
+        }
+        assert_eq!(s.eval("calls", "t.js").unwrap().as_number(), Some(0.0));
+        s.eval("new Error('x').stack", "t.js").unwrap();
+        assert!(
+            matches!(s.eval("calls > 0", "t.js").unwrap(), JsValue::Bool(true)),
+            "the hook the test watches does work"
+        );
+    });
+}
+
 #[test]
 fn host_payload_miss_leaves_no_pending_exception() {
     let realm = realm();

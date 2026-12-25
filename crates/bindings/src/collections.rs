@@ -44,6 +44,8 @@ pub(crate) enum CollectionData {
         root: NodeId,
         kind: DocumentElements,
     },
+    /// Live `document.getElementsByName()`: the HTML elements with that `name`.
+    ByName { root: NodeId, name: String },
     /// Live `DOMTokenList` over an element attribute's tokens.
     TokenList { element: NodeId, attr: LocalName },
     /// Live `form.elements`: the listed controls owned by this form, in tree
@@ -147,6 +149,13 @@ impl CollectionData {
             CollectionData::Document { root, kind } => {
                 Self::element_descendants(dom, *root, |dom, id| {
                     kind.matches(dom.node(id).as_element().expect("filtered to elements"))
+                })
+            }
+            CollectionData::ByName { root, name } => {
+                let attr = oxidepage_dom::node::attr_name(LocalName::from("name"));
+                Self::element_descendants(dom, *root, |dom, id| {
+                    let el = dom.node(id).as_element().expect("filtered to elements");
+                    el.is_html_element() && el.attr(&attr).is_some_and(|value| **value == **name)
                 })
             }
             CollectionData::TokenList { .. } => Vec::new(),

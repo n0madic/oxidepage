@@ -42,6 +42,14 @@ pub(crate) fn close(cx: &BindCx<'_>, _this: EventTargetKey) -> Result<(), JsThro
     Ok(())
 }
 
+pub(crate) fn focus(_cx: &BindCx<'_>, _this: EventTargetKey) -> Result<(), JsThrow> {
+    Ok(())
+}
+
+pub(crate) fn blur(_cx: &BindCx<'_>, _this: EventTargetKey) -> Result<(), JsThrow> {
+    Ok(())
+}
+
 pub(crate) fn match_media(
     cx: &BindCx<'_>,
     _this: EventTargetKey,
@@ -116,9 +124,6 @@ pub(crate) fn open(
         // The calling window *is* its own `WindowProxy`, which is what a
         // browser returns for `_self`; for another context of this page the
         // proxy of that context is the honest answer.
-        if context.frame() == cx.state.frame.frame() {
-            return Ok(JsValue::Object(cx.with_js(|js| js.global.clone())?));
-        }
         return cx.new_frame_proxy(context.frame());
     }
 

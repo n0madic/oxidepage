@@ -921,8 +921,6 @@ css/cssom-view/resizeTo-negative.html	resizeTo(-1, -1) might shrink window size,
 css/cssom-view/screen-detached-frame.html	Window.screen on detached frame	FAIL
 css/cssom-view/screen-detached-frame.html	__harness__	OK
 css/cssom-view/screenLeftTop.html	__harness__	OK
-css/cssom-view/screenLeftTop.html	screenLeft	FAIL
-css/cssom-view/screenLeftTop.html	screenTop	FAIL
 css/cssom-view/scroll-back-to-initial-position.html	__harness__	OK
 css/cssom-view/scroll-behavior-default-css.html	Make sure the page is ready for animation.	FAIL
 css/cssom-view/scroll-behavior-default-css.html	Smooth scrolling of an element with default scroll-behavior	FAIL
@@ -6292,7 +6290,6 @@ workers/interfaces/WorkerUtils/importScripts/009.html	__harness__	OK
 workers/interfaces/WorkerUtils/importScripts/010.html	__harness__	OK
 workers/interfaces/WorkerUtils/importScripts/011.html	__harness__	OK
 workers/interfaces/WorkerUtils/importScripts/012.html	__harness__	OK
-workers/interfaces/WorkerUtils/importScripts/blob-url.worker.html	Revoking a blob URL in an earlier script will not fail	FAIL
 workers/interfaces/WorkerUtils/importScripts/blob-url.worker.html	__harness__	OK
 workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Cross-origin syntax error	FAIL
 workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Cross-origin throw	FAIL

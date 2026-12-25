@@ -1258,9 +1258,9 @@ impl HostHooks for LoopHooks {
         })
     }
 
-    fn revoke_blob_url(&self, url: &str) {
+    fn revoke_blob_url(&self, url: &str, awaited: bool) {
         if let Some(net) = self.net.borrow().as_ref() {
-            net.revoke_blob_url(url);
+            net.revoke_blob_url(url, awaited);
         }
     }
 
@@ -1465,6 +1465,13 @@ impl CssFetcher for PageCssFetcher {
     }
 }
 
+/// Gives a request made for something the page queued earlier in the task the
+/// blob its URL named then, even if the script has revoked the URL since.
+fn with_awaited_blob(net: &NetService, mut request: NetRequest) -> NetRequest {
+    request.blob = net.awaited_blob(&request.url);
+    request
+}
+
 /// Fetches one module for `frame`, blocking the page thread (tokio workers
 /// deliver the bytes). Returns its source and the URL it finally came from.
 ///
@@ -1478,7 +1485,10 @@ fn fetch_module(
 ) -> Result<(String, String), String> {
     // Tagged with the context (ADR-0044): an untagged fetch would count as the
     // top-level document's.
-    let request = NetRequest::module(url, &frame.initiator()).in_frame(frame.frame());
+    let request = with_awaited_blob(
+        net,
+        NetRequest::module(url, &frame.initiator()).in_frame(frame.frame()),
+    );
     let out = net
         .fetch_blocking(request)
         .map_err(|e| format!("module `{url}`: {e}"))?;
@@ -2136,6 +2146,10 @@ impl Page {
             None,
             preserve_contexts,
         );
+        if !preserve_contexts {
+            // The embedder's markup came with no response.
+            self.shared.set_last_modified(None);
+        }
         self.preserving_contexts.set(preserve_contexts);
         let result = self.load_document(html, wait_until);
         self.preserving_contexts.set(false);
@@ -3162,6 +3176,7 @@ impl Page {
             ),
             None => NetRequest::navigation_with(url.to_owned(), initiator.as_ref(), reload),
         };
+        let request = with_awaited_blob(&self.net, request);
         // Drop the outgoing document's retained bodies *before* the new
         // document is fetched, not in `reset_for_navigation`: that runs after
         // the fetch, so clearing there would throw away the body of the very
@@ -3207,6 +3222,8 @@ impl Page {
             return Ok(());
         }
 
+        self.shared
+            .set_last_modified(header_value(&outcome.head.headers, "last-modified"));
         self.state.set_referrer(
             initiator
                 .as_ref()
@@ -4061,9 +4078,12 @@ impl Page {
             .map(|u| u.to_string())
     }
 
-    /// Records which browsing context a subresource request belongs to, so a
-    /// `Network.*` event can name the frame that initiated it (ADR-0035 D9).
+    /// Completes the request of a subresource of `node`: records which browsing
+    /// context it belongs to, so a `Network.*` event can name the frame that
+    /// initiated it (ADR-0035 D9), and what a `blob:` URL named when the
+    /// element was queued (ADR-0042).
     fn tag_frame(&self, request: NetRequest, node: NodeId) -> NetRequest {
+        let request = with_awaited_blob(&self.net, request);
         match self.frame_of(node) {
             Some(frame) => request.in_frame(frame.id()),
             None => request,
@@ -4911,6 +4931,13 @@ impl Page {
             self.start_visible_image_loads();
             // Elements with `background-image: url(...)` start loads too.
             self.start_background_image_loads();
+            // Every load an element had queued has started by now, unless one
+            // of the steps above ran script that queued another.
+            if !self.state.dom.borrow().has_pending_resource_updates()
+                && !self.state.frame.global.has_pending_navigation()
+            {
+                self.net.forget_awaited_blobs();
+            }
             // Inline `<svg>` elements (logos, icons) rasterize locally.
             self.rasterize_inline_svgs();
             // `@font-face` rules fetch their `src:` fonts.
@@ -5130,7 +5157,7 @@ impl Page {
         // `srcdoc` wins over `src`, and inherits the embedder's origin rather
         // than deriving one from a URL it does not have (ADR-0035 D4).
         if let Some(html) = srcdoc {
-            self.load_frame_document(&frame, owner, &html, &parent_url);
+            self.load_frame_document(&frame, owner, &html, &parent_url, None);
             return true;
         }
 
@@ -5155,7 +5182,7 @@ impl Page {
                 // to `about:blank` like any other, replacing whatever the frame
                 // shows and firing `load` when it commits.
                 let inherited = self.inherited_blank_url(owner);
-                self.load_frame_document(&frame, owner, "", &inherited);
+                self.load_frame_document(&frame, owner, "", &inherited, None);
             }
             return true;
         };
@@ -5173,7 +5200,7 @@ impl Page {
         if url == "about:blank" {
             // …and it inherits the embedder's origin, exactly as the document
             // the context was born with does.
-            self.load_frame_document(&frame, owner, "", &parent_url);
+            self.load_frame_document(&frame, owner, "", &parent_url, None);
             return true;
         }
 
@@ -5234,7 +5261,7 @@ impl Page {
         // than deriving an opaque one from `about:`.
         if url == "about:blank" {
             let inherited = self.inherited_blank_url(owner);
-            self.load_frame_document(frame, owner, "", &inherited);
+            self.load_frame_document(frame, owner, "", &inherited, None);
             return;
         }
         // A form submission targeting this frame carries its entry list, and
@@ -5254,6 +5281,7 @@ impl Page {
             None => NetRequest::frame_navigation(url, initiator),
         }
         .in_frame(frame.id());
+        let request = with_awaited_blob(&self.net, request);
         match self.net.fetch_blocking(request) {
             Ok(outcome) => {
                 let final_url = outcome.head.final_url.clone();
@@ -5263,7 +5291,8 @@ impl Page {
                     .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
                 let decoded =
                     oxidepage_dom::decode::decode_document_bytes(&outcome.body, transport);
-                self.load_frame_document(frame, owner, &decoded.text, &final_url);
+                let last_modified = header_value(&outcome.head.headers, "last-modified");
+                self.load_frame_document(frame, owner, &decoded.text, &final_url, last_modified);
             }
             Err(error) => {
                 self.hooks
@@ -5339,7 +5368,7 @@ impl Page {
                     self.load_frame_url(&frame, owner, &url, &initiator, body);
                 }
                 oxidepage_bindings::PendingNavigation::ReplaceDocument { html, .. } => {
-                    self.load_frame_document(&frame, owner, &html, &current);
+                    self.load_frame_document(&frame, owner, &html, &current, None);
                 }
                 oxidepage_bindings::PendingNavigation::JavaScriptUrl { source } => {
                     let world = frame.shared().default_world();
@@ -5367,7 +5396,14 @@ impl Page {
     /// replacement and for every later navigation, and so every id the old
     /// document handed out dies by the ordinary generation bump when its slots
     /// are freed.
-    fn load_frame_document(&self, frame: &Rc<frame::Frame>, owner: NodeId, html: &str, url: &str) {
+    fn load_frame_document(
+        &self,
+        frame: &Rc<frame::Frame>,
+        owner: NodeId,
+        html: &str,
+        url: &str,
+        last_modified: Option<String>,
+    ) {
         // HTML applies `sandbox` **at load**, so a later attribute change
         // affects the next document rather than this one.
         frame.shared().set_sandbox(self.sandbox_of(owner));
@@ -5392,6 +5428,7 @@ impl Page {
             document
         };
         frame.shared().set_document(document);
+        frame.shared().set_last_modified(last_modified);
         // The outgoing document's `load`, if still owed, is never coming, and
         // nor are the scripts it deferred; the new one starts its lifecycle
         // over.
@@ -6524,7 +6561,9 @@ impl Page {
         if let Some(frame) = frame {
             request = request.in_frame(frame);
         }
-        let id = self.net.start_resource(request);
+        let id = self
+            .net
+            .start_resource(with_awaited_blob(&self.net, request));
         self.in_flight.set(self.in_flight.get() + 1);
         self.pending_images.borrow_mut().insert(
             id,

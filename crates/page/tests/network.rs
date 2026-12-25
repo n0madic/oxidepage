@@ -6,7 +6,7 @@
 //! `document.cookie`.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oxidepage_page::{NavigatorProfile, Page, PageOptions, ResourcePolicy, WaitUntil};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -14,6 +14,9 @@ use tokio::net::TcpListener;
 
 /// Captures the `Referer` header seen on the `/dep.mjs` module load.
 static DEP_REFERER: Mutex<Option<String>> = Mutex::new(None);
+/// What reached `/beacon`, as `method|cookie|content type|body`.
+static BEACONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 static PROFILE_HEADERS: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 
 /// Reads a request header value from the raw request head.
@@ -73,7 +76,8 @@ fn spawn_server() -> u16 {
                         }
                         buf.extend_from_slice(&tmp[..n]);
                     }
-                    let body = String::from_utf8_lossy(&buf[header_end..]).into_owned();
+                    let raw = &buf[header_end..];
+                    let body = String::from_utf8_lossy(raw).into_owned();
                     // `/slow` answers late enough that a navigation can happen
                     // while the request is still in flight; `/delay/<ms>` is the
                     // parameterized form, so a test can name its own latency
@@ -104,7 +108,9 @@ fn spawn_server() -> u16 {
                         let _ = sock.flush().await;
                         return;
                     }
-                    let _ = sock.write_all(&route(&method, &path, &body, &head)).await;
+                    let _ = sock
+                        .write_all(&route(&method, &path, &body, raw, &head))
+                        .await;
                     let _ = sock.flush().await;
                 });
             }
@@ -129,7 +135,7 @@ fn path_param<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     Some(rest.split(['/', '?']).next().unwrap_or(rest))
 }
 
-fn route(_method: &str, path: &str, body: &str, head: &str) -> Vec<u8> {
+fn route(method: &str, path: &str, body: &str, raw: &[u8], head: &str) -> Vec<u8> {
     let js = "text/javascript";
     let user_agent = header_value(head, "User-Agent").unwrap_or_default();
     if user_agent.contains("ProfileTest/9") {
@@ -258,6 +264,37 @@ fn route(_method: &str, path: &str, body: &str, head: &str) -> Vec<u8> {
         "/text" => resp(200, "OK", "text/plain", &[], "plain-text-body"),
         "/json" => resp(200, "OK", "application/json", &[], r#"{"msg":"hi","n":42}"#),
         "/echo" => resp(200, "OK", "text/plain", &[], body),
+        "/beacon" => {
+            let field = |name| header_value(head, name).unwrap_or_default();
+            BEACONS.lock().unwrap().push(format!(
+                "{method}|{}|{}|{body}",
+                field("Cookie"),
+                field("Content-Type")
+            ));
+            resp(204, "No Content", "text/plain", &[], "")
+        }
+        "/dated.html" => resp(
+            200,
+            "OK",
+            "text/html",
+            &[("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")],
+            "<!doctype html><iframe id=f src='/dated-frame.html'></iframe>",
+        ),
+        "/dated-frame.html" => resp(
+            200,
+            "OK",
+            "text/html",
+            &[("Last-Modified", "Thu, 01 Jan 2004 00:00:00 GMT")],
+            "<!doctype html>",
+        ),
+        // Echoes `Content-Type` and the body's bytes as numbers: `body` itself
+        // has been through a lossy decode.
+        "/echo-bytes" => {
+            let content_type = header_value(head, "Content-Type").unwrap_or_default();
+            let bytes: Vec<String> = raw.iter().map(u8::to_string).collect();
+            let echoed = format!("{content_type}/{}", bytes.join(","));
+            resp(200, "OK", "text/plain", &[], &echoed)
+        }
         // Echoes the request's `Content-Type` *and* body. A `FormData` body is
         // only correct if both agree: the header must carry the same multipart
         // boundary that delimits the parts.
@@ -2156,5 +2193,164 @@ fn xhr_set_request_header_combines_and_ignores_forbidden_names() {
         "a, b|true",
         "the repeated name combines and the forbidden one never reached the wire; errors: {:?}",
         page.drain_errors()
+    );
+}
+
+/// A buffer body is its bytes, through every API that takes a body: a view
+/// sends its own window, and nothing says what type the bytes are.
+#[test]
+fn a_buffer_body_is_sent_as_its_bytes() {
+    let port = spawn_server();
+    let page = loopback_page();
+    page.navigate(
+        &format!("http://127.0.0.1:{port}/index.html"),
+        WaitUntil::Load,
+    )
+    .unwrap();
+    page.eval(
+        r#"
+        const bytes = new Uint8Array([9, 0, 128, 255, 10, 9]);
+        const whole = bytes.buffer;
+        const viaFetch = (body, headers) =>
+            fetch('/echo-bytes', { method: 'POST', body, headers }).then((r) => r.text());
+        const viaXhr = (body) => new Promise((done) => {
+            const request = new XMLHttpRequest();
+            request.open('POST', '/echo-bytes');
+            request.onload = () => done(request.responseText);
+            request.send(body);
+        });
+        const refused = (make) => { try { make(); return 'accepted'; } catch (e) { return e.name; } };
+        const xml = document.implementation.createDocument(null, 'a');
+        xml.documentElement.setAttribute('b', '1');
+        const html = document.implementation.createHTMLDocument('t');
+        const text = (echoed) => {
+            const [type, list] = [echoed.slice(0, echoed.lastIndexOf('/')), echoed.slice(echoed.lastIndexOf('/') + 1)];
+            return type + '=' + String.fromCharCode(...list.split(','));
+        };
+        window.sent = 'pending';
+        Promise.all([
+            viaFetch(whole),
+            viaFetch(bytes.subarray(1, 4)),
+            viaFetch(new DataView(whole, 2, 2)),
+            viaFetch(new Uint16Array(whole, 2, 1)),
+            viaFetch(new ArrayBuffer(0)),
+            viaFetch(whole.slice(1, 3), { 'Content-Type': 'application/octet-stream' }),
+            viaXhr(whole),
+            viaXhr(bytes.subarray(1, 4)),
+            fetch(new Request('/echo-bytes', { method: 'POST', body: bytes.subarray(3) })).then((r) => r.text()),
+            new Response(bytes.subarray(1, 4)).arrayBuffer().then((b) => 'response:' + new Uint8Array(b)),
+            new Response(new Blob(['x'], { type: 'a/b' })).headers.get('content-type'),
+            new Response('x').headers.get('content-type'),
+            String(new Response(whole).headers.get('content-type')),
+            new Response(new URLSearchParams('a=1&b=2')).text(),
+            fetch('/echo-bytes', { method: 'POST', body: new ReadableStream() }).then(() => 'sent', (e) => e.name),
+            refused(() => new Response(new ReadableStream())),
+            viaXhr(xml).then(text),
+            viaXhr(html).then(text),
+        ]).then((all) => { window.sent = all.join('\n'); }, (e) => { window.sent = String(e); });
+        "#,
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    let sent = page.eval_to_string("window.sent").unwrap();
+    let expected = [
+        "/9,0,128,255,10,9",
+        "/0,128,255",
+        "/128,255",
+        "/128,255",
+        "/",
+        "application/octet-stream/0,128",
+        "/9,0,128,255,10,9",
+        "/0,128,255",
+        "/255,10,9",
+        "response:0,128,255",
+        "a/b",
+        "text/plain;charset=UTF-8",
+        "null",
+        "a=1&b=2",
+        "TypeError",
+        "TypeError",
+        "application/xml;charset=UTF-8=<a b=\"1\"/>",
+        "text/html;charset=UTF-8=<!DOCTYPE html><html><head><title>t</title></head><body></body></html>",
+    ];
+    assert_eq!(sent.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A beacon is sent whatever becomes of the page, and the page is told only
+/// that it was accepted.
+#[test]
+fn a_beacon_outlives_the_document_that_sent_it() {
+    let port = spawn_server();
+    let page = loopback_page();
+    let index = format!("http://127.0.0.1:{port}/index.html");
+    page.navigate(&index, WaitUntil::Load).unwrap();
+    page.settle(Duration::from_secs(5));
+    let refused = |expr: &str| {
+        page.eval_to_string(&format!(
+            "(() => {{ try {{ return String({expr}); }} catch (e) {{ return e.name; }} }})()"
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        refused("navigator.sendBeacon('data:text/plain,x')"),
+        "TypeError"
+    );
+    assert_eq!(refused("navigator.sendBeacon('http://[')"), "TypeError");
+    // Nor does it take more than its share, and what it refused it did not send.
+    assert_eq!(
+        refused("navigator.sendBeacon('/beacon', new Uint8Array(65537))"),
+        "false"
+    );
+    page.eval(
+        "window.name = [navigator.sendBeacon('/beacon', 'one'),
+            navigator.sendBeacon('/beacon', new URLSearchParams('a=1')),
+            navigator.sendBeacon('/beacon', new Blob(['{}'], { type: 'application/json' })),
+            navigator.sendBeacon('/beacon')].join();
+         location.href = '/index.html?next';",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while BEACONS.lock().unwrap().len() < 4 && Instant::now() < deadline {
+        page.settle(Duration::from_millis(50));
+    }
+    assert_eq!(page.eval_to_string("location.search").unwrap(), "?next");
+    assert_eq!(page.eval_to_string("name").unwrap(), "true,true,true,true");
+    let mut beacons = BEACONS.lock().unwrap().clone();
+    beacons.sort();
+    assert_eq!(
+        beacons,
+        [
+            "POST|pref=green|application/json|{}",
+            "POST|pref=green|application/x-www-form-urlencoded;charset=UTF-8|a=1",
+            "POST|pref=green|text/plain;charset=UTF-8|one",
+            "POST|pref=green||",
+        ]
+    );
+}
+
+#[test]
+fn a_document_is_as_old_as_its_response_says() {
+    let port = spawn_server();
+    let page = loopback_page();
+    page.navigate(
+        &format!("http://127.0.0.1:{port}/dated.html"),
+        WaitUntil::Load,
+    )
+    .unwrap();
+    // Written in the time zone of the machine, and so read in it.
+    assert_eq!(
+        page.eval_to_string(
+            "[document, f.contentDocument]\
+             .map((d) => new Date(Date.parse(d.lastModified)).toISOString()).join()"
+        )
+        .unwrap(),
+        "2015-10-21T07:28:00.000Z,2004-01-01T00:00:00.000Z"
+    );
+    // Markup the embedder supplies came with no response to say.
+    page.load_html("<!doctype html>").unwrap();
+    assert_eq!(
+        page.eval_to_string("Date.now() - Date.parse(document.lastModified) < 3600000")
+            .unwrap(),
+        "true"
     );
 }

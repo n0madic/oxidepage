@@ -1373,3 +1373,36 @@ fn replacing_the_document_ends_its_workers() {
     assert_eq!(seen_after(&page, "w.postMessage(0)"), "[]");
     assert!(page.is_idle());
 }
+
+/// A worker is as secure as the document that started it, whatever its own
+/// address, and acts with an origin of its own when that is `data:`.
+#[test]
+fn a_worker_knows_its_origin_and_security() {
+    for (url, secure) in [
+        ("https://a.test/index.html", "true"),
+        ("http://a.test/index.html", "false"),
+        ("http://localhost:8/index.html", "true"),
+    ] {
+        let page = page_at(url, ResourcePolicy::default());
+        page.eval(
+            "const code = 'postMessage([origin, isSecureContext, crossOriginIsolated].join())';
+             log(new Worker(blob(code)));
+             seen.push([origin, isSecureContext, crossOriginIsolated].join());",
+        )
+        .unwrap();
+        page.settle(Duration::from_secs(5));
+        let origin = page.eval_to_string("location.origin").unwrap();
+        let expected = format!("{origin},{secure},false");
+        assert_eq!(
+            page.eval_to_string("seen.join('|')").unwrap(),
+            format!("{expected}|{expected}")
+        );
+        page.eval("seen = []; log(new Worker('data:text/javascript,' + encodeURIComponent(code)))")
+            .unwrap();
+        page.settle(Duration::from_secs(5));
+        assert_eq!(
+            page.eval_to_string("seen.join('|')").unwrap(),
+            format!("null,{secure},false")
+        );
+    }
+}

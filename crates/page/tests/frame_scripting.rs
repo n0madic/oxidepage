@@ -1040,3 +1040,186 @@ fn window_proxy_document_follows_the_origin_check() {
         "true|SecurityError"
     );
 }
+
+/// What a page may ask a same-origin frame's window (ADR-0035 D4).
+#[test]
+fn a_frames_window_answers_for_itself() {
+    let page = page(
+        "<!doctype html><iframe id=f name=kid srcdoc='<iframe id=inner></iframe>'></iframe>\
+         <iframe id=second></iframe>",
+    );
+    s(&page, "window.w = f.contentWindow; 0");
+    assert_eq!(
+        s(
+            &page,
+            "[w.window === w, w.self === w, w.frames === w, w.parent === window,\
+              w.top === window, w.opener, w.length, w.name, w.closed,\
+              w.frameElement === f, w.origin === origin, w.isSecureContext === isSecureContext,\
+              w[0] === w.document.getElementById('inner').contentWindow, w[1],\
+              w[0].parent === w, w[0].top === window, 0 in w, 1 in w, 'name' in w,\
+              String(w), typeof w.blur].join()"
+        ),
+        "true,true,true,true,true,,1,kid,false,true,true,true,true,,true,true,true,false,true,\
+         [object Window],function"
+    );
+    // The name is the window's, and the element's attribute is only its first.
+    assert_eq!(
+        s(
+            &page,
+            "w.name = 'two'; [w.name, f.name, window.two === w, window.kid].join()"
+        ),
+        "two,kid,true,"
+    );
+    // And the frame sees its embedder by the same rules.
+    assert_eq!(
+        eval_in(
+            &page,
+            child_context(&page),
+            "[parent.length, parent[0] === window, parent.frames[1] !== undefined,\
+              parent.parent === parent, name].join()"
+        ),
+        "2,true,true,true,two"
+    );
+}
+
+/// Another origin's window shows its place in the tree and nothing else.
+#[test]
+fn another_origins_window_refuses_what_is_its_own() {
+    let page = page(
+        "<!doctype html><iframe id=f name=far sandbox=allow-scripts \
+         srcdoc='<iframe></iframe>'></iframe>",
+    );
+    s(
+        &page,
+        "window.w = f.contentWindow;\
+         window.read = (get) => { try { return String(get()); } catch (e) { return e.name; } }; 0",
+    );
+    assert_eq!(
+        s(
+            &page,
+            "[w.window === w, w.self === w, w.frames === w, w.parent === window,\
+              w.top === window, w.opener, w.length, w.closed, w[0].parent === w,\
+              typeof w.postMessage, typeof w.blur, w.then, Object.prototype.toString.call(w)]\
+              .join()"
+        ),
+        "true,true,true,true,true,,1,false,true,function,function,,[object Object]"
+    );
+    assert_eq!(
+        s(
+            &page,
+            "[() => w.name, () => w.document, () => w.frameElement, () => w.origin,\
+              () => w.isSecureContext, () => w.nosuch, () => w[1], () => 'nosuch' in w,\
+              () => { w.name = 'q'; }, () => { w.foo = 1; },\
+              () => Object.getOwnPropertyDescriptor(WindowProxy.prototype, 'name').get.call(w)]\
+              .map(read).join()"
+        ),
+        ["SecurityError"; 11].join(",")
+    );
+    // The members check for themselves, so taking one off the prototype does not
+    // go around the proxy. Any new member has to be put on one side or the other.
+    assert_eq!(
+        s(
+            &page,
+            "(() => {\
+               const open = [], shut = [], P = WindowProxy.prototype;\
+               for (const name of Object.getOwnPropertyNames(P).sort()) {\
+                 if (name === 'constructor') continue;\
+                 const member = Object.getOwnPropertyDescriptor(P, name);\
+                 for (const [kind, f] of Object.entries(member)) {\
+                   if (typeof f !== 'function' || name === 'location' && kind === 'set') continue;\
+                   const answer = read(() => f.call(w, 'x', '*'));\
+                   (answer === 'SecurityError' ? shut : open)\
+                     .push(kind === 'value' ? name + '()' : kind + ' ' + name);\
+                 }\
+               }\
+               return open.join() + ' | ' + shut.join(); })()"
+        ),
+        "blur(),close(),get closed,focus(),get length,get opener,get parent,\
+         postMessage(),get top | get document,get frameElement,get isSecureContext,\
+         get location,get name,set name,get origin"
+    );
+}
+
+/// Removing an `<iframe>` discards its window there and then, though the page
+/// tears the context down later.
+#[test]
+fn a_removed_frame_is_gone_at_once() {
+    let page = page(
+        "<!doctype html><iframe id=f name=kid srcdoc='<iframe id=inner></iframe>'></iframe>\
+         <iframe id=second></iframe>",
+    );
+    let gone = "[f.contentWindow, f.contentDocument, inner.contentWindow, w.closed, w.parent, w.top,\
+                 w.length, w.name, w.frameElement, w.opener, w.self === w, w[0], nested.closed,\
+                 nested.parent, window.length, window[0] === second.contentWindow, window.kid,\
+                 w.postMessage(1, '*')].map(String).join()";
+    let expected = "null,null,null,true,null,null,0,,null,null,true,undefined,true,null,1,true,\
+                    undefined,undefined";
+    assert_eq!(
+        s(
+            &page,
+            &format!(
+                "window.f = document.getElementById('f'); window.w = f.contentWindow;\
+                 window.inner = f.contentDocument.getElementById('inner');\
+                 window.nested = inner.contentWindow; f.remove(); {gone}"
+            )
+        ),
+        expected
+    );
+    // The same once the context really is no more.
+    page.settle(Duration::from_millis(300));
+    assert_eq!(rendered_roots_count(&page), 2);
+    assert_eq!(s(&page, gone), expected);
+}
+
+/// A removed frame's context is torn down a turn later, so its document is
+/// still there to ask. Being gone must not open what its origin kept shut.
+#[test]
+fn removing_another_origins_frame_does_not_open_it() {
+    let page = page("<!doctype html><body></body>");
+    s(
+        &page,
+        "window.read = (get) => { try { return String(get()); } catch (e) { return e.name; } };\
+         window.f = document.createElement('iframe'); f.sandbox = 'allow-scripts';\
+         f.src = 'data:text/html,<title>secret</title><iframe name=inner></iframe>';\
+         document.body.append(f); window.w = f.contentWindow; 0",
+    );
+    page.settle(Duration::from_millis(500));
+    let members = "[() => w.location.href, () => w.location, () => w.document, () => w.name,\
+                    () => w.origin, () => w.isSecureContext, () => w.frameElement,\
+                    () => w.length, () => typeof w[0], () => w.closed].map(read).join(' ')";
+    assert_eq!(
+        s(&page, members),
+        "SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError \
+         SecurityError 1 object false"
+    );
+    let removed = s(&page, &format!("f.remove(); {members}"));
+    assert!(!removed.contains("data:"), "{removed}");
+    page.settle(Duration::from_millis(300));
+    // Nothing about it changes once the context really is no more.
+    assert_eq!(s(&page, members), removed);
+}
+
+/// A `location` taken while the frame was same-origin says nothing about where
+/// the frame went next.
+#[test]
+fn a_kept_location_does_not_follow_a_frame_to_another_origin() {
+    let page = page("<!doctype html><iframe id=f srcdoc='<p>own</p>'></iframe>");
+    s(
+        &page,
+        "window.read = (get) => { try { return String(get()); } catch (e) { return e.name; } };\
+         window.w = f.contentWindow; window.kept = w.location; 0",
+    );
+    assert_eq!(s(&page, "read(() => kept.href) === location.href"), "true");
+    s(
+        &page,
+        "f.removeAttribute('srcdoc'); f.src = 'data:text/html,secret'; 0",
+    );
+    page.settle(Duration::from_millis(500));
+    assert_eq!(
+        s(
+            &page,
+            "[() => w.location, () => kept.href, () => kept].map(read).join()"
+        ),
+        "SecurityError,SecurityError,SecurityError"
+    );
+}

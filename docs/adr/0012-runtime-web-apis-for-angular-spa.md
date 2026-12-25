@@ -139,7 +139,7 @@ The SSRF and request-count defaults are untouched.
 - `Blob`/`File`/`FileReader`, `navigator.sendBeacon`, and `PerformanceObserver`
   are intentionally omitted — their only observed consumers are analytics /
   tracking scripts. (Reversed for `Blob`/`File` by ADR-0032 and for
-  `PerformanceObserver` by ADR-0048.)
+  `PerformanceObserver` by ADR-0048, for `sendBeacon` by ADR-0050.)
 
 ## Consequences
 

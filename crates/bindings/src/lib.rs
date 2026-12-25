@@ -73,7 +73,7 @@ pub use window_open::{OpenWindowRequest, OpenedWindow, WindowOp, target_is_curre
 pub use worker::{
     ImportedScript, MessageQueueFull, WorkerHost, WorkerId, WorkerRequest, WorkerScope,
     WorkerScopeHost, WorkerType, deliver_from_worker, deliver_to_worker, deliver_worker_error,
-    deliver_worker_failure, forget_worker, install_worker, report_worker_exception,
+    deliver_worker_failure, forget_worker, install_worker, report_exception,
 };
 
 use netdata::{HeadersData, PendingNet, PendingResponse, ResponseData};
@@ -295,6 +295,16 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         new_weak_ref: get("newWeakRef")?,
         deref_weak_ref: get("derefWeakRef")?,
         collection_proxy: get("collectionProxy")?,
+        window_proxy: {
+            let native = |name, f| scope.new_function(name, 1, cx::native(f));
+            let reach = native("reach", imp::window_proxy::reach_glue)?;
+            let child = native("child", imp::window_proxy::child_glue)?;
+            scope.call(
+                &get("windowProxies")?,
+                &JsValue::Undefined,
+                &[JsValue::Object(reach), JsValue::Object(child)],
+            )?
+        },
         install_iterable: get("installIterable")?,
         install_value_iterator: get("installValueIterator")?,
         adopted_sheets_proxy: get("adoptedSheetsProxy")?,
@@ -305,6 +315,8 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         detach: get("detach")?,
         deserialize: get("deserialize")?,
         transfer_of: get("transferOf")?,
+        throw_value: get("throwValue")?,
+        format_last_modified: get("formatLastModified")?,
         json_parse: get("jsonParse")?,
         make_promise: get("makePromise")?,
         resolved_promise: get("resolvedPromise")?,
@@ -313,6 +325,7 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         freeze: get("freeze")?,
         blob_parts: get("blobParts")?,
         buffer_source: get("bufferSource")?,
+        is_readable_stream: get("isReadableStream")?,
         style_proxy: get("styleProxy")?,
         dataset_proxy: get("datasetProxy")?,
         delete_property: get("deleteProperty")?,
@@ -664,6 +677,8 @@ fn install_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     cx.define_getter(&global, "top", window_top)?;
     cx.define_getter(&global, "length", window_length)?;
     cx.define_getter(&global, "frameElement", window_frame_element)?;
+    // This engine tracks no opener. The bootstrap adds the setter.
+    cx.define_getter(&global, "opener", |_, _| Ok(JsValue::Null))?;
 
     let navigator = cx.new_navigator()?;
     *cx.state.navigator_js.borrow_mut() = Some(navigator);
@@ -731,6 +746,22 @@ fn install_shared_globals(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsTh
     let performance = cx.new_performance()?;
     *cx.state.performance_js.borrow_mut() = Some(performance);
     cx.define_getter(global, "performance", window_performance)?;
+    cx.define_getter(global, "isSecureContext", |cx, _| {
+        Ok(JsValue::Bool(cx.state.is_secure_context()))
+    })?;
+    cx.define_getter(global, "origin", |cx, _| {
+        Ok(JsValue::String(cx.state.frame.origin()))
+    })?;
+    // It takes `Cross-Origin-Opener-Policy` and `-Embedder-Policy` to be
+    // isolated, and neither is implemented.
+    cx.define_getter(global, "crossOriginIsolated", |_, _| {
+        Ok(JsValue::Bool(false))
+    })?;
+    define_fn(cx, global, "reportError", 1, |cx, call| {
+        cx.require_args(call, 1, "reportError")?;
+        cx.report_thrown(&call.arg(0))?;
+        Ok(JsValue::Undefined)
+    })?;
     install_console(cx, global)?;
     install_timers(cx, global)?;
     install_fetch(cx, global)?;
@@ -866,10 +897,7 @@ pub fn sync_named_properties(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 /// window whose frames did not move costs one `Vec` comparison.
 fn sync_frame_properties(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     let children = cx
-        .state
-        .frame
-        .global
-        .child_frames(cx.state.frame.frame())
+        .live_child_frames(cx.state.frame.frame())
         .into_iter()
         .map(|frame| {
             let name = cx
@@ -1082,6 +1110,17 @@ fn install_viewport(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
     cx.define_getter(global, "innerWidth", window_inner_width)?;
     cx.define_getter(global, "innerHeight", window_inner_height)?;
     cx.define_getter(global, "devicePixelRatio", window_device_pixel_ratio)?;
+    // There is no window frame, so the window is the page's viewport, and it is
+    // at the corner of the screen.
+    cx.define_getter(global, "outerWidth", |cx, _| {
+        Ok(JsValue::Number(outer_size(cx).0))
+    })?;
+    cx.define_getter(global, "outerHeight", |cx, _| {
+        Ok(JsValue::Number(outer_size(cx).1))
+    })?;
+    for name in ["screenX", "screenY", "screenLeft", "screenTop"] {
+        cx.define_getter(global, name, |_, _| Ok(JsValue::Number(0.0)))?;
+    }
     cx.define_getter(global, "scrollX", window_scroll_x)?;
     cx.define_getter(global, "scrollY", window_scroll_y)?;
     cx.define_getter(global, "pageXOffset", window_scroll_x)?;
@@ -1104,6 +1143,16 @@ fn window_inner_height(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsT
     Ok(JsValue::Number(f64::from(
         cx.state.layout.borrow().viewport().height,
     )))
+}
+
+/// The size of the page's own viewport, whichever frame asks.
+fn outer_size(cx: &BindCx<'_>) -> (f64, f64) {
+    let mut frame = Rc::clone(&cx.state.frame);
+    while let Some(parent) = frame.parent_frame().and_then(|id| cx.frame_state(id)) {
+        frame = parent;
+    }
+    let viewport = frame.layout.borrow().viewport();
+    (f64::from(viewport.width), f64::from(viewport.height))
 }
 
 fn window_device_pixel_ratio(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
@@ -1246,9 +1295,12 @@ fn revoke_object_url(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
     if crate::imp::htmli_frame_element::origin_of(parsed.as_str()) != own {
         return Ok(JsValue::Undefined);
     }
-    cx.state
-        .hooks
-        .revoke_blob_url(&parsed[..url::Position::AfterQuery]);
+    let key = &parsed[..url::Position::AfterQuery];
+    // An element inserted, or a link clicked, earlier in this task loads what
+    // the URL named then, though the load has yet to start.
+    let awaited = cx.state.dom.borrow().has_queued_load_of(key)
+        || cx.state.frame.global.has_pending_navigation_to(key);
+    cx.state.hooks.revoke_blob_url(key, awaited);
     Ok(JsValue::Undefined)
 }
 
@@ -1281,12 +1333,7 @@ fn window_top(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
 
 /// `window.length`: how many contexts are nested directly in this one.
 fn window_length(cx: &BindCx<'_>, _call: &HostCall) -> Result<JsValue, JsThrow> {
-    let count = cx
-        .state
-        .frame
-        .global
-        .child_frames(cx.state.frame.frame())
-        .len();
+    let count = cx.live_child_frames(cx.state.frame.frame()).len();
     Ok(JsValue::Number(count as f64))
 }
 
@@ -1640,6 +1687,7 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let request = NetRequest {
         // Script-initiated: no driver override.
         header_overrides: None,
+        blob: None,
         method,
         url: absolute,
         headers,
@@ -3208,7 +3256,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         x.ready_state = 2; // HEADERS_RECEIVED
                         Some(Rc::clone(xhr))
                     }
-                    None => None,
+                    Some(PendingNet::Beacon { .. }) | None => None,
                 }
             };
             if let Some(xhr) = xhr
@@ -3229,7 +3277,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         None
                     }
                     Some(PendingNet::Xhr { xhr }) => Some(Rc::clone(xhr)),
-                    None => None,
+                    Some(PendingNet::Beacon { .. }) | None => None,
                 }
             };
             if let Some(xhr) = xhr
@@ -3273,7 +3321,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         imp::xml_http_request::request_done(cx, &xhr);
                     }
                 }
-                None => {}
+                Some(PendingNet::Beacon { .. }) | None => {}
             }
         }
         NetEvent::Error { error, .. } => {
@@ -3298,7 +3346,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         imp::xml_http_request::request_error(cx, &xhr, "error");
                     }
                 }
-                None => {}
+                Some(PendingNet::Beacon { .. }) | None => {}
             }
         }
         // Never routed here: `Page::dispatch_net_event` hands this back to the

@@ -18,6 +18,7 @@
 interface SVGElement : Element {
   // The `HTMLOrSVGElement` mixin's `data-*` map (see `HTMLElement.dataset`).
   [SameObject] readonly attribute DOMStringMap dataset;
+  attribute DOMString nonce;
 };
 
 interface SVGAElement : SVGElement {

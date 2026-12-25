@@ -30,6 +30,11 @@ interface Window : EventTarget {
   // is a widespread self-close shim, and an absent member turns its second
   // statement into an uncaught TypeError that aborts the rest of the task.
   undefined close();
+  // There is no window manager, and the page always has the focus (see
+  // `Document.hasFocus`), so there is nothing for `focus()` to change. HTML
+  // itself says that `blur()` does nothing.
+  undefined focus();
+  undefined blur();
   any matchMedia(DOMString query);
   // Returns a `WindowProxy` when the embedder can open one, and `null` when it
   // cannot — which is a browser's own answer for a blocked popup, not a stub.
@@ -165,6 +170,8 @@ interface HTMLElement : Element {
   [CEReactions] attribute (boolean or unrestricted double or DOMString)? hidden;
   [CEReactions] attribute boolean inert;
   [CEReactions] attribute DOMString accessKey;
+  [CEReactions] attribute boolean draggable;
+  [CEReactions] attribute boolean spellcheck;
 
   // rendered text (the setters replace content with text and `<br>`s)
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerText;
@@ -173,6 +180,7 @@ interface HTMLElement : Element {
   // HTMLOrSVGElement (only the members not already on HTMLElement)
   [CEReactions] attribute boolean autofocus;
   [CEReactions] attribute long tabIndex;
+  attribute DOMString nonce;
   [SameObject] readonly attribute DOMStringMap dataset;
   undefined click();
   undefined focus();
@@ -459,6 +467,7 @@ interface HTMLSelectElement : HTMLElement {
   [SameObject] readonly attribute NodeList labels;
 };
 
+[LegacyFactoryFunction=Option(optional DOMString text = "", optional DOMString value, optional boolean defaultSelected = false, optional boolean selected = false)]
 interface HTMLOptionElement : HTMLElement {
   [CEReactions] attribute boolean disabled;
   [CEReactions] attribute DOMString label;
@@ -523,6 +532,7 @@ interface Navigator {
   readonly attribute any plugins;
   readonly attribute any mimeTypes;
   boolean javaEnabled();
+  boolean sendBeacon(USVString url, optional any data = null);
 };
 
 interface Screen {
@@ -648,12 +658,14 @@ interface Storage {
 
 // A handle on a *sibling* browsing context — what `window.open` returns.
 //
-// Deliberately small (P6, ADR-0027 D12). The other window runs on another
-// thread with its own realm, so `document`, `postMessage` and `opener` cannot
-// be answered without machinery this stage does not have; they are therefore
-// **not installed**, and feature detection stays honest. `location` is
-// write-only for the same reason a cross-origin `WindowProxy`'s is in a real
-// browser: navigating a sibling is allowed, reading its URL is not.
+// Deliberately small there (P6, ADR-0027 D12). The other window runs on another
+// thread with its own realm, so what only that realm can answer (`length`,
+// `name`, `frameElement`, `origin`, `isSecureContext`) reads as **absent** on
+// it, which is the bootstrap's doing: every proxy is wrapped by `windowProxies`,
+// which also answers `window`, `self`, `frames` and the child windows by index,
+// and refuses what another origin's window does not show. `location` is
+// write-only on a sibling for the same reason a cross-origin `WindowProxy`'s is
+// in a real browser: navigating it is allowed, reading its URL is not.
 interface WindowProxy {
   // A same-origin frame's document, in the accessing realm's wrapper; the
   // proxy cannot reach the frame's own global (ADR-0035 D4, ADR-0045).
@@ -661,7 +673,18 @@ interface WindowProxy {
   readonly attribute boolean closed;
   undefined close();
   undefined focus();
+  undefined blur();
   attribute any location;
+  readonly attribute any parent;
+  readonly attribute any top;
+  // Always null: this engine tracks no opener, and the window itself reads the
+  // same. `readonly` because the bootstrap's `Proxy` takes the write.
+  readonly attribute any opener;
+  readonly attribute unsigned long length;
+  attribute DOMString name;
+  readonly attribute any frameElement;
+  readonly attribute USVString origin;
+  readonly attribute boolean isSecureContext;
   // The same two overloads as `Window.postMessage`, resolved the same way.
   undefined postMessage(any message, optional any targetOriginOrOptions, optional any transfer);
 };
@@ -718,6 +741,13 @@ partial interface Document {
   readonly attribute USVString referrer;
   readonly attribute DOMString readyState;
   attribute any onreadystatechange;
+  readonly attribute DOMString lastModified;
+  // A page here is always visible, so `visibilitychange` never happens. The
+  // handler is real all the same: a page can dispatch the event itself.
+  readonly attribute boolean hidden;
+  readonly attribute DOMString visibilityState;
+  attribute any onvisibilitychange;
+  NodeList getElementsByName(DOMString elementName);
   readonly attribute Element? currentScript;
   [CEReactions] attribute DOMString title;
   readonly attribute HTMLElement? body;

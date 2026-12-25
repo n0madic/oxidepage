@@ -342,6 +342,14 @@ pub struct DomTree {
     pub(crate) active: Option<NodeId>,
 }
 
+/// Whether an attribute or a target `value` is `url`, a serialized URL without
+/// a fragment, give or take the fragment.
+#[must_use]
+pub fn names_resource(value: &str, url: &str) -> bool {
+    let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+    value.split('#').next() == Some(url)
+}
+
 fn hierarchy_error(message: &'static str) -> DomException {
     DomException::new(DomExceptionKind::HierarchyRequestError, message)
 }
@@ -693,6 +701,25 @@ impl DomTree {
             && self.script_updates.is_empty()
             && self.image_updates.is_empty()
             && self.frame_updates.is_empty())
+    }
+
+    /// Whether an element queued for loading names `url`, a serialized URL
+    /// without a fragment.
+    #[must_use]
+    pub fn has_queued_load_of(&self, url: &str) -> bool {
+        let links = self.style_updates.iter().filter_map(|update| match update {
+            StyleUpdate::LinkElement(id) => Some(*id),
+            _ => None,
+        });
+        links
+            .chain(self.script_updates.iter().copied())
+            .chain(self.image_updates.iter().copied())
+            .chain(self.frame_updates.iter().map(|update| update.node()))
+            .filter_map(|id| self.get(id).and_then(Node::as_element))
+            .flat_map(|element| &element.attrs)
+            .any(|attr| {
+                matches!(&*attr.name.local, "src" | "href") && names_resource(&attr.value, url)
+            })
     }
 
     /// Queues an `<iframe>` context transition, **pinning** the element until
@@ -1758,6 +1785,30 @@ impl DomTree {
             .content_document()
     }
 
+    /// HTML's `[[CryptographicNonce]]` of an element: the `nonce` attribute's
+    /// value, until [`Self::set_nonce`] says otherwise.
+    #[must_use]
+    pub fn nonce(&self, element: NodeId) -> String {
+        let Some(el) = self.get(element).and_then(Node::as_element) else {
+            return String::new();
+        };
+        match &el.nonce {
+            Some(nonce) => nonce.to_string(),
+            None => el
+                .attr(&crate::node::attr_name("nonce".into()))
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Changes the nonce and not the attribute, so that a page's selectors
+    /// cannot read it back. A later change of the attribute wins.
+    pub fn set_nonce(&mut self, element: NodeId, nonce: &str) {
+        if let Some(el) = self.arena.node_mut(element).as_element_mut() {
+            el.nonce = Some(nonce.into());
+        }
+    }
+
     /// The `<iframe>` whose `contentDocument` is `document`, if any.
     ///
     /// A reverse index, not a scan: the callers — `frameElement`,
@@ -2595,7 +2646,11 @@ impl DomTree {
                 let name = el.name.clone();
                 let attrs = el.attrs.clone();
                 let contents = el.template_contents;
+                let nonce = el.nonce.clone();
                 let copy = self.create_element_in(owner, name, attrs);
+                if let Some(el) = self.arena.node_mut(copy).as_element_mut() {
+                    el.nonce = nonce;
+                }
                 if let Some(contents) = contents {
                     let contents_copy = self.create_template_contents(copy);
                     if deep {
@@ -3558,6 +3613,9 @@ impl DomTree {
                 Some(attr) => attr.value = value,
                 None => el.attrs.push(Attribute { name, value }),
             }
+            if &*attr_local == "nonce" {
+                el.nonce = None;
+            }
             el.refresh_selector_caches(&lock, &url);
         }
         self.reindex_id(element, &attr_local, old_id);
@@ -3617,6 +3675,9 @@ impl DomTree {
         let url = self.url_extra_data_of_node(element).clone();
         if let Some(el) = self.arena.node_mut(element).as_element_mut() {
             el.attrs.retain(|a| a.name != *name);
+            if &*name.local == "nonce" {
+                el.nonce = None;
+            }
             el.refresh_selector_caches(&lock, &url);
         }
         self.reindex_id(element, &name.local, old_id);
