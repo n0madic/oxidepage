@@ -132,7 +132,7 @@ happened to have been seen.
 
 `PageHandle::with` blocks, and an ordinary job is deferred while the page is
 navigating or parsing (ADR-0027 D3), so a command sent during a `goto` can take
-as long as the load. Running that on a tokio worker stalls unrelated I/O;
+as long as the load. (Since ADR-0052: as long as the parse.) Running that on a tokio worker stalls unrelated I/O;
 running it on the socket's read loop stops the connection answering
 `Browser.close` while a page spins.
 

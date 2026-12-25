@@ -178,7 +178,8 @@ impl BrowserContext {
             // its stack.
             let initiator = request.initiator.clone();
             let _ = handle.post(move |page| {
-                let _ = page.navigate_for(Some(initiator), &url, oxidepage_page::WaitUntil::Load);
+                let wait = oxidepage_page::WaitUntil::DomContentLoaded;
+                let _ = page.navigate_for(Some(initiator), &url, wait);
             });
         }
 

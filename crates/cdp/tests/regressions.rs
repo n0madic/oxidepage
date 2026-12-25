@@ -541,11 +541,7 @@ fn an_empty_response_body_still_reports_loading_finished() {
     let (mut client, session, _) = harness.attached();
     client.call_on(&session, "Network.enable", json!({}));
 
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
     let events = client.drain_events(Duration::from_millis(800));
 
     let started: Vec<&str> = events

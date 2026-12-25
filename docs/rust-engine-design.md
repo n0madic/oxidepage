@@ -417,7 +417,7 @@ synchronous by design (§7) — there is no `async fn` on `Page`; a blocking
 `navigate` drives the event loop itself rather than yielding to an executor:
 
 ```rust
-page.navigate(url, WaitUntil::Load)?;  // WaitUntil: DomContentLoaded | Load
+page.navigate(url, WaitUntil::Load)?;  // or DomContentLoaded: the loop fires `load` later (ADR-0052)
 page.run_until_stalled();              // drain tasks that are runnable now
 page.settle(Duration::from_secs(2));   // one blocking recv_deadline; see ADR-0004
 page.eval_to_string("document.title")?;

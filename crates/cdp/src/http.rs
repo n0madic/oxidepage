@@ -33,6 +33,8 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 
+use oxidepage_engine::page_api::WaitUntil;
+
 use crate::target::TargetRegistry;
 
 /// Largest request head accepted, matching `xtask/src/testserver.rs`. A client
@@ -449,7 +451,7 @@ fn new_target(
     {
         let target = url.clone();
         let _ = page.post(move |p| {
-            let _ = p.navigate(&target, oxidepage_engine::page_api::WaitUntil::Load);
+            let _ = p.navigate(&target, WaitUntil::DomContentLoaded);
         });
     }
 

@@ -14,11 +14,7 @@ fn a_navigation_reports_the_request_and_the_response() {
     let (mut client, session, _) = harness.attached();
     client.call_on(&session, "Network.enable", json!({}));
 
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
 
     let events = client.drain_events(Duration::from_millis(600));
     let names: Vec<&str> = events.iter().filter_map(|e| e["method"].as_str()).collect();
@@ -78,11 +74,7 @@ fn a_network_event_names_the_frame_that_started_it() {
     let (mut client, session, target) = harness.attached();
     client.call_on(&session, "Network.enable", json!({}));
     client.call_on(&session, "Page.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
 
     let events = client.drain_events(Duration::from_millis(800));
     let sent: Vec<&Value> = events
@@ -149,11 +141,7 @@ fn a_cross_origin_response_reports_its_real_head() {
     let harness = Harness::start();
     let (mut client, session, _) = harness.attached();
     client.call_on(&session, "Network.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
     let events = client.drain_events(Duration::from_millis(800));
     let response = |url: String| -> &Value {
         &events
@@ -183,11 +171,7 @@ fn a_response_body_reads_back() {
     let harness = Harness::start();
     let (mut client, session, _) = harness.attached();
     client.call_on(&session, "Network.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
 
     let events = client.drain_events(Duration::from_millis(600));
     let request_id = events

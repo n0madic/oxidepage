@@ -1444,3 +1444,31 @@ fn an_empty_open_close_still_replaces_the_document() {
         "an empty open/close must still throw the old document away"
     );
 }
+
+/// `WaitUntil::DomContentLoaded` leaves `load` to the event loop, which used to
+/// mean that it never fired.
+#[test]
+fn a_load_that_nobody_waits_for_still_fires_once() {
+    let server = spawn_server();
+    let page = Page::new(PageOptions {
+        policy: Some(ResourcePolicy::permissive_localhost()),
+        ..PageOptions::default()
+    })
+    .unwrap();
+    page.add_init_script(
+        "window.seen = []; addEventListener('load', () => seen.push('load')); \
+         document.addEventListener('readystatechange', () => seen.push(document.readyState));",
+    );
+    page.navigate(&server.url("/"), WaitUntil::DomContentLoaded)
+        .unwrap();
+    page.settle(Duration::from_secs(5));
+    page.settle(Duration::from_millis(50));
+    assert!(page.is_loaded());
+    assert_eq!(eval(&page, "seen.join()"), "interactive,complete,load");
+    let loads = page
+        .drain_navigation_events()
+        .iter()
+        .filter(|event| event.kind == NavigationEventKind::Load)
+        .count();
+    assert_eq!(loads, 1);
+}

@@ -30,6 +30,98 @@ fn navigate_answers_with_the_frame_and_loader() {
     );
 }
 
+/// The answer comes at the commit (ADR-0052). A page may take longer to load
+/// than a driver allows a command to take, and a driver that only wanted
+/// `domcontentloaded` has work to do before `load`.
+#[test]
+fn navigate_answers_before_the_load_and_names_its_loader() {
+    let fixtures = Fixtures::start(vec![
+        (
+            "/a",
+            "<title>A</title><script async src=/slow-6000></script>",
+        ),
+        ("/slow-6000", ""),
+    ]);
+    let harness = Harness::start();
+    let (mut client, session, _target) = harness.attached();
+    client.call_on(&session, "Runtime.enable", json!({}));
+
+    let result = client.call_on(
+        &session,
+        "Page.navigate",
+        json!({ "url": fixtures.url("/a") }),
+    );
+    let state = client.call_on(
+        &session,
+        "Runtime.evaluate",
+        json!({ "expression": "document.title + document.readyState" }),
+    );
+    assert_eq!(state["result"]["value"], "Ainteractive");
+
+    let mut named = Vec::new();
+    client.await_event("Page.domContentEventFired");
+    for event in client.drain_events(Duration::ZERO) {
+        let params = &event["params"];
+        match event["method"].as_str() {
+            Some("Page.lifecycleEvent") => {
+                named.push((params["name"].clone(), params["loaderId"].clone()));
+            }
+            Some("Page.frameNavigated") => {
+                named.push((json!("commit"), params["frame"]["loaderId"].clone()));
+            }
+            _ => {}
+        }
+    }
+    let expected: Vec<_> = ["init", "commit", "DOMContentLoaded"]
+        .map(|name| (json!(name), result["loaderId"].clone()))
+        .into();
+    assert_eq!(named, expected);
+}
+
+/// And it is the commit that is answered, not `DOMContentLoaded`: a script that
+/// holds the parser holds up neither the answer nor what the page has to say.
+#[test]
+fn navigate_answers_while_the_document_is_parsed() {
+    let fixtures = Fixtures::start(vec![
+        (
+            "/a",
+            "<script>console.log(1)</script><script src=/slow-3000></script>",
+        ),
+        ("/slow-3000", ""),
+    ]);
+    let harness = Harness::start();
+    let (mut client, session, _target) = harness.attached();
+    client.call_on(&session, "Runtime.enable", json!({}));
+
+    let result = client.call_on(
+        &session,
+        "Page.navigate",
+        json!({ "url": fixtures.url("/a") }),
+    );
+    client.await_event("Runtime.consoleAPICalled");
+    let mut events = client.drain_events(Duration::ZERO);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["method"] == "Page.domContentEventFired"),
+        "the answer waited for the parser: {events:?}"
+    );
+
+    client.await_event("Page.loadEventFired");
+    events.extend(client.drain_events(Duration::ZERO));
+    let milestones: Vec<_> = events
+        .iter()
+        .filter(|event| event["method"] == "Page.lifecycleEvent")
+        .map(|event| (&event["params"]["name"], &event["params"]["loaderId"]))
+        .collect();
+    let expected = [json!("init"), json!("DOMContentLoaded"), json!("load")];
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|name| (name, &result["loaderId"]))
+        .collect();
+    assert_eq!(milestones, expected);
+}
+
 #[test]
 fn a_failed_navigation_answers_with_error_text_not_a_protocol_error() {
     let harness = Harness::start();
@@ -55,11 +147,7 @@ fn a_navigation_produces_the_lifecycle_sequence_a_driver_waits_on() {
     let harness = Harness::start();
     let (mut client, session, _target) = harness.attached();
 
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
 
     // The four names Puppeteer's LifecycleWatcher matches. A typo in any of
     // them makes `page.goto({waitUntil})` hang until its own timeout.
@@ -83,11 +171,7 @@ fn a_navigation_reports_the_frame_milestones() {
     let harness = Harness::start();
     let (mut client, session, _target) = harness.attached();
 
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
 
     let events = client.drain_events(Duration::from_millis(600));
     let names: Vec<&str> = events.iter().filter_map(|e| e["method"].as_str()).collect();
@@ -1091,11 +1175,7 @@ fn each_frames_execution_context_has_an_id_of_its_own() {
     let (mut client, session, target) = harness.attached();
     client.call_on(&session, "Page.enable", json!({}));
     client.call_on(&session, "Runtime.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
 
     let contexts: Vec<Value> = client
         .drain_events(Duration::from_millis(400))
@@ -1147,11 +1227,7 @@ fn a_named_init_script_world_reaches_every_frame() {
         "Page.addScriptToEvaluateOnNewDocument",
         json!({ "source": "globalThis.__util = 1;", "worldName": "util" }),
     );
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
 
     let named: Vec<Value> = client
         .drain_events(Duration::from_millis(400))
@@ -1244,11 +1320,7 @@ fn a_detached_frame_retires_its_execution_contexts() {
     let (mut client, session, target) = harness.attached();
     client.call_on(&session, "Page.enable", json!({}));
     client.call_on(&session, "Runtime.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
     let live: Vec<i64> = client
         .drain_events(Duration::from_millis(400))
         .into_iter()
@@ -1304,11 +1376,7 @@ fn frame_attached_names_the_real_parent() {
     let harness = Harness::start();
     let (mut client, session, target) = harness.attached();
     client.call_on(&session, "Page.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
 
     let attached: Vec<Value> = client
         .drain_events(Duration::from_millis(600))
@@ -1343,11 +1411,7 @@ fn navigating_a_frame_retires_its_old_contexts() {
     let (mut client, session, target) = harness.attached();
     client.call_on(&session, "Page.enable", json!({}));
     client.call_on(&session, "Runtime.enable", json!({}));
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/frames") }),
-    );
+    client.load(&session, &fixtures.url("/frames"));
     let live: Vec<i64> = client
         .drain_events(Duration::from_millis(500))
         .into_iter()

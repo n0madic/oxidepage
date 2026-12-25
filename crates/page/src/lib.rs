@@ -165,6 +165,10 @@ pub use oxidepage_paint::{DisplayList, PaintOptions};
 pub use oxidepage_raster_skia::{RasterImage, RasterOptions};
 pub use oxidepage_style::Viewport;
 
+/// How long a loaded document goes without a request before the network counts
+/// as idle. Chrome's `networkIdle` uses the same half second.
+const NETWORK_IDLE_AFTER: Duration = Duration::from_millis(500);
+
 /// Wall-clock cap on waiting for subresources (async scripts, etc.) before
 /// firing `load` regardless.
 const SUBRESOURCE_BUDGET: Duration = Duration::from_secs(30);
@@ -442,11 +446,24 @@ pub type EventSink = Rc<dyn Fn(PageRecord)>;
 /// How far a [`Page::navigate`] waits before returning.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum WaitUntil {
-    /// Return once `DOMContentLoaded` has fired (parse + deferred scripts).
+    /// Return once `DOMContentLoaded` has fired (parse + deferred scripts). The
+    /// event loop fires `load` later, when the subresources have settled, and
+    /// serves the driver's commands until then.
     DomContentLoaded,
     /// Return once `load` has fired (subresources settled).
     #[default]
     Load,
+}
+
+/// A top-level document whose navigation has returned and whose `load` has not
+/// fired yet.
+#[derive(Clone, Copy)]
+struct OwedLoad {
+    /// When the document stops waiting for subresources that do not come.
+    due_by: Instant,
+    /// Where scrolling to the fragment of the URL left the viewport, if that
+    /// has been done.
+    fragment_scroll: Option<Point>,
 }
 
 /// A `Send` snapshot of the session history, for a driver on another thread.
@@ -1668,11 +1685,20 @@ pub struct Page {
     /// `Cell`, not `bool`, so `load_document` can take `&self` — which is what
     /// lets the event loop drive a navigation (ADR-0022).
     load_fired: Cell<bool>,
+    /// Set while the event loop owes the top-level document its `load`
+    /// ([`WaitUntil::DomContentLoaded`]). See [`Page::complete_load`].
+    owed_load: Cell<Option<OwedLoad>>,
+    /// Called when the navigation the embedder asked for commits
+    /// ([`Page::telling_commit`]).
+    on_commit: Cell<Option<Box<dyn FnOnce()>>>,
     /// Whether the `NetworkIdle` milestone has been recorded for the current
     /// document. `settle` reaches idle on *every* call — each `eval`,
     /// `dispatch_mouse`, `dispatch_key` — and a milestone is a milestone of one
     /// navigation, not of one call.
     network_idle_recorded: Cell<bool>,
+    /// Since when a loaded document has had no request in flight, while that
+    /// milestone is still to come ([`Page::note_quiet_network`]).
+    network_quiet_since: Cell<Option<Instant>>,
     /// Set for the extent of a `document.open()` replacement's load
     /// (ADR-0034 D2), which keeps its execution contexts.
     preserving_contexts: Cell<bool>,
@@ -2052,7 +2078,10 @@ impl Page {
             last_inline_svg_scan: Cell::new((u64::MAX, u64::MAX)),
             deferred: RefCell::new(Vec::new()),
             load_fired: Cell::new(false),
+            owed_load: Cell::new(None),
+            on_commit: Cell::new(None),
             network_idle_recorded: Cell::new(false),
+            network_quiet_since: Cell::new(None),
             preserving_contexts: Cell::new(false),
             navigating: Cell::new(false),
             navigation_events: RefCell::new(VecDeque::new()),
@@ -2196,6 +2225,28 @@ impl Page {
             wait_until,
             /* embedder */ true,
         )
+    }
+
+    /// Runs `navigate`, and calls `tell` if the navigation it asks for replaces
+    /// the document, before any of the new one is parsed.
+    ///
+    /// For a driver on another thread, which should not have to wait for a load
+    /// to learn that its navigation worked. A navigation that ends in any other
+    /// way (it failed, became a download, stayed in the document or was put off
+    /// by a suspended page) is answered by `navigate` returning, and what the
+    /// new document goes on to by itself was not asked for here.
+    ///
+    /// `tell` runs in the middle of the navigation, so it must not touch the
+    /// page: it is there to send a message.
+    pub fn telling_commit<R>(
+        &self,
+        tell: impl FnOnce() + 'static,
+        navigate: impl FnOnce(&Self) -> R,
+    ) -> R {
+        self.on_commit.set(Some(Box::new(tell)));
+        let result = navigate(self);
+        self.on_commit.set(None);
+        result
     }
 
     /// Reloads the current document, bypassing the HTTP cache.
@@ -3242,6 +3293,12 @@ impl Page {
         // final and before any script of the new document can run.
         self.rebind_storage();
         self.record_navigation(NavigationEventKind::Committed, &final_url, None);
+        if embedder
+            && requested
+            && let Some(tell) = self.on_commit.take()
+        {
+            tell();
+        }
 
         // Decode with full spec sniffing (BOM > HTTP charset > `<meta charset>`)
         // rather than the transport charset alone.
@@ -3252,6 +3309,12 @@ impl Page {
         let decoded = oxidepage_dom::decode::decode_document_bytes(&outcome.body, transport);
         self.load_document(&decoded.text, wait_until)?;
         self.scroll_to_fragment(&final_url);
+        if let Some(owed) = self.owed_load.get() {
+            self.owed_load.set(Some(OwedLoad {
+                fragment_scroll: Some(self.state.layout.borrow().viewport_scroll()),
+                ..owed
+            }));
+        }
         Ok(())
     }
 
@@ -3554,7 +3617,9 @@ impl Page {
         self.last_bg_scan.set((u64::MAX, u64::MAX));
         self.last_inline_svg_scan.set((u64::MAX, u64::MAX));
         self.load_fired.set(false);
+        self.owed_load.set(None);
         self.network_idle_recorded.set(false);
+        self.network_quiet_since.set(None);
         self.render.reset();
         // Every handle named a node of the outgoing document. Keeping them
         // would be harmless only by luck: the fresh arena is seeded above the
@@ -3686,13 +3751,58 @@ impl Page {
         self.record_document_milestone(NavigationEventKind::DomContentLoaded);
         self.run_until_stalled();
 
+        // What is left is waiting for async scripts and subresources, and then
+        // `load` on the window.
         if wait_until == WaitUntil::DomContentLoaded {
+            self.owed_load.set(Some(OwedLoad {
+                due_by: Instant::now() + SUBRESOURCE_BUDGET,
+                fragment_scroll: None,
+            }));
             return Ok(());
         }
-
-        // Wait for async scripts + subresources, then load on the window.
         self.await_subresources(SUBRESOURCE_BUDGET);
-        // The document and its subresources are complete; the load event begins.
+        self.finish_load();
+        self.run_until_stalled();
+        Ok(())
+    }
+
+    /// Fires `load` for a top-level document whose navigation returned at
+    /// `DOMContentLoaded`, once nothing delays it any more. Returns whether it
+    /// did.
+    ///
+    /// The counterpart of [`Self::complete_frame_loads`], and like it asked
+    /// after every source that starts a load, or the document would complete in
+    /// the turn before its images were asked for.
+    fn complete_load(&self) -> bool {
+        let Some(owed) = self.owed_load.get() else {
+            return false;
+        };
+        // A navigation on the stack either replaces this document or leaves it
+        // to the next turn.
+        if self.navigating.get() || self.state.parsing() {
+            return false;
+        }
+        let delayed = self.in_flight.get() != 0
+            || self.frames.has_loading_child(self.frames.top().id())
+            || self.state.dom.borrow().has_pending_resource_updates();
+        if delayed && Instant::now() < owed.due_by {
+            return false;
+        }
+        self.owed_load.set(None);
+        self.finish_load();
+        // What has loaded since may have moved the fragment's target. Unless
+        // something else has scrolled, the document still wants to be there.
+        if let Some(at) = owed.fragment_scroll
+            && self.state.layout.borrow().viewport_scroll() == at
+        {
+            let url = self.state.dom.borrow().document_url().to_owned();
+            self.scroll_to_fragment(&url);
+        }
+        true
+    }
+
+    /// The document and its subresources are complete: the `load` event.
+    fn finish_load(&self) {
         self.state
             .mark_timing(TimingMilestone::DomCompleteLoadStart);
         // `readyState` is already "complete" when `readystatechange` — and then
@@ -3702,8 +3812,6 @@ impl Page {
         self.state.mark_timing(TimingMilestone::LoadEnd);
         self.load_fired.set(true);
         self.record_document_milestone(NavigationEventKind::Load);
-        self.run_until_stalled();
-        Ok(())
     }
 
     /// Records a lifecycle milestone of the document now loaded.
@@ -4596,6 +4704,10 @@ impl Page {
             // park indefinitely and answer only when something unrelated woke
             // it. The driver would see a command that never returns.
             self.next_await_deadline(),
+            self.owed_load
+                .get()
+                .filter(|_| !self.navigating.get())
+                .map(|owed| owed.due_by),
         ]
         .into_iter()
         .flatten()
@@ -4707,8 +4819,9 @@ impl Page {
     }
 
     /// True when the loop has nothing left to do: no timer, no pending
-    /// animation frame, no in-flight subresource, no in-flight `fetch`/XHR and
-    /// no worker with any of that or with a message still to handle. Exactly
+    /// animation frame, no in-flight subresource, no in-flight `fetch`/XHR, no
+    /// worker with any of that or with a message still to handle, and no `load`
+    /// event still to fire. Exactly
     /// the condition [`Page::settle`] returns on.
     #[must_use]
     pub fn is_idle(&self) -> bool {
@@ -4717,6 +4830,7 @@ impl Page {
             && self.in_flight.get() == 0
             && !self.script_net_pending()
             && self.hooks.workers.is_idle()
+            && self.owed_load.get().is_none()
     }
 
     /// Whether *any* world has a script-initiated `fetch`/XHR in flight.
@@ -4731,6 +4845,33 @@ impl Page {
     fn script_net_pending(&self) -> bool {
         self.worlds
             .any(|world| world.state().is_some_and(|state| state.net_pending() != 0))
+    }
+
+    /// Records `NetworkIdle` once a loaded document has gone
+    /// [`NETWORK_IDLE_AFTER`] without a request, and returns when to look again
+    /// if that is still to come.
+    ///
+    /// For a page run by a driver, which waits for the event and sends nothing.
+    /// [`Self::settle`] records the same milestone for whoever calls it. This
+    /// asks about the network alone: a page with an interval never settles.
+    fn note_quiet_network(&self) -> Option<Instant> {
+        if self.network_idle_recorded.get()
+            || !self.load_fired.get()
+            || self.in_flight.get() != 0
+            || self.script_net_pending()
+        {
+            self.network_quiet_since.set(None);
+            return None;
+        }
+        let since = self.network_quiet_since.get().unwrap_or_else(Instant::now);
+        self.network_quiet_since.set(Some(since));
+        let due = since + NETWORK_IDLE_AFTER;
+        if Instant::now() < due {
+            return Some(due);
+        }
+        self.network_idle_recorded.set(true);
+        self.record_document_milestone(NavigationEventKind::NetworkIdle);
+        None
     }
 
     /// Drives the page from `rx` until the channel closes or a control job
@@ -4749,6 +4890,7 @@ impl Page {
                 break;
             }
             self.flush_unhandled_rejections();
+            let quiet_at = self.note_quiet_network();
             // Park until something happens. With no timer, no pending frame and
             // no network, `None` is an indefinite park — the page sleeps until
             // the driver speaks.
@@ -4761,10 +4903,10 @@ impl Page {
             let deadline = if self.suspended.get() {
                 self.next_await_deadline()
             } else {
-                // Not in `next_wakeup`, which the budgeted waits share: they do
-                // not flush, so a moment that has passed would stay the
-                // earliest one and they would spin on it.
-                [self.next_wakeup(), self.next_rejection_flush()]
+                // The last two are not in `next_wakeup`, which the budgeted
+                // waits share: they do neither, so a moment that has passed
+                // would stay the earliest one and they would spin on it.
+                [self.next_wakeup(), self.next_rejection_flush(), quiet_at]
                     .into_iter()
                     .flatten()
                     .min()
@@ -4860,7 +5002,14 @@ impl Page {
                 && !self.state.parsing()
                 && let Some(navigation) = self.state.take_pending_navigation()
             {
-                let _ = self.run_navigation(navigation, WaitUntil::Load, /* embedder */ false);
+                // With a driver on the port the load is left to the loop, which
+                // can take commands between its tasks.
+                let wait_until = if self.cmd_rx.borrow().is_some() {
+                    WaitUntil::DomContentLoaded
+                } else {
+                    WaitUntil::Load
+                };
+                let _ = self.run_navigation(navigation, wait_until, /* embedder */ false);
                 // The deadline is checked here too, not only at the bottom of
                 // the loop: `MAX_CHAINED_NAVIGATIONS` bounds one *chain*, and a
                 // fresh chain starts with its counter at zero every time this
@@ -4953,6 +5102,8 @@ impl Page {
             // source above that *starts* a load, or a frame would complete in
             // the turn before its images were even asked for.
             progressed |= self.complete_frame_loads();
+            // The page's own document, which waits for theirs.
+            progressed |= self.complete_load();
             // A sibling page of this browsing context wrote to a shared storage
             // area; deliver the `storage` events it owes this document.
             progressed |= self.drain_storage_events();

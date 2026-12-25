@@ -54,7 +54,7 @@ type BoxedWork = Box<dyn FnOnce(&Page) + Send>;
 /// response as a **download** and leave the current document standing. The
 /// third is not an error — the page did what a browser does — but a driver
 /// waiting for a commit that will never come has to be told, which is what
-/// [`PageHandle::navigate_outcome`] is for.
+/// [`PageHandle::start_navigation`] is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationOutcome {
     /// A new document committed.
@@ -65,6 +65,16 @@ pub enum NavigationOutcome {
     /// The navigation failed; the string is the page's own reason, phrased so
     /// a driver can compare it against Chrome's `net::ERR_…` names.
     Failed(String),
+}
+
+/// Where [`PageHandle::start_navigation`] goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigationTarget {
+    Url(String),
+    /// The current document again, bypassing the HTTP cache.
+    Reload,
+    /// An absolute index of the session history.
+    HistoryEntry(usize),
 }
 
 /// What an opener can ask of a page it opened: the sibling's command channel
@@ -83,7 +93,8 @@ impl WindowOps {
         match op {
             WindowOp::Navigate { url, initiator } => {
                 let _ = self.cmd_tx.send(PageJob::new(move |page| {
-                    let _ = page.navigate_for(Some(initiator), &url, WaitUntil::Load);
+                    let wait = WaitUntil::DomContentLoaded;
+                    let _ = page.navigate_for(Some(initiator), &url, wait);
                 }));
             }
             WindowOp::Close => {
@@ -298,6 +309,20 @@ impl PageHandle {
         F: FnOnce(&Page) -> T + Send + 'static,
         T: Send + 'static,
     {
+        self.call_replying(wrap, timeout, |page, reply| reply.send(f(page)))
+    }
+
+    /// [`PageHandle::call_within`] for work that can answer before it is done.
+    fn call_replying<T, F>(
+        &self,
+        wrap: fn(BoxedWork) -> PageJob,
+        timeout: Duration,
+        f: F,
+    ) -> EngineResult<T>
+    where
+        F: FnOnce(&Page, Reply<T>) + Send + 'static,
+        T: Send + 'static,
+    {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         // Abandoning the wait must abandon the work, or [`EngineError::Timeout`]
         // means only "no answer yet" and the command lands later, at a moment
@@ -315,7 +340,7 @@ impl PageHandle {
             if flag.load(Ordering::Acquire) {
                 return;
             }
-            let _ = reply_tx.send(f(page));
+            f(page, Reply(reply_tx));
         });
         self.send(wrap(job))?;
         match reply_rx.recv_timeout(timeout) {
@@ -408,18 +433,39 @@ impl PageHandle {
         self.with(move |page| page.navigate(&url, wait).map_err(|e| e.to_string()))
     }
 
-    /// [`PageHandle::navigate`], telling a download apart from a commit.
+    /// Navigates, and answers as soon as it is known how that went: the new
+    /// document has replaced the old one, or none will (ADR-0052).
     ///
-    /// `navigate`'s `Ok` covers two outcomes a driver must not confuse: the
-    /// document moved, or the response was an attachment and the document
-    /// deliberately stayed (ADR-0032 D13). CDP needs the difference to answer
-    /// `net::ERR_ABORTED` for the second, as Chrome does.
-    pub fn navigate_outcome(&self, url: &str, wait: WaitUntil) -> EngineResult<NavigationOutcome> {
-        let url = url.to_owned();
-        self.with(move |page| match page.navigate(&url, wait) {
-            Err(error) => NavigationOutcome::Failed(error.to_string()),
-            Ok(()) if page.take_embedder_navigation_was_download() => NavigationOutcome::Download,
-            Ok(()) => NavigationOutcome::Committed,
+    /// The load goes on without the caller, who hears of `DOMContentLoaded` and
+    /// `load` as events. A command sent meanwhile waits while the document is
+    /// parsed and is served between tasks after that.
+    ///
+    /// Unlike [`PageHandle::navigate`], this tells a download from a commit. A
+    /// driver must not confuse the two: the document moved, or the response was
+    /// an attachment and the document deliberately stayed (ADR-0032 D13). CDP
+    /// answers `net::ERR_ABORTED` for the second, as Chrome does.
+    pub fn start_navigation(&self, target: NavigationTarget) -> EngineResult<NavigationOutcome> {
+        self.call_replying(PageJob::new, self.0.command_timeout, move |page, reply| {
+            let committed = {
+                let reply = reply.clone();
+                move || reply.send(NavigationOutcome::Committed)
+            };
+            let wait = WaitUntil::DomContentLoaded;
+            let result = page.telling_commit(committed, |page| match target {
+                NavigationTarget::Url(url) => page.navigate(&url, wait),
+                NavigationTarget::Reload => page.reload(wait),
+                NavigationTarget::HistoryEntry(index) => {
+                    page.navigate_to_history_entry(index, wait)
+                }
+            });
+            // Ignored if the commit has already answered.
+            reply.send(match result {
+                Err(error) => NavigationOutcome::Failed(error.to_string()),
+                Ok(()) if page.take_embedder_navigation_was_download() => {
+                    NavigationOutcome::Download
+                }
+                Ok(()) => NavigationOutcome::Committed,
+            });
         })
     }
 
@@ -1109,6 +1155,23 @@ impl PageHandle {
             std::thread::sleep(Duration::from_millis(2));
         }
         let _ = handle.join();
+    }
+}
+
+/// The answer to one command. Only the first one sent counts.
+struct Reply<T>(Sender<T>);
+
+impl<T> Clone for Reply<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> Reply<T> {
+    fn send(&self, value: T) {
+        // Never blocks. The slot is full when an answer waits in it, and the
+        // channel is closed once the caller has taken one or given up.
+        let _ = self.0.try_send(value);
     }
 }
 

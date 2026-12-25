@@ -222,7 +222,7 @@ fn create_target(connection: &Arc<Connection>, request: &Request) -> CommandResu
         // `Page.loadEventFired` or calls `Page.navigate` itself.
         let url = params.url.clone();
         page.post(move |p| {
-            let _ = p.navigate(&url, WaitUntil::Load);
+            let _ = p.navigate(&url, WaitUntil::DomContentLoaded);
         })?;
     }
 

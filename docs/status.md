@@ -355,6 +355,11 @@ v1 limits.
   `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, a script-inserted
   `<script type=module>`, and an `error` event for the page's own uncaught
   exceptions.
+- **Navigations answer at the commit (ADR-0052)**: done. `Page.navigate`,
+  `Page.reload` and `Page.navigateToHistoryEntry` answer once the document has
+  been replaced. After `DOMContentLoaded` the event loop finishes the load and
+  serves the driver's commands between its tasks. `waitUntil: 'networkidle0'`
+  works. The parse itself still holds the page's thread.
 - **Start-up scripts compiled once (ADR-0051)**: done. The process compiles
   `bootstrap.js`, `streams.js` and `clone.js` once, and every realm loads the
   bytecode. Starting an `<iframe>`, a world or a page takes about half the time.

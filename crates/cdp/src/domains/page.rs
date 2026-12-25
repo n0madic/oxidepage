@@ -7,11 +7,10 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use oxidepage_engine::NavigationOutcome;
 use oxidepage_engine::page_api::{
-    ImageFormat, Margins, PaintOptions, PaperSize, PdfOptions, Point, Rect, ScreenshotOptions,
-    Size, WaitUntil,
+    ImageFormat, Margins, PaintOptions, PaperSize, PdfOptions, Point, Rect, ScreenshotOptions, Size,
 };
+use oxidepage_engine::{NavigationOutcome, NavigationTarget};
 use serde::Deserialize;
 
 use crate::base64;
@@ -129,14 +128,12 @@ fn navigate(connection: &Arc<Connection>, request: &Request) -> CommandResult {
     // in and the wait would be for an event that has been and gone.
     let ended_before = connection.registry.navigations_ended(&session.target_id);
 
-    // `WaitUntil::Load` and not something shorter: CDP's `Page.navigate`
-    // answers once the navigation has *committed*, and the closest the engine
-    // offers is a completed load. Answering earlier is not available — the
-    // navigation is a blocking call on the page thread — and answering later is
-    // what a driver waiting on `Page.lifecycleEvent` expects anyway.
+    // Answers at the commit, as CDP says (ADR-0052). A driver that wants the
+    // load waits for `Page.lifecycleEvent`, and may have to for much longer than
+    // it allows a command to take.
     let outcome = session
         .page
-        .navigate_outcome(&params.url, WaitUntil::Load)?;
+        .start_navigation(NavigationTarget::Url(params.url))?;
 
     // The loader is minted and adopted by the **pump** thread, which reads the
     // page's event stream, while this handler runs on a session lane — two
@@ -192,10 +189,11 @@ fn reload(connection: &Arc<Connection>, request: &Request) -> CommandResult {
     // `ignoreCache` is accepted and ignored: the engine's reload always
     // bypasses the cache, so honoring `false` would mean serving a *staler*
     // document than asked for. Documented rather than silently divergent.
-    session
-        .page
-        .reload(WaitUntil::Load)?
-        .map_err(|message| ProtocolError::server(format!("Reload failed: {message}")))?;
+    if let NavigationOutcome::Failed(message) =
+        session.page.start_navigation(NavigationTarget::Reload)?
+    {
+        return Err(ProtocolError::server(format!("Reload failed: {message}")));
+    }
     Ok(serde_json::json!({}))
 }
 
@@ -332,12 +330,14 @@ fn navigate_to_history_entry(connection: &Arc<Connection>, request: &Request) ->
     let params: NavigateToHistoryEntryParams = request.parse()?;
     let index = usize::try_from(params.entry_id)
         .map_err(|_| ProtocolError::invalid_params("entryId must be a non-negative index"))?;
-    session
+    if let NavigationOutcome::Failed(message) = session
         .page
-        .navigate_to_history_entry(index, WaitUntil::Load)?
-        .map_err(|message| {
-            ProtocolError::server(format!("History navigation failed: {message}"))
-        })?;
+        .start_navigation(NavigationTarget::HistoryEntry(index))?
+    {
+        return Err(ProtocolError::server(format!(
+            "History navigation failed: {message}"
+        )));
+    }
     Ok(serde_json::json!({}))
 }
 

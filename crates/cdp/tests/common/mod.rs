@@ -325,6 +325,25 @@ impl Client {
         }
     }
 
+    /// `Page.navigate`, and then the wait for `load` that a driver does itself:
+    /// the command answers at the commit (ADR-0052). Every event stays buffered.
+    /// The session needs `Page` enabled.
+    pub fn load(&mut self, session: &str, url: &str) -> Value {
+        let result = self.call_on(session, "Page.navigate", json!({ "url": url }));
+        let loaded = |event: &Value| {
+            event["method"] == "Page.lifecycleEvent"
+                && event["params"]["name"] == "load"
+                && event["params"]["loaderId"] == result["loaderId"]
+        };
+        let deadline = Instant::now() + TIMEOUT;
+        while !self.events.iter().any(loaded) {
+            assert!(Instant::now() < deadline, "timed out loading {url}");
+            let message = self.read_frame(deadline);
+            self.stash(message);
+        }
+        result
+    }
+
     pub fn try_call_on(
         &mut self,
         session: &str,

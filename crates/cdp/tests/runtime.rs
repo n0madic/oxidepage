@@ -357,11 +357,7 @@ fn a_resource_failure_goes_to_log_not_to_runtime() {
     client.call_on(&session, "Log.enable", json!({}));
     let _ = client.await_event("Runtime.executionContextCreated");
 
-    client.call_on(
-        &session,
-        "Page.navigate",
-        json!({ "url": fixtures.url("/a") }),
-    );
+    client.load(&session, &fixtures.url("/a"));
 
     let events = client.drain_events(Duration::from_millis(800));
     let log_entries: Vec<&serde_json::Value> = events
