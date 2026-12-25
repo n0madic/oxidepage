@@ -16,6 +16,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::ffi::CString;
 use std::rc::{Rc, Weak};
 
 use rquickjs::class::{JsClass, Readable, Trace, Tracer};
@@ -76,6 +77,72 @@ struct RealmInner {
 /// A QuickJS realm.
 pub struct QuickJsRealm {
     inner: Rc<RealmInner>,
+}
+
+/// A classic script compiled to the engine's bytecode, for [`JsScope::run`] to
+/// run in any realm on any thread of this process (ADR-0051).
+///
+/// The engine checks nothing about the bytecode it is given: running bytes that
+/// it did not write itself is running native code. So a script only ever comes
+/// out of [`CompiledScript::compile`], and there is no way to make one from
+/// bytes or to get the bytes out.
+pub struct CompiledScript {
+    code: Box<[u8]>,
+}
+
+impl CompiledScript {
+    /// Compiles `source` without running it.
+    ///
+    /// This happens in a runtime of its own, which has no memory limit. The
+    /// engine does not notice when its bytecode writer runs out of memory: what
+    /// it returns then has a hole in it and a checksum that matches. A realm
+    /// with a limit could therefore leave broken code to every later one.
+    #[allow(unsafe_code)]
+    pub fn compile(source: &str, filename: &str) -> Result<Self, JsError> {
+        let c_string = |text: &str| CString::new(text).map_err(|e| JsError::Engine(e.to_string()));
+        let (text, name) = (c_string(source)?, c_string(filename)?);
+        let realm = QuickJsRealm::new(RealmOptions::default())?;
+        realm.inner.context.with(|ctx| {
+            let raw = ctx.as_raw().as_ptr();
+            // SAFETY: `text` and `name` end in a NUL, and `text` holds as many
+            // bytes before it as it is said to. The flags are those of a sloppy
+            // global script, as in `eval`, and make the call return the compiled
+            // function without running it. That is an owned reference, which
+            // `Value::from_raw` takes over.
+            let function = unsafe {
+                let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY;
+                let function = qjs::JS_Eval(
+                    raw,
+                    text.as_ptr(),
+                    text.count_bytes() as qjs::size_t,
+                    name.as_ptr(),
+                    flags as i32,
+                );
+                if qjs::JS_IsException(function) {
+                    let (_, message, stack) = split_exception(&ctx.catch());
+                    let at = stack.first().map_or(0, |frame| frame.line);
+                    return Err(JsError::Engine(format!(
+                        "cannot compile {filename}:{at}: {message}"
+                    )));
+                }
+                Value::from_raw(ctx.clone(), function)
+            };
+            let mut len: qjs::size_t = 0;
+            // SAFETY: `function` is alive and belongs to this context. What
+            // comes back is null or `len` bytes that are ours to free.
+            let code = unsafe {
+                let flags = qjs::JS_WRITE_OBJ_BYTECODE;
+                let bytes = qjs::JS_WriteObject(raw, &mut len, function.as_raw(), flags as i32);
+                if bytes.is_null() {
+                    return Err(JsError::Engine(rquickjs::Error::Allocation.to_string()));
+                }
+                let code = std::slice::from_raw_parts(bytes, len as usize).into();
+                qjs::js_free(raw, bytes.cast());
+                code
+            };
+            Ok(Self { code })
+        })
+    }
 }
 
 impl QuickJsRealm {
@@ -585,6 +652,33 @@ impl<'js> JsScope for QuickScope<'js> {
         match self.ctx.eval_with_options::<Value<'js>, _>(source, opts) {
             Ok(v) => Ok(self.import(v)),
             Err(e) => Err(self.error_from(e)),
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn run(&self, script: &CompiledScript) -> Result<JsValue, JsError> {
+        let ctx = self.ctx.as_raw().as_ptr();
+        // SAFETY: the bytecode was written by this same engine, which is the
+        // only way a `CompiledScript` comes to be, and it outlives the read,
+        // which copies what it needs. `JS_EvalFunction` takes over the function
+        // that was read, and its result is an owned reference for
+        // `Value::from_raw`.
+        let result = unsafe {
+            let function = qjs::JS_ReadObject(
+                ctx,
+                script.code.as_ptr(),
+                script.code.len() as qjs::size_t,
+                qjs::JS_READ_OBJ_BYTECODE as i32,
+            );
+            if qjs::JS_IsException(function) {
+                return Err(self.error_from(rquickjs::Error::Exception));
+            }
+            let result = qjs::JS_EvalFunction(ctx, function);
+            (!qjs::JS_IsException(result)).then(|| Value::from_raw(self.ctx.clone(), result))
+        };
+        match result {
+            Some(value) => Ok(self.import(value)),
+            None => Err(self.error_from(rquickjs::Error::Exception)),
         }
     }
 

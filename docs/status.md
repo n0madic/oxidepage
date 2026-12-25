@@ -355,6 +355,9 @@ v1 limits.
   `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, a script-inserted
   `<script type=module>`, and an `error` event for the page's own uncaught
   exceptions.
+- **Start-up scripts compiled once (ADR-0051)**: done. The process compiles
+  `bootstrap.js`, `streams.js` and `clone.js` once, and every realm loads the
+  bytecode. Starting an `<iframe>`, a world or a page takes about half the time.
 - **CSS transforms, containing blocks, inline SVG (v1)**: done. What a real page
   needs to *look* right, found by diffing against headless Chrome: `transform` is
   applied at paint time (rasterizer CTM + PDF `cm`; 3D flattened to 2D);

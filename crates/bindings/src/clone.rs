@@ -17,9 +17,6 @@ use crate::cx::BindCx;
 use crate::filedata::BlobData;
 use crate::state::HostData;
 
-/// Evaluated by a realm the first time it clones something.
-const CLONE_JS: &str = include_str!("clone.js");
-
 /// A value serialized in one realm, to be rebuilt in any.
 ///
 /// Shared behind an `Arc` rather than copied: a history entry, the `popstate`
@@ -291,8 +288,8 @@ pub(crate) fn bootstrap_natives(scope: &dyn JsScope) -> Result<JsValue, JsError>
         Ok(JsValue::Number(f64::from(scope.class_id(&call.arg(0)))))
     });
     let load_cloner: HostFn = Rc::new(|scope: &dyn JsScope, _: HostCall| {
-        scope
-            .eval(CLONE_JS, crate::CLONE_NAME)
+        crate::engine_scripts::CLONE
+            .run(scope)
             .map_err(JsThrow::from)
     });
     let functions = [

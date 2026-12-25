@@ -22,7 +22,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 pub use error::{JsError, JsThrow, StackFrame, parse_first_frame, parse_stack};
-pub use quickjs::{QuickJsEngine, QuickJsRealm};
+pub use quickjs::{CompiledScript, QuickJsEngine, QuickJsRealm};
 pub use value::{JsObject, JsValue};
 
 /// A neutral ES module source the engine's module loader delegates to.
@@ -140,6 +140,10 @@ pub trait JsScope {
     fn state(&self) -> Option<Rc<dyn Any>>;
 
     fn eval(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
+
+    /// Does what [`JsScope::eval`] of the source `script` was compiled from
+    /// does, without parsing it.
+    fn run(&self, script: &CompiledScript) -> Result<JsValue, JsError>;
 
     fn global(&self) -> JsObject;
     fn new_object(&self) -> Result<JsObject, JsError>;

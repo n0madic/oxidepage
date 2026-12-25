@@ -16,6 +16,7 @@ mod cssdata;
 mod customreg;
 pub mod cx;
 pub mod dialog;
+mod engine_scripts;
 pub mod events;
 mod filedata;
 mod generated;
@@ -78,16 +79,6 @@ pub use worker::{
 
 use netdata::{HeadersData, PendingNet, PendingResponse, ResponseData};
 use state::{AbortSignalData, HostData, JsRefs, TAG_NODE, TAG_SLAB};
-
-const BOOTSTRAP_JS: &str = include_str!("bootstrap.js");
-/// The Streams Standard (ADR-0048): a function `installLateGlobals` calls.
-const STREAMS_JS: &str = include_str!("streams.js");
-
-const BOOTSTRAP_NAME: &str = "oxidepage:bootstrap.js";
-const STREAMS_NAME: &str = "oxidepage:streams.js";
-const CLONE_NAME: &str = "oxidepage:clone.js";
-/// The scripts that are the engine's own and no part of the page.
-const ENGINE_SCRIPTS: [&str; 3] = [BOOTSTRAP_NAME, STREAMS_NAME, CLONE_NAME];
 
 fn engine_error(throw: JsThrow) -> JsError {
     match throw {
@@ -247,7 +238,7 @@ fn install_realm<R: JsRealm>(
 }
 
 fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), JsError> {
-    let bootstrap = scope.eval(BOOTSTRAP_JS, BOOTSTRAP_NAME)?;
+    let bootstrap = engine_scripts::BOOTSTRAP.run(scope)?;
     let natives = clone::bootstrap_natives(scope)?;
     let helpers = scope.call(&bootstrap, &JsValue::Undefined, &[natives])?;
     let JsValue::Object(helpers) = helpers else {
@@ -519,9 +510,8 @@ fn install_late_globals(cx: &BindCx<'_>) -> Result<(), JsThrow> {
             .map(|refs| refs.install_late_globals.clone())
             .ok_or_else(|| JsThrow::Type("bootstrap not installed".into()))?
     };
-    let install_streams = cx
-        .scope
-        .eval(STREAMS_JS, STREAMS_NAME)
+    let install_streams = engine_scripts::STREAMS
+        .run(cx.scope)
         .map_err(JsThrow::from)?;
     let is_window = JsValue::Bool(cx.state.global_kind() == GlobalKind::Window);
     cx.scope

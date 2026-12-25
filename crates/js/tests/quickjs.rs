@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use oxidepage_js::{
-    HostFn, JsEngine, JsRealm, JsThrow, JsValue, PropertyDef, QuickJsEngine, QuickJsRealm,
-    RealmOptions, ValueKind,
+    CompiledScript, HostFn, JsEngine, JsRealm, JsThrow, JsValue, PropertyDef, QuickJsEngine,
+    QuickJsRealm, RealmOptions, ValueKind,
 };
 
 fn realm() -> impl JsRealm {
@@ -974,5 +974,99 @@ fn class_id_sees_through_prototypes() {
         assert_ne!(id("new Map()"), id("({})"));
         assert_ne!(id("new Proxy({}, {})"), id("({})"));
         assert_ne!(id("Promise.resolve()"), id("({})"));
+    });
+}
+
+#[test]
+fn a_compiled_script_does_what_eval_does() {
+    const SOURCE: &str = "var made = typeof this;\n(function add(a) { return a + 1; })";
+    let probe = "[made, typeof add, factory(1), String(factory), \
+                 (function () { return factory.call(undefined, 2); })()].join()";
+    let observe = |factory: &dyn Fn(&dyn oxidepage_js::JsScope) -> JsValue| {
+        let realm = realm();
+        realm.with_scope(|s| {
+            let factory = factory(s);
+            s.set(&s.global(), "factory", &factory).unwrap();
+            let JsValue::String(seen) = s.eval(probe, "t").unwrap() else {
+                panic!("expected a string");
+            };
+            seen
+        })
+    };
+    let script = CompiledScript::compile(SOURCE, "own.js").expect("compiles");
+    let evaluated = observe(&|s| s.eval(SOURCE, "own.js").unwrap());
+    assert_eq!(
+        evaluated,
+        "object,undefined,2,function add(a) { return a + 1; },3"
+    );
+    // Twice: the second realm gets the same script and not what is left of it.
+    assert_eq!(observe(&|s| s.run(&script).unwrap()), evaluated);
+    assert_eq!(observe(&|s| s.run(&script).unwrap()), evaluated);
+}
+
+#[test]
+fn a_compiled_script_runs_on_another_thread_and_keeps_its_name_in_stacks() {
+    let script = CompiledScript::compile("(() => {\n    missing();\n})", "own.js").unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let realm = realm();
+            realm.with_scope(|s| {
+                let thrower = s.run(&script).unwrap();
+                let err = s.call(&thrower, &JsValue::Undefined, &[]).unwrap_err();
+                assert_eq!(err.name(), Some("ReferenceError"));
+                let frame = err.stack().first().expect("a frame");
+                assert_eq!((frame.url.as_str(), frame.line), ("own.js", 2));
+            });
+        });
+    });
+}
+
+#[test]
+fn a_compiled_script_that_throws_leaves_the_realm_usable() {
+    let script = CompiledScript::compile("throw new RangeError('no')", "own.js").unwrap();
+    let realm = realm();
+    realm.with_scope(|s| {
+        let err = s.run(&script).unwrap_err();
+        assert_eq!((err.name(), err.message()), (Some("RangeError"), "no"));
+        assert!(matches!(s.eval("2", "t").unwrap(), JsValue::Number(n) if n == 2.0));
+    });
+}
+
+#[test]
+fn a_script_that_does_not_parse_is_not_compiled() {
+    let Err(err) = CompiledScript::compile("1;\n(", "own.js") else {
+        panic!("compiled");
+    };
+    assert!(err.to_string().contains("own.js:2"), "{err}");
+    assert!(CompiledScript::compile("'\0'", "own.js").is_err());
+}
+
+/// A memory limit is the realm's, and must not reach what every realm shares.
+#[test]
+fn a_realm_out_of_memory_does_not_spoil_a_compiled_script() {
+    let body = "f(1, 2, 3); ".repeat(20_000);
+    let script =
+        CompiledScript::compile(&format!("(function (f) {{ {body} }})"), "own.js").unwrap();
+    let small = QuickJsEngine
+        .new_realm(RealmOptions {
+            memory_limit: Some(256 * 1024),
+            ..RealmOptions::default()
+        })
+        .expect("realm creation");
+    small.with_scope(|s| assert!(s.run(&script).is_err()));
+    realm().with_scope(|s| assert!(matches!(s.run(&script).unwrap(), JsValue::Object(_))));
+}
+
+#[test]
+#[should_panic(expected = "from the host")]
+fn a_host_panic_goes_through_a_compiled_script() {
+    let script = CompiledScript::compile("host()", "own.js").unwrap();
+    let realm = realm();
+    realm.with_scope(|s| {
+        let host: HostFn = Rc::new(|_, _| panic!("from the host"));
+        let host = s.new_function("host", 0, host).unwrap();
+        s.set(&s.global(), "host", &JsValue::Object(host)).unwrap();
+        let _ = s.run(&script);
+        panic!("the panic stayed behind in the engine");
     });
 }

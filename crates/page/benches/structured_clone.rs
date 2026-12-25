@@ -1,7 +1,9 @@
 //! Realm creation, page start-up and structured clone (ADR-0049).
 //!
-//! `realm_start` is the number to watch when `bootstrap.js` grows: the script is
-//! parsed for every realm, so an `<iframe>` or a worker pays for it again.
+//! `realm_start` is the number to watch when `bootstrap.js` grows: every realm
+//! loads and runs the script, so an `<iframe>` or a worker pays for it again.
+//! Only the first realm of a process compiles it (ADR-0051), which no bench in
+//! a loop shows.
 
 use std::time::Duration;
 

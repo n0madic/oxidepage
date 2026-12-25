@@ -194,7 +194,7 @@ The cached display list is keyed on a `PaintStamp` (dom/style/element-scroll/ima
 4. `cargo xtask codegen` (CI gates freshness with `--check`).
 5. Implement the now-missing `imp::<module>::<fn>`; the compiler dictates the exact signature.
 
-JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install; the Streams Standard is its sibling `streams.js` (ADR-0048). Both are parsed for every realm, so their size is a per-iframe cost.
+JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install; the Streams Standard is its sibling `streams.js` (ADR-0048), and structured clone is `clone.js`. The process compiles each once and every realm loads the bytecode (ADR-0051, `engine_scripts.rs`), so what they *do* when they run is the per-iframe cost, and their size a tenth of what it was. `CompiledScript` has no way in or out for bytes on purpose: the engine runs bytecode unchecked.
 
 ## Conventions
 

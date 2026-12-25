@@ -188,7 +188,7 @@ impl ScriptError {
     /// one fact and would eventually disagree.
     #[must_use]
     pub fn location(&self) -> Option<&StackFrame> {
-        let of_page = |frame: &&StackFrame| !crate::ENGINE_SCRIPTS.contains(&frame.url.as_str());
+        let of_page = |frame: &&StackFrame| !crate::engine_scripts::is_engine_script(&frame.url);
         self.stack.iter().find(of_page).or(self.stack.first())
     }
 }

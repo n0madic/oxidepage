@@ -45,8 +45,9 @@ clone, so `structuredClone` of ordinary data is a single walk.
 - What an object *is* comes from the engine's class number
   (`JsScope::class_id`), not from `instanceof`: `Object.create(Date.prototype)`
   is an ordinary object, and a `Map` with a foreign prototype is still a `Map`.
-- `clone.js` is parsed the first time a realm clones something. `bootstrap.js`
-  is parsed for every realm, and an `<iframe>` that never clones should not pay.
+- `clone.js` is loaded the first time a realm clones something. `bootstrap.js`
+  is loaded for every realm, and an `<iframe>` that never clones should not pay.
+  (Since ADR-0051 a realm loads bytecode and no longer parses either.)
 
 `structuredClone`, `postMessage`, `history.state` and the user timing `detail`
 all use it. Bytes are read by `JsScope::buffer_bytes`, which copies them out of
