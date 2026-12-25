@@ -66,10 +66,12 @@ pub(crate) fn import_scripts(
                 &format!("importScripts: '{url}': {reason}"),
             )
         };
-        let script = scope
-            .host
-            .import_script(url.as_str())
-            .map_err(|reason| network_error(&reason))?;
+        let script = scope.host.import_script(url.as_str()).map_err(|reason| {
+            // The request was made without CORS, so a status, a type or where
+            // a redirect led may be another origin's to tell.
+            cx.report_engine_error(format!("importScripts: '{url}': {reason}"));
+            network_error("the script could not be loaded")
+        })?;
         match cx.scope.eval(&script.source, &script.url) {
             Ok(_) => {}
             Err(_) if script.muted_errors => {

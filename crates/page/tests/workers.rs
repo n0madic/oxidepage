@@ -980,6 +980,40 @@ fn fetch_and_xhr_work_and_have_the_workers_timeline() {
     );
 }
 
+/// `importScripts` asks other origins without CORS, so how they answered is for
+/// the embedder and not for the script.
+#[test]
+fn import_scripts_does_not_tell_how_another_origin_answered() {
+    let server = serve();
+    let page = server.page();
+    let answers = [
+        (server.other("/gone.js"), "HTTP 404"),
+        (server.other("/text.js"), "not a JavaScript type"),
+        ("http://localhost:1/none.js".to_owned(), "connect: "),
+    ];
+    for (url, reason) in &answers {
+        assert_eq!(
+            seen_after(
+                &page,
+                &format!(
+                    "log(new Worker(blob(`
+                         try {{ importScripts('{url}'); }}
+                         catch (e) {{ postMessage(e.name + ': ' + e.message); }}`)))"
+                )
+            ),
+            format!(r#"["NetworkError: importScripts: '{url}': the script could not be loaded"]"#)
+        );
+        let errors = page.drain_errors();
+        assert_eq!(errors.len(), 1, "{url}: {errors:?}");
+        assert_eq!(errors[0].kind, ScriptErrorKind::Resource, "{url}");
+        assert!(
+            errors[0].message.contains(url.as_str()) && errors[0].message.contains(reason),
+            "{url}: {}",
+            errors[0].message
+        );
+    }
+}
+
 /// A blob URL a worker made is good on the page, and gone with the worker. The
 /// page's own are not.
 #[test]

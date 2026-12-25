@@ -123,6 +123,9 @@ declare a variable of that name.
 - `importScripts` and every import insist on a JavaScript MIME type wherever the
   script comes from. The script a classic worker starts with is checked over HTTP
   only.
+- `importScripts` asks other origins without CORS, so script learns only that a
+  script could not be loaded. The status, the type or the network's reason goes to
+  the embedder as a resource error.
 - The thread starts at a task boundary, once the script is there. A worker
   terminated in the task that created it never gets one.
 - Messages posted before that are queued and arrive in order.

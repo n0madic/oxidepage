@@ -93,6 +93,7 @@ pub trait WorkerScopeHost {
     fn close(&self);
 
     /// Fetches one `importScripts` script, waiting for it.
+    /// `Err` says why, for the embedder only: script must not see it.
     fn import_script(&self, url: &str) -> Result<ImportedScript, String>;
 }
 
