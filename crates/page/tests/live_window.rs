@@ -266,6 +266,7 @@ fn a_listener_ends_with_the_window_it_listens_to() {
          for (const on of ['onload', 'onerror']) {\
            Object.getOwnPropertyDescriptor(HTMLElement.prototype, on)\
              .set.call(w.document.body, spy('body')); }\
+         w.onmessage = spy('handler');\
          window.kept = w.addEventListener;</script>",
     );
     // It hears the window that it was put on, whoever dispatches.

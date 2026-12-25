@@ -234,7 +234,7 @@ pub(crate) fn error(_cx: &BindCx<'_>, this: Reader) -> Result<JsValue, JsThrow> 
     Ok(this.error.borrow().clone())
 }
 
-/// The six handler properties, over the shared `event_handlers` registry —
+/// The six handler properties, over the shared listener registry —
 /// the same storage `addEventListener` uses, which is what puts a handler and
 /// a listener on equal footing (see `imp::xhr_event_target`).
 macro_rules! handler {

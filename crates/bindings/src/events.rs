@@ -38,6 +38,16 @@ pub enum EventTargetKey {
     Host(u64),
 }
 
+impl EventTargetKey {
+    /// The key in the slab of the object this is, if it is in one.
+    pub(crate) fn slab_key(self) -> Option<u64> {
+        match self {
+            Self::MediaQueryList(key) | Self::AbortSignal(key) | Self::Host(key) => Some(key),
+            Self::Node(_) | Self::Window(_) => None,
+        }
+    }
+}
+
 /// Lets the generated event-handler accessors take whatever their interface's
 /// `this`-unwrap yields — a `NodeId` for elements and documents, an
 /// `EventTargetKey` already for the Window — without branching per interface.
@@ -509,7 +519,10 @@ impl EventData {
 /// A registered JS event listener.
 #[derive(Clone)]
 pub(crate) struct JsListener {
+    /// Given out by [`ListenerRegistry::insert`].
     pub id: u64,
+    /// The window whose script added it. It is called there, and goes with it.
+    pub owner: WorldId,
     pub event_type: String,
     pub callback: JsValue,
     pub capture: bool,
@@ -523,20 +536,51 @@ pub(crate) struct JsListener {
     pub signal: Option<u64>,
 }
 
-/// Per-target listener lists with spec add/remove semantics.
+/// The event handler of one type at a target: what its `on…` attribute is,
+/// whether assigned through the IDL one or compiled from the content one.
+#[derive(Clone)]
+pub(crate) struct HandlerSlot {
+    /// The window whose script set it, or whose document the attribute was in
+    /// when it was compiled.
+    pub owner: WorldId,
+    /// `None` for one that script set to `null`, and for an attribute that does
+    /// not compile: both stay so until the attribute changes.
+    pub function: Option<JsValue>,
+    /// The value of the content attribute that this answers for. The slot is
+    /// stale exactly when the element's attribute is another (`crate::handlers`).
+    pub reflected: Option<String>,
+}
+
+/// What listens at one target.
+#[derive(Default)]
+struct Listening {
+    /// In the order they were added, whichever window added them.
+    listeners: Vec<JsListener>,
+    handlers: Vec<(String, HandlerSlot)>,
+}
+
+impl Listening {
+    fn is_empty(&self) -> bool {
+        self.listeners.is_empty() && self.handlers.is_empty()
+    }
+}
+
+/// The listeners and handlers of every target that the windows of one runtime
+/// have, with the spec's add/remove semantics.
+///
+/// One for all of them, because a node is one object to all of them and may go
+/// from the document of one to that of another.
 #[derive(Default)]
 pub(crate) struct ListenerRegistry {
     next_id: u64,
-    map: HashMap<EventTargetKey, Vec<JsListener>>,
+    targets: HashMap<EventTargetKey, Listening>,
+    /// How many targets there may be before it is worth looking for dead ones.
+    sweep_at: usize,
 }
 
 impl ListenerRegistry {
-    /// Drops every registered listener. Called only by
-    /// [`crate::WorldState::release_js`], at page teardown, while this world's
-    /// runtime is still alive.
-    pub fn clear(&mut self) {
-        self.map.clear();
-    }
+    /// The fewest targets that [`Self::has_grown`] is about.
+    const SWEEP_AT_LEAST: usize = 256;
 
     /// The `(id, callback)` pairs registered for `target` matching `event_type`
     /// and `capture`. Callers compare callbacks with JS `===` *after* dropping
@@ -547,86 +591,137 @@ impl ListenerRegistry {
         event_type: &str,
         capture: bool,
     ) -> Vec<(u64, JsValue)> {
-        self.map
-            .get(&target)
-            .map(|list| {
-                list.iter()
-                    .filter(|l| l.event_type == event_type && l.capture == capture)
-                    .map(|l| (l.id, l.callback.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.listeners_at(target)
+            .iter()
+            .filter(|l| l.event_type == event_type && l.capture == capture)
+            .map(|l| (l.id, l.callback.clone()))
+            .collect()
     }
 
     /// Appends a listener unconditionally (the caller has already ruled out an
     /// equivalent one via [`ListenerRegistry::matching`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn insert(
-        &mut self,
-        target: EventTargetKey,
-        event_type: String,
-        callback: JsValue,
-        capture: bool,
-        once: bool,
-        passive: bool,
-        signal: Option<u64>,
-    ) {
+    pub fn insert(&mut self, target: EventTargetKey, mut listener: JsListener) {
         self.next_id += 1;
-        let id = self.next_id;
-        self.map.entry(target).or_default().push(JsListener {
-            id,
-            event_type,
-            callback,
-            capture,
-            once,
-            passive,
-            signal,
-        });
+        listener.id = self.next_id;
+        self.targets
+            .entry(target)
+            .or_default()
+            .listeners
+            .push(listener);
     }
 
     /// Removes every listener added with `signal`, on every target — the
     /// listener records the signal, not the other way round, so an abort sweeps
     /// the registry. Called from `AbortSignal`'s abort steps.
     pub(crate) fn remove_by_signal(&mut self, signal: u64) {
-        self.map.retain(|_, list| {
-            list.retain(|l| l.signal != Some(signal));
-            !list.is_empty()
+        self.targets.retain(|_, at| {
+            at.listeners.retain(|l| l.signal != Some(signal));
+            !at.is_empty()
         });
     }
 
     pub fn remove_by_id(&mut self, target: EventTargetKey, id: u64) {
-        if let Some(list) = self.map.get_mut(&target) {
-            list.retain(|l| l.id != id);
-            if list.is_empty() {
-                self.map.remove(&target);
+        if let Some(at) = self.targets.get_mut(&target) {
+            at.listeners.retain(|l| l.id != id);
+            if at.is_empty() {
+                self.targets.remove(&target);
             }
         }
     }
 
-    /// Drops every registration for a target. Called when a host event target
-    /// is finalized: the slab entry goes, and without this its listeners would
-    /// stay in the map forever. Slab keys are never recycled, so this is a
-    /// memory reclaim rather than a correctness fix — but an unbounded one.
-    pub fn remove_target(&mut self, target: EventTargetKey) {
-        self.map.remove(&target);
-    }
-
     pub fn snapshot(&self, target: EventTargetKey, event_type: &str) -> Vec<JsListener> {
-        self.map
-            .get(&target)
-            .map(|list| {
-                list.iter()
-                    .filter(|l| l.event_type == event_type)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.listeners_at(target)
+            .iter()
+            .filter(|l| l.event_type == event_type)
+            .cloned()
+            .collect()
     }
 
     pub fn contains(&self, target: EventTargetKey, id: u64) -> bool {
-        self.map
+        self.listeners_at(target).iter().any(|l| l.id == id)
+    }
+
+    fn listeners_at(&self, target: EventTargetKey) -> &[JsListener] {
+        self.targets
             .get(&target)
-            .is_some_and(|list| list.iter().any(|l| l.id == id))
+            .map_or(&[], |at| at.listeners.as_slice())
+    }
+
+    pub fn handler(&self, target: EventTargetKey, event_type: &str) -> Option<&HandlerSlot> {
+        let handlers = &self.targets.get(&target)?.handlers;
+        handlers
+            .iter()
+            .find_map(|(of, slot)| (of == event_type).then_some(slot))
+    }
+
+    /// Puts `slot` in the place of the handler there is. One that says nothing
+    /// is not kept.
+    pub fn set_handler(&mut self, target: EventTargetKey, event_type: &str, slot: HandlerSlot) {
+        let says_something = slot.function.is_some() || slot.reflected.is_some();
+        if !says_something && !self.targets.contains_key(&target) {
+            return;
+        }
+        let at = self.targets.entry(target).or_default();
+        at.handlers.retain(|(of, _)| of != event_type);
+        if says_something {
+            at.handlers.push((event_type.to_owned(), slot));
+        } else if at.is_empty() {
+            self.targets.remove(&target);
+        }
+    }
+
+    pub fn clear_handlers(&mut self) {
+        self.targets.retain(|_, at| {
+            at.handlers.clear();
+            !at.is_empty()
+        });
+    }
+
+    /// Whether anything is to be called for `event_type` at `target`.
+    pub fn hears(&self, target: EventTargetKey, event_type: &str) -> bool {
+        self.targets.get(&target).is_some_and(|at| {
+            at.listeners.iter().any(|l| l.event_type == event_type)
+                || at
+                    .handlers
+                    .iter()
+                    .any(|(of, slot)| of == event_type && slot.function.is_some())
+        })
+    }
+
+    /// Whether there are so many more targets than there were after the last
+    /// [`Self::remove_where`] that some may have died unseen.
+    pub fn has_grown(&self) -> bool {
+        self.targets.len() > self.sweep_at.max(Self::SWEEP_AT_LEAST)
+    }
+
+    /// Takes out what `gone` says of its target and owner, for the caller to
+    /// drop when it has let go of the registry.
+    #[must_use]
+    pub fn remove_where(&mut self, gone: impl Fn(EventTargetKey, WorldId) -> bool) -> Vec<JsValue> {
+        let mut taken = Vec::new();
+        self.targets.retain(|&target, at| {
+            let listeners = at.listeners.extract_if(.., |l| gone(target, l.owner));
+            taken.extend(listeners.map(|l| l.callback));
+            let handlers = at
+                .handlers
+                .extract_if(.., |(_, slot)| gone(target, slot.owner));
+            taken.extend(handlers.filter_map(|(_, slot)| slot.function));
+            !at.is_empty()
+        });
+        self.sweep_at = self.targets.len() * 2;
+        taken
+    }
+
+    /// As [`Self::remove_where`], for all there is at one target.
+    #[must_use]
+    pub fn remove_target(&mut self, target: EventTargetKey) -> Vec<JsValue> {
+        let at = self.targets.remove(&target).unwrap_or_default();
+        let handlers = at.handlers.into_iter();
+        at.listeners
+            .into_iter()
+            .map(|l| l.callback)
+            .chain(handlers.filter_map(|(_, slot)| slot.function))
+            .collect()
     }
 }
 
@@ -810,10 +905,11 @@ pub fn dispatch_event_with(
     event: &Rc<RefCell<EventData>>,
     seed: Option<&JsValue>,
 ) -> Result<bool, JsThrow> {
-    dispatch_inner(cx, target, event, seed, DispatchScope::EveryWorld)
+    dispatch_inner(cx, target, event, seed, DispatchScope::EveryRuntime)
 }
 
-/// Dispatches in **this world only**, with a wrapper the caller built.
+/// Dispatches in **this world only**, with a wrapper the caller built: to what
+/// listens in its runtime, whichever window there added it.
 ///
 /// For engine-fired events whose object is constructed *per world* because its
 /// members live on the wrapper rather than in the shared `EventData` — the
@@ -828,18 +924,17 @@ pub fn dispatch_event_in_this_world(
     event: &Rc<RefCell<EventData>>,
     seed: Option<&JsValue>,
 ) -> Result<bool, JsThrow> {
-    dispatch_inner(cx, target, event, seed, DispatchScope::ThisWorld)
+    dispatch_inner(cx, target, event, seed, DispatchScope::ThisRuntime)
 }
 
-/// Which worlds a dispatch delivers to.
+/// Which listeners a dispatch delivers to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DispatchScope {
-    /// The default: every world, main first (ADR-0033 D6).
-    EveryWorld,
-    /// The worlds that may hold the target, which is an object of theirs.
+    /// The default: those of every runtime, one after the other (ADR-0033 D6).
+    EveryRuntime,
+    /// Only those of the initiating world's: the target is an object that no
+    /// other has, or the caller goes over the worlds itself.
     ThisRuntime,
-    /// Only the initiating world: the caller fans out itself.
-    ThisWorld,
 }
 
 fn dispatch_inner(
@@ -975,18 +1070,13 @@ fn dispatch_inner(
 
     let global = &cx.state.frame.global;
     let hearing = || match scope {
-        DispatchScope::EveryWorld => cx.worlds_hearing(home, &event.borrow().event_type),
-        DispatchScope::ThisRuntime if cx.state.group.is_shared() => {
-            let others = cx.state.group.members().into_iter().map(|member| member.id);
-            let others = others.filter(|&id| id != cx.state.id);
-            std::iter::once(cx.state.id).chain(others).collect()
-        }
-        DispatchScope::ThisRuntime | DispatchScope::ThisWorld => vec![cx.state.id],
+        DispatchScope::EveryRuntime => cx.worlds_hearing(home, &event.borrow().event_type),
+        DispatchScope::ThisRuntime => vec![cx.state.id],
     };
     let mut asked = global.listening_version();
     let mut worlds = hearing();
     let mut step = |key, phase| {
-        // A listener may bring in a world that had none until now.
+        // A listener may bring in a runtime that had none until now.
         if global.listening_version() != asked {
             asked = global.listening_version();
             worlds = hearing();
@@ -1110,13 +1200,13 @@ impl Drop for PassiveListenerGuard<'_> {
     }
 }
 
-/// Runs one propagation step in each of `worlds`, in that order (ADR-0033 D6):
-/// those of the target's own browsing context, main world first, then those of
-/// others that reached into it.
+/// Runs one propagation step in each of `worlds`, one of every runtime, in that
+/// order (ADR-0033 D6): the target's own browsing context, main world first,
+/// then those of others that reached into it.
 ///
 /// Ordering rationale, because it is a deliberate divergence: registration
-/// order *within* a world is the only order the spec and Chrome guarantee, and
-/// Blink keys its listener map by world too, so cross-world order is
+/// order *within* a runtime is the only order the spec and Chrome guarantee,
+/// and Blink keys its listener map by world too, so the order between them is
 /// unspecified. Main-first is the useful choice — it lets a utility-world
 /// listener observe the page's own `defaultPrevented`, which is exactly what a
 /// driver reading the outcome of synthesized input wants.
@@ -1157,9 +1247,8 @@ fn invoke_listeners_in_worlds(
         if !cx.state.group.has(world) {
             copy_for_other_worlds(cx, event);
         }
-        // Another world's listener throwing is that world's script error, and
-        // is reported there by `invoke_listeners`. It must not abort the
-        // dispatch for the world that started it.
+        // What a listener throws is reported by `invoke_listeners`, and does not
+        // end the dispatch for the world that started it.
         global.in_world(world, |wcx| {
             if let Ok(value) = world_event_wrapper(wcx, event, wrappers) {
                 let _ = invoke_listeners(wcx, key, &value, event, phase);
@@ -1199,6 +1288,7 @@ fn invoke_listeners(
     // target do not run for this event.
     let snapshot = cx
         .state
+        .group
         .listeners
         .borrow()
         .snapshot(key, &event.borrow().event_type);
@@ -1216,10 +1306,12 @@ fn invoke_listeners(
     } else {
         None
     };
-    if snapshot.is_empty() && handler.is_none() {
-        return Ok(());
+    // For the handler as much as for the listeners.
+    {
+        let mut ev = event.borrow_mut();
+        ev.current_target = Some(key);
+        ev.phase = phase;
     }
-    let this = target_to_js(cx, key)?;
     for listener in snapshot {
         match phase {
             PHASE_CAPTURING if !listener.capture => continue,
@@ -1227,50 +1319,28 @@ fn invoke_listeners(
             _ => {}
         }
         // A listener removed by an earlier listener must not run.
-        if !cx.state.listeners.borrow().contains(key, listener.id) {
+        if !cx.state.group.listeners.borrow().contains(key, listener.id) {
             continue;
         }
         if listener.once {
             cx.state
+                .group
                 .listeners
                 .borrow_mut()
                 .remove_by_id(key, listener.id);
         }
-        {
-            let mut ev = event.borrow_mut();
-            ev.current_target = Some(key);
-            ev.phase = phase;
-        }
-
         // Spec §2.8: the in-passive-listener flag is set for the duration of
         // this call only. The guard restores the prior value on every exit
         // path, including a Rust panic unwinding through the callback.
         let _passive_guard = PassiveListenerGuard::new(event, listener.passive);
 
-        // Callback: a function, or an object with `handleEvent`.
-        let result = if cx.scope.is_function(&listener.callback) {
-            cx.scope
-                .call(&listener.callback, &this, std::slice::from_ref(event_value))
-        } else if let JsValue::Object(obj) = &listener.callback {
-            match cx.scope.get(obj, "handleEvent") {
-                Ok(handler) if cx.scope.is_function(&handler) => cx.scope.call(
-                    &handler,
-                    &listener.callback,
-                    std::slice::from_ref(event_value),
-                ),
-                Ok(_) => Err(oxidepage_js::JsError::Engine(
-                    "handleEvent is not a function".into(),
-                )),
-                Err(e) => Err(e),
-            }
-        } else {
-            Ok(JsValue::Undefined)
-        };
+        // In the window whose script it is. If that cannot be entered any more
+        // there is nobody to call.
+        cx.in_member_world(listener.owner, |cx| {
+            call_listener(cx, &listener.callback, key, event_value)
+        })
+        .transpose()?;
         drop(_passive_guard);
-        if let Err(error) = result {
-            // Spec: report the exception; dispatch continues.
-            cx.report_callback_error(&error);
-        }
 
         // No microtask checkpoint here: the JS execution stack is not empty
         // between listeners of a script-initiated `dispatchEvent`, so draining
@@ -1293,39 +1363,96 @@ fn invoke_listeners(
     // something real code depends on, and matching it would mean registering
     // handlers as real listeners.
     if !event.borrow().stop_immediate_propagation
-        && let Some(handler) = handler
+        && let Some((owner, handler)) = handler
         && cx.scope.is_function(&handler)
     {
-        // HTML's "special error event handling": the global object's `onerror`
-        // takes the parts of an `ErrorEvent` as five arguments, and returning
-        // `true` is what says it was handled.
-        let error_arguments = error_handler_arguments(cx, key, event);
-        let result = match &error_arguments {
-            Some(arguments) => cx.scope.call(&handler, &this, arguments),
-            None => cx
-                .scope
-                .call(&handler, &this, std::slice::from_ref(event_value)),
-        };
-        match result {
-            Err(error) => cx.report_callback_error(&error),
-            Ok(value) if error_arguments.is_some() => {
-                if matches!(value, JsValue::Bool(true)) {
-                    crate::imp::event::set_canceled_flag(cx, event);
-                }
+        cx.in_member_world(owner, |cx| {
+            call_handler(cx, &handler, key, event_value, event)
+        })
+        .transpose()?;
+    }
+    Ok(())
+}
+
+/// `this` for what listens at `key`, as the window whose script it is sees it:
+/// its own window is its global object, another one a `WindowProxy`.
+fn receiver(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsValue, JsThrow> {
+    match key {
+        EventTargetKey::Window(frame) => cx.own_view_of(frame),
+        _ => target_to_js(cx, key),
+    }
+}
+
+/// Calls a listener in its own window: a function, or an object with
+/// `handleEvent`. What it throws is reported, and the dispatch goes on.
+fn call_listener(
+    cx: &BindCx<'_>,
+    callback: &JsValue,
+    key: EventTargetKey,
+    event_value: &JsValue,
+) -> Result<(), JsThrow> {
+    let this = receiver(cx, key)?;
+    let result = if cx.scope.is_function(callback) {
+        cx.scope
+            .call(callback, &this, std::slice::from_ref(event_value))
+    } else if let JsValue::Object(obj) = callback {
+        match cx.scope.get(obj, "handleEvent") {
+            Ok(handler) if cx.scope.is_function(&handler) => {
+                cx.scope
+                    .call(&handler, callback, std::slice::from_ref(event_value))
             }
-            // HTML's **event handler processing algorithm**, step 5: a handler
-            // that returns `false` cancels the event. This is the `onsubmit=
-            // "…; return false"` / `onclick="return false"` idiom, and it is
-            // only reachable through the IDL-attribute path — a listener added
-            // with `addEventListener` has no return value by design, which is
-            // why the branch above discards its result.
-            //
-            // Only `false` exactly: `undefined` (the common case) must not
-            // cancel. `beforeunload` uses the value differently again — it
-            // does not exist here, so it is not special-cased.
-            Ok(JsValue::Bool(false)) => crate::imp::event::set_canceled_flag(cx, event),
-            Ok(_) => {}
+            Ok(_) => Err(oxidepage_js::JsError::Engine(
+                "handleEvent is not a function".into(),
+            )),
+            Err(e) => Err(e),
         }
+    } else {
+        Ok(JsValue::Undefined)
+    };
+    if let Err(error) = result {
+        cx.report_callback_error(&error);
+    }
+    Ok(())
+}
+
+/// Calls an event handler in its own window, and does what it answers.
+fn call_handler(
+    cx: &BindCx<'_>,
+    handler: &JsValue,
+    key: EventTargetKey,
+    event_value: &JsValue,
+    event: &Rc<RefCell<EventData>>,
+) -> Result<(), JsThrow> {
+    let this = receiver(cx, key)?;
+    // HTML's "special error event handling": the global object's `onerror`
+    // takes the parts of an `ErrorEvent` as five arguments, and returning
+    // `true` is what says it was handled.
+    let error_arguments = error_handler_arguments(cx, key, event);
+    let result = match &error_arguments {
+        Some(arguments) => cx.scope.call(handler, &this, arguments),
+        None => cx
+            .scope
+            .call(handler, &this, std::slice::from_ref(event_value)),
+    };
+    match result {
+        Err(error) => cx.report_callback_error(&error),
+        Ok(value) if error_arguments.is_some() => {
+            if matches!(value, JsValue::Bool(true)) {
+                crate::imp::event::set_canceled_flag(cx, event);
+            }
+        }
+        // HTML's **event handler processing algorithm**, step 5: a handler
+        // that returns `false` cancels the event. This is the `onsubmit=
+        // "…; return false"` / `onclick="return false"` idiom, and it is
+        // only reachable through the IDL-attribute path — a listener added
+        // with `addEventListener` has no return value by design, which is
+        // why `call_listener` discards its result.
+        //
+        // Only `false` exactly: `undefined` (the common case) must not
+        // cancel. `beforeunload` uses the value differently again — it
+        // does not exist here, so it is not special-cased.
+        Ok(JsValue::Bool(false)) => crate::imp::event::set_canceled_flag(cx, event),
+        Ok(_) => {}
     }
     Ok(())
 }

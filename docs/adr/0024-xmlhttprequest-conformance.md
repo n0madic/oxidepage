@@ -130,7 +130,7 @@ They are typed `any` rather than `EventHandler` on purpose. An `EventHandler`
 attribute also joins `EVENT_HANDLER_TYPES`, which is the list of event-handler
 **content** attributes — and `<div ontimeout="…">` / `<div onreadystatechange="…">`
 are not handlers in HTML. The accessors are hand-written over the same
-`event_handlers` registry instead.
+listener registry instead.
 
 **`XMLHttpRequestUpload`'s slab entry holds a `Weak` back-reference** to its
 owning `XhrData`. The `XhrData` holds the upload *wrapper* strongly — that is

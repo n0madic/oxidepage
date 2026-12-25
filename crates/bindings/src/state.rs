@@ -24,7 +24,7 @@ use crate::console::{ConsoleMessage, ScriptError};
 use crate::cssdata::{RuleData, RuleListData, SheetData, StyleDeclData};
 use crate::customreg::CustomElementRegistry;
 use crate::dialog::{DialogRequest, DialogResponse};
-use crate::events::{EventData, ListenerRegistry};
+use crate::events::EventData;
 use crate::filedata::{BlobData, FileReaderData};
 use crate::group::RealmGroup;
 use crate::netdata::{
@@ -1176,10 +1176,10 @@ pub struct PageGlobal {
     /// Which world's object store holds each live `objectId`, so a handle is
     /// always called in the world that owns it (ADR-0033 D10).
     pub(crate) object_worlds: RefCell<HashMap<u64, WorldId>>,
-    /// The worlds that have asked for an event type at a node or a window, by
-    /// type. Only a hint of whom to ask: nothing is taken out before the world
-    /// goes.
-    listening: RefCell<HashMap<String, Vec<WorldId>>>,
+    /// The runtimes where something listens for an event type at a node or a
+    /// window, by type. Only a hint of whom to ask: nothing is taken out before
+    /// the runtime goes.
+    listening: RefCell<HashMap<String, Vec<Weak<RealmGroup>>>>,
     listening_version: Cell<u64>,
     /// Reaches another world's realm from a host callback. **Weak**: a strong
     /// edge would close the `Page -> WorldTable -> realm -> WorldState ->
@@ -1609,13 +1609,17 @@ impl PageGlobal {
         self.object_worlds.borrow_mut().remove(&object_id);
     }
 
-    pub(crate) fn note_listening(&self, event_type: &str, world: WorldId) {
+    pub(crate) fn note_listening(&self, event_type: &str, group: &Rc<RealmGroup>) {
         let mut listening = self.listening.borrow_mut();
+        let is_it = |known: &Weak<RealmGroup>| std::ptr::eq(known.as_ptr(), Rc::as_ptr(group));
         match listening.get_mut(event_type) {
-            Some(worlds) if worlds.contains(&world) => return,
-            Some(worlds) => worlds.push(world),
+            Some(groups) if groups.iter().any(is_it) => return,
+            Some(groups) => {
+                groups.retain(|known| known.strong_count() > 0);
+                groups.push(Rc::downgrade(group));
+            }
             None => {
-                listening.insert(event_type.to_owned(), vec![world]);
+                listening.insert(event_type.to_owned(), vec![Rc::downgrade(group)]);
             }
         }
         self.listening_version.set(self.listening_version.get() + 1);
@@ -1626,19 +1630,12 @@ impl PageGlobal {
         self.listening_version.get()
     }
 
-    pub(crate) fn for_each_listening(&self, event_type: &str, f: impl FnMut(WorldId)) {
-        if let Some(worlds) = self.listening.borrow().get(event_type) {
-            worlds.iter().copied().for_each(f);
+    pub(crate) fn for_each_listening(&self, event_type: &str, mut f: impl FnMut(&RealmGroup)) {
+        if let Some(groups) = self.listening.borrow().get(event_type) {
+            for group in groups.iter().filter_map(Weak::upgrade) {
+                f(&group);
+            }
         }
-    }
-
-    /// Forgets what a torn-down world listened for: its id is used again.
-    pub fn forget_listening(&self, world: WorldId) {
-        self.listening.borrow_mut().retain(|_, worlds| {
-            worlds.retain(|&w| w != world);
-            !worlds.is_empty()
-        });
-        self.listening_version.set(self.listening_version.get() + 1);
     }
 
     /// Forgets every handle of one world (a commit, or a world teardown).
@@ -1907,17 +1904,6 @@ pub struct WorldState {
     /// What it has in common with the worlds it shares a runtime with.
     pub group: Rc<RealmGroup>,
     pub(crate) js: RefCell<Option<JsRefs>>,
-    pub(crate) listeners: RefCell<ListenerRegistry>,
-    /// Event handlers (`onload`, `onerror`, ...) installed on an event target,
-    /// keyed by event type — whether assigned through the IDL attribute or
-    /// compiled from the content attribute. Listener registration remains in
-    /// `listeners`.
-    pub(crate) event_handlers: RefCell<HashMap<(crate::events::EventTargetKey, String), JsValue>>,
-    /// The content-attribute source each `event_handlers` slot currently
-    /// reflects. Absence means "no attribute backed this handler", so a slot is
-    /// stale exactly when this disagrees with the element's `on<type>` attribute
-    /// (`crate::handlers`).
-    pub(crate) handler_attr_seen: RefCell<HashMap<(crate::events::EventTargetKey, String), String>>,
     pub(crate) observers: RefCell<Vec<ObserverEntry>>,
     pub(crate) interfaces: RefCell<HashMap<String, InterfaceEntry>>,
     /// Constants collected between `begin_interface` and `finish_interface`.
@@ -2891,9 +2877,6 @@ impl WorldState {
             context_id,
             group,
             js: RefCell::new(None),
-            listeners: RefCell::new(ListenerRegistry::default()),
-            event_handlers: RefCell::new(HashMap::new()),
-            handler_attr_seen: RefCell::new(HashMap::new()),
             observers: RefCell::new(Vec::new()),
             interfaces: RefCell::new(HashMap::new()),
             pending_consts: RefCell::new(Vec::new()),
@@ -2976,19 +2959,18 @@ impl WorldState {
         self.id == self.frame.default_world()
     }
 
-    /// Whether this world has any listener (or `on*` handler) for `event_type`
-    /// on `target`. Scope-free, for the cross-world dispatch probe.
+    /// Whether this world, or one that shares its runtime, has any listener (or
+    /// `on*` handler) for `event_type` on `target`. Scope-free, for the
+    /// cross-world dispatch probe.
     #[must_use]
     pub fn has_listener(&self, target: crate::events::EventTargetKey, event_type: &str) -> bool {
-        !self
-            .listeners
-            .borrow()
-            .snapshot(target, event_type)
-            .is_empty()
-            || self
-                .event_handlers
-                .borrow()
-                .contains_key(&(target, event_type.to_owned()))
+        self.group.listeners.borrow().hears(target, event_type)
+    }
+
+    /// Lets go of what listens at the nodes in `document`, which this world's
+    /// frame has shown until now.
+    pub fn forget_document(&self, document: NodeId) {
+        self.group.forget_document(&self.dom.borrow(), document);
     }
 
     /// Takes this world's in-flight `fetch`/XHR ids, so the page can abort
@@ -3031,10 +3013,7 @@ impl WorldState {
         // everything else points at, so they go last among the big ones; order
         // is not load-bearing within this function, only that it runs before
         // the runtime dies.
-        self.group.leave(self.id);
-        self.listeners.borrow_mut().clear();
-        self.event_handlers.borrow_mut().clear();
-        self.handler_attr_seen.borrow_mut().clear();
+        self.group.leave(self);
         self.observers.borrow_mut().clear();
         self.pending_net.borrow_mut().clear();
         self.frame_proxies.borrow_mut().clear();
@@ -3215,7 +3194,7 @@ impl WorldState {
     #[must_use]
     pub fn reset_for_replacement(&self) -> Vec<RequestId> {
         let aborted = self.take_pending_net();
-        self.event_handlers.borrow_mut().clear();
+        self.group.listeners.borrow_mut().clear_handlers();
         // Observers hold stale NodeIds from the previous document; drop the
         // registries (and the delivery gate) so nothing is delivered against
         // the new tree.

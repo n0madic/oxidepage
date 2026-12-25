@@ -279,10 +279,11 @@ differently depending on which world dispatched it.
 inline `onclick=` is page script and compiles once, in the main world; Chrome
 does the same.
 
-**Amended (2026-12-25, ADR-0054).** A listener at a window is kept by that
-window, and ends with it. Windows that share a runtime are one list to a dispatch:
-the listeners at a node run in the order they were added, whoever added them, and
-get one event object.
+**Amended (2026-12-25, ADR-0054 D2).** The registry is per *runtime*. Windows that
+share one have one list: the listeners at a node run in the order they were added,
+whoever added them, and get one event object. Each goes with the window that added
+it. "Main world first" is now about runtimes, of which the target's own main one
+comes first.
 
 ### D7 — Connected-wrapper retention becomes a log with per-world cursors
 

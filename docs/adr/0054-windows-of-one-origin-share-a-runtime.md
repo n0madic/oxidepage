@@ -40,22 +40,36 @@ A driver's isolated worlds and workers have a runtime each, as before.
 
 What is keyed by an object, or told of its end by the one collector, exists once
 per runtime (`RealmGroup`): the node wrappers, the slab of host objects with its
-finalization queue, the `[SameObject]` cache, the "mutation observer microtask
-queued" flag, the marks that tell a `DOMException` and a scripted interface. The
-job queue, the stack budget and the memory limit are the runtime's too.
+finalization queue, the `[SameObject]` cache, the registry of listeners and event
+handlers, the "mutation observer microtask queued" flag, the marks that tell a
+`DOMException` and a scripted interface. The job queue, the stack budget and the
+memory limit are the runtime's too.
 
-Everything else is the window's: listeners, handlers, observers, timers,
-requests, the hold on wrappers with expandos, adopted sheets, remote handles, and
-the registry of custom elements, whose names now count per document.
+Everything else is the window's: observers, timers, requests, the hold on
+wrappers with expandos, adopted sheets, remote handles, and the registry of custom
+elements, whose names now count per document.
 
 A style sheet belongs to a document, not to the window whose script holds it. That
 of a `<style>` is found, and told of changes, in the frame the element is in. One
 made by `new CSSStyleSheet()` is for the document of the window whose constructor
 that was, and no other document adopts it (`NotAllowedError`, as in CSSOM).
 
-A listener or a handler at a window is kept by *that* window, whoever put it
-there. Kept by the one that called, it would outlive the frame's window and hear
-the frame's next document, which may be another site's.
+**Listeners and handlers.** Each window had a registry of its own at first, and an
+element that went from the document of one window to that of another left its
+`onclick` behind: it read as `null`, could not be taken away, and ran beside the
+new one. So there is one registry, and one handler of a type at a target. Every
+entry names the window whose script added it, or whose document an `onclick="…"`
+was in when it was compiled. It is called in that window, so `this` is what the
+window's own script would call the target. Listeners run in the order they were
+added, whoever added them.
+
+An entry goes with the first of these to go:
+
+- the window that added it;
+- its target. A window is one: its `FrameId` stays, and the frame's next document
+  may be another site's. So is every node in the document that the window showed.
+  What the page put there refers to that document more often than not, and would
+  keep it.
 
 ### D3 — A node has one wrapper, made by the window of its document
 
@@ -191,9 +205,11 @@ has changed; it used to be done after each call.
   cannot have it, because the window behind it changes. Without `configurable` the
   window gets a fixed property, as it should, and only the descriptor read through
   the proxy says that it is configurable.
-- `this` in a listener that a page put on a frame's window is that global object
-  too. In a sloppy function called as `contentWindow.f()` it is the other way
-  round: the proxy, where a browser has the two as one.
+- `this` in a sloppy function called as `contentWindow.f()` is the proxy, where a
+  browser has it and the global object as one.
+- What a page listens for at a node of a frame's document ends with the frame,
+  also when the page keeps the node. In a browser it goes on. Nothing is lost at a
+  node that was taken out of the document before.
 - `contentWindow.document.open()` and `write()` take effect as a task, as for the
   page itself, and not at once.
 - An object with work under way (`XMLHttpRequest`, `Worker`, an observer) stops
@@ -201,7 +217,8 @@ has changed; it used to be done after each call.
 - An isolated world cannot listen at the window of another frame. A driver has a
   world in that frame for it.
 - `Reflect.apply` and `f.call` of another window hide who is calling. Script gains
-  nothing by it, as the two windows are of one origin.
+  nothing by it, as the two windows are of one origin. A listener that is added so
+  goes with that other window.
 - A context that is gone is freed after the task, not in it. A loop that makes and
   removes frames without returning meets the limit of 64 frames for a page
   first (ADR-0035 D3), which counts those not taken apart yet.

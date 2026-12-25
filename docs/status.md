@@ -373,7 +373,9 @@ v1 limits.
   `iframe.contentWindow` is the frame's window: its globals, its built-ins
   (`contentWindow.eval`, `.Array`), its `getComputedStyle`. Nodes and objects
   that pass between such windows are the same objects on both sides, with the
-  prototypes of the window they came from. Another origin sees what it did, and
+  prototypes of the window they came from. An element that goes from one document
+  to the other takes its listeners and its `onclick` along; they end with the
+  window that added them. Another origin sees what it did, and
   can no longer reach its embedder's document through a node it made itself
   (`new Text().ownerDocument`). A window whose frame was removed keeps its
   ordinary functions and starts nothing: no timer, request, message or dialog.

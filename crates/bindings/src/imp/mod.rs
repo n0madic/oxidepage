@@ -161,11 +161,7 @@ pub(crate) fn event_handler(
     name: &str,
 ) -> JsValue {
     let key = crate::handlers::handler_key(cx, this.into(), name);
-    cx.in_member(&cx.world_handling_at(key), |cx| {
-        crate::handlers::resolve(cx, key, name)
-    })
-    .flatten()
-    .unwrap_or(JsValue::Null)
+    crate::handlers::resolve(cx, key, name).map_or(JsValue::Null, |(_, handler)| handler)
 }
 
 /// Writes an event-handler IDL attribute. Assigning a primitive removes the
@@ -178,19 +174,8 @@ pub(crate) fn set_event_handler(
     value: JsValue,
 ) {
     let target = crate::handlers::handler_key(cx, this.into(), name);
-    cx.in_member(&cx.world_handling_at(target), |cx| {
-        let key = (target, name.to_owned());
-        if matches!(value, JsValue::Object(_)) {
-            cx.note_listening(&cx.state, target, name);
-            cx.state.event_handlers.borrow_mut().insert(key, value);
-        } else {
-            cx.state.event_handlers.borrow_mut().remove(&key);
-        }
-        // The assignment supersedes the content attribute as it currently
-        // stands; only a later edit of that attribute may replace this handler
-        // again.
-        crate::handlers::mark_reflects_current_attribute(cx, target, name);
-    });
+    let handler = matches!(value, JsValue::Object(_)).then_some(value);
+    crate::handlers::assign(cx, target, name, handler);
 }
 
 /// Resolves a collection slab key to its data snapshot items.

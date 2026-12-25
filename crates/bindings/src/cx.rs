@@ -308,12 +308,21 @@ impl BindCx<'_> {
         member: &Rc<WorldState>,
         f: impl FnOnce(&BindCx<'_>) -> T,
     ) -> Option<T> {
-        if member.id == self.state.id {
+        self.in_member_world(member.id, f)
+    }
+
+    /// As [`Self::in_member`], for one known by its id only.
+    pub(crate) fn in_member_world<T>(
+        &self,
+        member: WorldId,
+        f: impl FnOnce(&BindCx<'_>) -> T,
+    ) -> Option<T> {
+        if member == self.state.id {
             return Some(f(self));
         }
         let mut f = Some(f);
         let mut answer = None;
-        self.state.frame.global.in_world(member.id, |cx| {
+        self.state.frame.global.in_world(member, |cx| {
             if let Some(f) = f.take() {
                 answer = Some(f(cx));
             }
@@ -408,57 +417,42 @@ impl BindCx<'_> {
         Some(window.frame.frame())
     }
 
-    /// The world to remember a listener at `target`: this one, unless that is
-    /// another window. A listener of a window must not outlive it, or it would
-    /// hear the frame's next document, which may be of another origin.
-    pub(crate) fn world_listening_at(&self, target: EventTargetKey) -> Rc<WorldState> {
-        match target {
-            EventTargetKey::Window(frame) if frame != self.state.frame.frame() => {
-                self.state.group.window_of(frame)
-            }
-            _ => None,
-        }
-        .unwrap_or_else(|| Rc::clone(&self.state))
-    }
-
-    /// The world to keep the event handlers of `target` in. It has but one for
-    /// each type, whichever window's script sets it.
-    pub(crate) fn world_handling_at(&self, target: EventTargetKey) -> Rc<WorldState> {
-        match target {
-            EventTargetKey::Node(node) => self
-                .window_with(node)
-                .unwrap_or_else(|| Rc::clone(&self.state)),
-            target => self.world_listening_at(target),
+    /// The window that what the calling script adds to an event target is of:
+    /// it runs there, and goes with it.
+    pub(crate) fn adding(&self) -> WorldId {
+        if self.state.group.is_shared() {
+            self.asking().id
+        } else {
+            self.state.id
         }
     }
 
-    /// Records that `world` listens for `event_type` at `target`, which is how
-    /// a dispatch from another browsing context finds it.
-    pub(crate) fn note_listening(
-        &self,
-        world: &WorldState,
-        target: EventTargetKey,
-        event_type: &str,
-    ) {
+    /// To be called before something is made to listen for `event_type` at
+    /// `target`: this is how a dispatch from another runtime finds it.
+    pub(crate) fn before_listening(&self, target: EventTargetKey, event_type: &str) {
+        let group = &self.state.group;
+        group.sweep_listeners(&self.state.dom);
         if matches!(target, EventTargetKey::Node(_) | EventTargetKey::Window(_)) {
-            self.state.frame.global.note_listening(event_type, world.id);
+            self.state.frame.global.note_listening(event_type, group);
         }
     }
 
-    /// The worlds an event of this type about `home`'s document is offered to:
-    /// `home`'s main one, whose content attributes may handle it, then whichever
-    /// listen for the type somewhere, `home`'s own first (ADR-0033 D6).
+    /// The worlds to offer an event of this type about `home`'s document in:
+    /// `home`'s main one, whose content attributes may handle it, then one of
+    /// every other runtime where something listens for the type, `home`'s own
+    /// first (ADR-0033 D6). Each speaks for all that share its runtime.
     pub(crate) fn worlds_hearing(&self, home: FrameId, event_type: &str) -> Vec<WorldId> {
         let home = self
             .frame_state(home)
             .unwrap_or_else(|| Rc::clone(&self.state.frame));
-        let mut worlds = vec![home.default_world()];
+        let main = home.default_world();
+        let mut worlds = vec![main];
         self.state
             .frame
             .global
-            .for_each_listening(event_type, |world| {
-                if !worlds.contains(&world) {
-                    worlds.push(world);
+            .for_each_listening(event_type, |group| {
+                if !group.has(main) {
+                    worlds.extend(group.speaker_for(home.frame()));
                 }
             });
         if worlds.len() > 1 {
@@ -2136,7 +2130,7 @@ impl BindCx<'_> {
     /// and `window.frames[i] === window[i]` has to hold for an index to be
     /// worth anything. Minting a fresh slab object per access made each of
     /// those false. For the realm's own context the one object is its global.
-    fn own_view_of(&self, frame: FrameId) -> Result<JsValue, JsThrow> {
+    pub(crate) fn own_view_of(&self, frame: FrameId) -> Result<JsValue, JsThrow> {
         if frame == self.state.frame.frame() {
             return self.global_value();
         }

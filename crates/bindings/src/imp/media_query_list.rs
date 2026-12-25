@@ -6,7 +6,7 @@ use oxidepage_js::{JsThrow, JsValue};
 
 use crate::cx::BindCx;
 use crate::events::EventTargetKey;
-use crate::imp::event_target;
+use crate::imp::{event_target, xhr_event_target};
 use crate::state::MediaQueryListData;
 
 fn target(this: &MediaQueryListData) -> Result<EventTargetKey, JsThrow> {
@@ -25,13 +25,7 @@ pub(crate) fn matches(_cx: &BindCx<'_>, this: Rc<MediaQueryListData>) -> Result<
 }
 
 pub(crate) fn onchange(cx: &BindCx<'_>, this: Rc<MediaQueryListData>) -> Result<JsValue, JsThrow> {
-    Ok(cx
-        .state
-        .event_handlers
-        .borrow()
-        .get(&(target(&this)?, "change".to_owned()))
-        .cloned()
-        .unwrap_or(JsValue::Null))
+    Ok(xhr_event_target::get(cx, target(&this)?, "change"))
 }
 
 pub(crate) fn set_onchange(
@@ -39,12 +33,8 @@ pub(crate) fn set_onchange(
     this: Rc<MediaQueryListData>,
     value: JsValue,
 ) -> Result<(), JsThrow> {
-    let key = (target(&this)?, "change".to_owned());
-    if cx.scope.is_function(&value) {
-        cx.state.event_handlers.borrow_mut().insert(key, value);
-    } else {
-        cx.state.event_handlers.borrow_mut().remove(&key);
-    }
+    let handler = cx.scope.is_function(&value).then_some(value);
+    crate::handlers::assign(cx, target(&this)?, "change", handler);
     Ok(())
 }
 

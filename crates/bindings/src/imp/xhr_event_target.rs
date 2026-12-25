@@ -2,7 +2,7 @@
 //! `XMLHttpRequestUpload` inherit from, carrying the seven handler properties
 //! they share.
 //!
-//! The handlers are stored in the shared `event_handlers` registry keyed by the
+//! The handlers are stored in the shared listener registry keyed by the
 //! receiver's [`EventTargetKey::Host`], not on any per-object struct — which is
 //! what puts them on the same footing as `addEventListener` registrations, so
 //! `invoke_listeners` runs them and listener options work from either.
@@ -19,23 +19,13 @@ use crate::events::EventTargetKey;
 
 /// Reads a handler slot. Absent reads as `null`.
 pub(crate) fn get(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) -> JsValue {
-    cx.state
-        .event_handlers
-        .borrow()
-        .get(&(key, event_type.to_owned()))
-        .cloned()
-        .unwrap_or(JsValue::Null)
+    crate::handlers::resolve(cx, key, event_type).map_or(JsValue::Null, |(_, handler)| handler)
 }
 
 /// Writes a handler slot; a nullish value removes it.
 pub(crate) fn set(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str, value: JsValue) {
-    let slot = (key, event_type.to_owned());
-    let mut handlers = cx.state.event_handlers.borrow_mut();
-    if value.is_nullish() {
-        handlers.remove(&slot);
-    } else {
-        handlers.insert(slot, value);
-    }
+    let handler = (!value.is_nullish()).then_some(value);
+    crate::handlers::assign(cx, key, event_type, handler);
 }
 
 macro_rules! handler {

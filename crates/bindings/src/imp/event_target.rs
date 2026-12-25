@@ -1,12 +1,9 @@
 //! `EventTarget` implementation.
 
-use std::rc::Rc;
-
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
-use crate::events::{self, EventTargetKey};
-use crate::state::WorldState;
+use crate::events::{self, EventTargetKey, JsListener};
 
 /// `new EventTarget()`. The listeners live in the shared registry like any other
 /// target's; all this allocates is an identity to key them by.
@@ -96,44 +93,39 @@ pub(crate) fn add_event_listener(
         // and do not update the existing listener's flags.
         return Ok(());
     }
-    let world = cx.world_listening_at(this);
-    cx.note_listening(&world, this, &event_type);
-    world.listeners.borrow_mut().insert(
-        this,
+    cx.before_listening(this, &event_type);
+    let listener = JsListener {
+        id: 0,
+        owner: cx.adding(),
         event_type,
         callback,
-        opts.capture,
-        opts.once,
-        opts.passive,
-        opts.signal,
-    );
+        capture: opts.capture,
+        once: opts.once,
+        passive: opts.passive,
+        signal: opts.signal,
+    };
+    cx.state.group.listeners.borrow_mut().insert(this, listener);
     Ok(())
 }
 
-/// The listener with this identity, and the window whose it is: this one, or
-/// another that has the same objects.
+/// The listener with this identity, whichever window added it.
 fn find_listener(
     cx: &BindCx<'_>,
     target: EventTargetKey,
     event_type: &str,
     callback: &JsValue,
     capture: bool,
-) -> Option<(Rc<WorldState>, u64)> {
-    let find_in = |world: Rc<WorldState>| {
-        // Compared with the registry unborrowed: `===` re-enters JS.
-        let candidates = world
-            .listeners
-            .borrow()
-            .matching(target, event_type, capture);
-        candidates
-            .into_iter()
-            .find(|(_, theirs)| cx.scope.strict_equals(theirs, callback))
-            .map(|(id, _)| (world, id))
-    };
-    if !cx.state.group.is_shared() {
-        return find_in(Rc::clone(&cx.state));
-    }
-    cx.state.group.members().into_iter().find_map(find_in)
+) -> Option<u64> {
+    // Compared with the registry unborrowed: `===` re-enters JS.
+    let candidates = cx
+        .state
+        .group
+        .listeners
+        .borrow()
+        .matching(target, event_type, capture);
+    candidates
+        .into_iter()
+        .find_map(|(id, theirs)| cx.scope.strict_equals(&theirs, callback).then_some(id))
 }
 
 pub(crate) fn remove_event_listener(
@@ -147,8 +139,8 @@ pub(crate) fn remove_event_listener(
         return Ok(());
     }
     let capture = flatten_remove_options(cx, &options);
-    if let Some((world, id)) = find_listener(cx, this, &event_type, &callback, capture) {
-        world.listeners.borrow_mut().remove_by_id(this, id);
+    if let Some(id) = find_listener(cx, this, &event_type, &callback, capture) {
+        cx.state.group.listeners.borrow_mut().remove_by_id(this, id);
     }
     Ok(())
 }

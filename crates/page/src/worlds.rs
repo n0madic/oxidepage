@@ -226,7 +226,6 @@ impl WorldTable {
             // Its handles are gone with its store; the page index must not keep
             // routing an `objectId` at a world that no longer exists.
             state.frame.global.forget_objects_of(world.id);
-            state.frame.global.forget_listening(world.id);
         }
     }
 

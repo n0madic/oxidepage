@@ -282,6 +282,22 @@ fn an_idl_event_handler_assignment_actually_fires() {
     assert_eq!(page.eval_to_string("globalThis.ran").unwrap(), "true");
 }
 
+/// An `on…` handler is told where the event is, though nothing else listens.
+#[test]
+fn a_handler_knows_its_current_target_and_phase() {
+    let page = page(
+        "<body><div id=d onclick=\"log.push('attribute ' + (event.currentTarget === d) + event.eventPhase)\">\
+         <button id=b></button></div><script>var log = [];\
+         b.onclick = (e) => log.push('own ' + (e.currentTarget === b) + e.eventPhase);\
+         window.onclick = (e) => log.push('window ' + (e.currentTarget === window) + e.eventPhase);\
+         b.click();</script>",
+    );
+    assert_eq!(
+        page.eval_to_string("log.join()").unwrap(),
+        "own true2,attribute true3,window true3"
+    );
+}
+
 #[test]
 fn event_handlers_are_prototype_accessors_so_feature_detection_works() {
     // P6: an absent API must be absent, and a present one must be detectable.

@@ -2,18 +2,22 @@
 //!
 //! HTML installs an event handler two ways: the IDL attribute (`el.onclick = fn`)
 //! and the content attribute, whose value is author source compiled into a
-//! function. Both feed the same slot — `WorldState::event_handlers`, which
-//! dispatch already consults — so this module is only the content-attribute
-//! half: it decides when a slot is stale with respect to the attribute, and
-//! compiles the source when it is.
+//! function. Both feed the same slot, an [`HandlerSlot`] of the listener
+//! registry, which dispatch consults. This module decides when a slot is stale
+//! with respect to the attribute, and compiles the source when it is.
+//!
+//! There is one slot for all the windows of a runtime, so that an element keeps
+//! its handler when it goes from the document of one to that of another. It is
+//! compiled in the window of the document that the element is in when it is
+//! first asked for, as the standard has it.
 //!
 //! Compilation is lazy (spec: the handler is an "internal raw uncompiled
 //! handler" until first use) and cached against the source it came from:
-//! `WorldState::handler_attr_seen` records the attribute value each slot
-//! currently reflects. A dispatch therefore recompiles only when the attribute
-//! actually changed, and that same record is what lets an IDL assignment win
-//! over an unchanged content attribute — while a *later* edit of the attribute
-//! wins back, as the spec requires.
+//! [`HandlerSlot::reflected`] records the attribute value the slot answers for.
+//! A dispatch therefore recompiles only when the attribute actually changed, and
+//! that same record is what lets an IDL assignment win over an unchanged content
+//! attribute — while a *later* edit of the attribute wins back, as the spec
+//! requires.
 //!
 //! Because the DOM never has to notify anyone, this stays entirely inside
 //! `bindings`: parser-set and script-set attributes are picked up by the same
@@ -25,7 +29,8 @@ use oxidepage_dom::node::attr_name;
 use oxidepage_js::JsValue;
 
 use crate::cx::BindCx;
-use crate::events::EventTargetKey;
+use crate::events::{EventTargetKey, HandlerSlot};
+use crate::state::WorldId;
 
 /// Event types that have an event-handler content attribute (`on` + type).
 ///
@@ -105,43 +110,53 @@ pub(crate) fn handler_key(
     }
 }
 
-/// The handler installed for `key`/`event_type`, compiling the content
-/// attribute first if the slot no longer reflects it.
+/// The handler installed for `key`/`event_type`, with the window it runs in,
+/// compiling the content attribute first if the slot no longer reflects it.
 ///
 /// This is the single read path for event handlers: both dispatch and the IDL
 /// getter go through it, so a handler set in markup and one assigned from script
 /// are indistinguishable afterwards.
-pub(crate) fn resolve(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) -> Option<JsValue> {
-    let slot = (key, event_type.to_owned());
-    let installed = cx.state.event_handlers.borrow().get(&slot).cloned();
+pub(crate) fn resolve(
+    cx: &BindCx<'_>,
+    key: EventTargetKey,
+    event_type: &str,
+) -> Option<(WorldId, JsValue)> {
+    let (installed, reflected) = {
+        let registry = cx.state.group.listeners.borrow();
+        let slot = registry.handler(key, event_type);
+        (
+            slot.and_then(|slot| Some((slot.owner, slot.function.clone()?))),
+            slot.and_then(|slot| slot.reflected.clone()),
+        )
+    };
     if !HANDLER_EVENT_TYPES.contains(&event_type) {
-        return installed;
-    }
-    // The content-attribute half is main-world only (ADR-0033 D6). An inline
-    // `onclick="…"` is *page* script: it is compiled once, in the page's own
-    // world, against the page's globals. Compiling it again per world would
-    // give a driver's utility world its own copy of the page's handler —
-    // running author code the driver never asked for, with a different
-    // `this` chain. Chrome does the same. An IDL assignment made *from* this
-    // world is a different thing and stays visible above.
-    if !cx.state.is_main() {
         return installed;
     }
     let Some(element) = source_element(cx, key, event_type) else {
         return installed;
     };
-    let source = attribute_source(cx, element, event_type);
-    // Page script again, but another window's: that one compiles it.
-    if source.is_some() && cx.frame_for(element).frame() != cx.state.frame.frame() {
+    // The content-attribute half is for the main world only (ADR-0033 D6). An
+    // inline `onclick="…"` is *page* script: it is compiled once, in the window
+    // of its own document, against that window's globals. Compiling it again per
+    // world would give a driver's utility world its own copy of the page's
+    // handler — running author code the driver never asked for, with a different
+    // `this` chain. Chrome does the same. An IDL assignment made *from* such a
+    // world is a different thing and stays visible above.
+    let window = cx.frame_for(element).default_world();
+    if !cx.state.group.has(window) {
         return installed;
     }
-    let reflected = cx.state.handler_attr_seen.borrow().get(&slot).cloned();
+    let source = attribute_source(cx, element, event_type);
     if source == reflected {
         // The slot is already in sync with the attribute (including "both
         // absent", and an IDL assignment that superseded this exact value).
         return installed;
     }
-    install_from_attribute(cx, key, element, event_type, source)
+    cx.in_member_world(window, |cx| {
+        install_from_attribute(cx, key, element, event_type, source)
+    })
+    .flatten()
+    .map(|function| (window, function))
 }
 
 /// Whether `world` has yet to compile a content attribute that handles
@@ -149,7 +164,7 @@ pub(crate) fn resolve(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) ->
 /// registry knows of.
 pub(crate) fn awaits_compilation(
     cx: &BindCx<'_>,
-    world: crate::state::WorldId,
+    world: WorldId,
     key: EventTargetKey,
     event_type: &str,
 ) -> bool {
@@ -160,28 +175,34 @@ pub(crate) fn awaits_compilation(
         })
 }
 
-/// Records that the slot's handler now reflects the element's *current* content
-/// attribute, so [`resolve`] leaves it alone until that attribute changes again.
+/// Puts `handler` in the slot for the script that is calling (`el.onclick = fn`),
+/// or empties it.
 ///
-/// Called after an IDL assignment (`el.onclick = fn`): per spec the assignment
-/// replaces the handler even though the content attribute is untouched, and only
-/// a later edit of the attribute replaces it back.
-pub(crate) fn mark_reflects_current_attribute(
+/// Per spec the assignment replaces the handler even though the content
+/// attribute is untouched, and only a later edit of the attribute replaces it
+/// back. So the slot answers from now on for the attribute's *current* value,
+/// and [`resolve`] leaves it alone until that changes.
+pub(crate) fn assign(
     cx: &BindCx<'_>,
     key: EventTargetKey,
     event_type: &str,
+    handler: Option<JsValue>,
 ) {
-    if !HANDLER_EVENT_TYPES.contains(&event_type) {
-        return;
-    }
-    let slot = (key, event_type.to_owned());
-    let source = source_element(cx, key, event_type)
+    let reflected = HANDLER_EVENT_TYPES
+        .contains(&event_type)
+        .then(|| source_element(cx, key, event_type))
+        .flatten()
         .and_then(|element| attribute_source(cx, element, event_type));
-    let mut seen = cx.state.handler_attr_seen.borrow_mut();
-    match source {
-        Some(src) => seen.insert(slot, src),
-        None => seen.remove(&slot),
+    if handler.is_some() {
+        cx.before_listening(key, event_type);
+    }
+    let slot = HandlerSlot {
+        owner: cx.adding(),
+        function: handler,
+        reflected,
     };
+    let mut registry = cx.state.group.listeners.borrow_mut();
+    registry.set_handler(key, event_type, slot);
 }
 
 /// Compiles `source` (or clears the slot when the attribute is gone) and records
@@ -197,25 +218,18 @@ fn install_from_attribute(
     let compiled = source
         .as_deref()
         .and_then(|src| compile(cx, element, event_type, src));
-    let slot = (key, event_type.to_owned());
-    cx.note_listening(&cx.state, key, event_type);
-    {
-        let mut handlers = cx.state.event_handlers.borrow_mut();
-        match &compiled {
-            Some(function) => handlers.insert(slot.clone(), function.clone()),
-            // A removed attribute clears the handler — and so does one whose
-            // source does not compile: the spec reports the syntax error and
-            // leaves the handler null rather than throwing at dispatch.
-            None => handlers.remove(&slot),
-        };
-    }
-    let mut seen = cx.state.handler_attr_seen.borrow_mut();
-    match source {
-        // Recorded even when compilation failed, so a broken handler is not
-        // recompiled (and re-reported) on every dispatch.
-        Some(src) => seen.insert(slot, src),
-        None => seen.remove(&slot),
+    cx.before_listening(key, event_type);
+    // A removed attribute clears the handler — and so does one whose source does
+    // not compile: the spec reports the syntax error and leaves the handler null
+    // rather than throwing at dispatch. What it reflects is recorded even then,
+    // so a broken handler is not recompiled (and re-reported) on every dispatch.
+    let slot = HandlerSlot {
+        owner: cx.state.id,
+        function: compiled.clone(),
+        reflected: source,
     };
+    let mut registry = cx.state.group.listeners.borrow_mut();
+    registry.set_handler(key, event_type, slot);
     compiled
 }
 

@@ -7,6 +7,7 @@ use oxidepage_js::{JsThrow, JsValue};
 
 use crate::cx::BindCx;
 use crate::events::{self, EventData, EventTargetKey};
+use crate::imp::xhr_event_target;
 use crate::netdata::PendingNet;
 use crate::state::AbortSignalData;
 
@@ -33,13 +34,7 @@ pub(crate) fn throw_if_aborted(_cx: &BindCx<'_>, this: Rc<AbortSignalData>) -> R
 }
 
 pub(crate) fn onabort(cx: &BindCx<'_>, this: Rc<AbortSignalData>) -> Result<JsValue, JsThrow> {
-    Ok(cx
-        .state
-        .event_handlers
-        .borrow()
-        .get(&(target(&this)?, "abort".to_owned()))
-        .cloned()
-        .unwrap_or(JsValue::Null))
+    Ok(xhr_event_target::get(cx, target(&this)?, "abort"))
 }
 
 pub(crate) fn set_onabort(
@@ -47,12 +42,8 @@ pub(crate) fn set_onabort(
     this: Rc<AbortSignalData>,
     value: JsValue,
 ) -> Result<(), JsThrow> {
-    let key = (target(&this)?, "abort".to_owned());
-    if cx.scope.is_function(&value) {
-        cx.state.event_handlers.borrow_mut().insert(key, value);
-    } else {
-        cx.state.event_handlers.borrow_mut().remove(&key);
-    }
+    let handler = cx.scope.is_function(&value).then_some(value);
+    crate::handlers::assign(cx, target(&this)?, "abort", handler);
     Ok(())
 }
 
@@ -112,9 +103,11 @@ pub(crate) fn signal_abort(
     // listeners it just removed still run (WPT: "Aborting from a listener does
     // not call future listeners"), and dispatch snapshots the list it iterates.
     if let Some(signal_key) = data.key.get() {
-        for member in cx.state.group.members() {
-            member.listeners.borrow_mut().remove_by_signal(signal_key);
-        }
+        cx.state
+            .group
+            .listeners
+            .borrow_mut()
+            .remove_by_signal(signal_key);
     }
 
     let mut ev_data = EventData::new("abort".to_owned(), false, false, false);

@@ -278,7 +278,7 @@ supported none of `capture`, `once`, `passive`, `===` deduplication or
 `handleEvent` objects.
 
 The fix was mostly deletion, because the infrastructure was already generic: the
-listener registry and `event_handlers` map are keyed by `EventTargetKey`, and
+registry of listeners and handlers is keyed by `EventTargetKey`, and
 `dispatch_event` already had a `Host` path. `XMLHttpRequest : EventTarget` in
 the IDL, one `match` arm in `this_event_target`, and the slab key stored on
 `XhrData` as its event-target identity — the same scheme `new EventTarget()`

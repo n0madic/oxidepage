@@ -874,13 +874,14 @@ fn sync_frame_properties(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     if cx.state.frame_props_version.replace(version) == version {
         return Ok(());
     }
+    // Some frame moved, so this is the cheap moment to drop the cached proxies
+    // of contexts that are gone. Before asking whether the children are others:
+    // they were as soon as the `<iframe>` left, and the context goes later.
+    cx.prune_frame_proxies();
     let children = cx.named_child_frames(cx.state.frame.frame());
     if *cx.state.frame_props.borrow() == children {
         return Ok(());
     }
-    // The frame set moved, so this is the cheap moment to drop the cached
-    // proxies of contexts that are gone.
-    cx.prune_frame_proxies();
 
     let global = cx.scope.global();
     let previous = std::mem::replace(&mut *cx.state.frame_props.borrow_mut(), children.clone());
@@ -3259,17 +3260,12 @@ pub fn process_finalized(state: &Rc<WorldState>, finalized: Vec<(u32, u64)>) {
                 drop(object);
                 // A host event target (`new EventTarget()`, `XMLHttpRequest`)
                 // keeps its listeners and `onX` handlers in the shared
-                // registries under its slab key. Nothing else will ever ask for
+                // registry under its slab key. Nothing else will ever ask for
                 // them once the object is gone, and slab keys are never
                 // recycled, so they would simply accumulate.
-                let key = crate::events::EventTargetKey::Host(data);
-                for member in state.group.members() {
-                    member.listeners.borrow_mut().remove_target(key);
-                    member
-                        .event_handlers
-                        .borrow_mut()
-                        .retain(|(target, _), _| *target != key);
-                }
+                state
+                    .group
+                    .forget_target(crate::events::EventTargetKey::Host(data));
             }
             _ => {}
         }

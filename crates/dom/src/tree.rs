@@ -1438,14 +1438,21 @@ impl DomTree {
         if self.node(id).is_connected() {
             return true;
         }
+        let root = self.shadow_including_root(id);
+        self.node(root).data().kind() == NodeKind::Document
+    }
+
+    /// The spec's shadow-including root of `id`, which has to be live.
+    #[must_use]
+    pub fn shadow_including_root(&self, id: NodeId) -> NodeId {
         let mut current = id;
         // `composed_parent` crosses a shadow root to its host but *not*
         // template contents to theirs — which is precisely the spec's
-        // shadow-including root, and keeps `template.content` disconnected.
+        // definition, and keeps `template.content` disconnected.
         while let Some(parent) = self.composed_parent(current) {
             current = parent;
         }
-        self.node(current).data().kind() == NodeKind::Document
+        current
     }
 
     // === Adoption (spec "adopt a node") ===

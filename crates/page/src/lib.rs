@@ -5762,7 +5762,7 @@ impl Page {
             .into_iter()
             .map(|world| world.context_id)
             .collect();
-        let realms = self.release_frame_worlds(frame.id());
+        let realms = self.release_frame_worlds(frame.id(), previous);
         drop(realms);
         // The registry the table falls back on when no `WorldEnter` is
         // installed. Cleared *whole*, not merely of its isolated worlds: the
@@ -6434,9 +6434,22 @@ impl Page {
     /// Releases every JS value of `frame`'s worlds, wherever it is held, and
     /// hands back the realms for the caller to drop — see
     /// [`worlds::WorldTable::release_frame`].
-    fn release_frame_worlds(&self, frame: oxidepage_base::FrameId) -> Vec<Rc<worlds::World>> {
+    ///
+    /// `document` is the one they were for. The frame may have the next one
+    /// already, and what listens in this one has to go with them (ADR-0054 D2).
+    fn release_frame_worlds(
+        &self,
+        frame: oxidepage_base::FrameId,
+        document: NodeId,
+    ) -> Vec<Rc<worlds::World>> {
         let doomed = WorldEnter::world_ids_of(&*self.worlds, frame);
         self.fail_pending_awaits(remote::CONTEXT_DESTROYED, |world| doomed.contains(&world));
+        for state in doomed
+            .iter()
+            .filter_map(|&world| self.worlds.get(world)?.state())
+        {
+            state.forget_document(document);
+        }
         self.worlds.release_frame(frame)
     }
 
@@ -6452,7 +6465,7 @@ impl Page {
         let mut realms = Vec::new();
         for frame in doomed {
             self.hooks.workers.stop_frame(frame.id());
-            realms.extend(self.release_frame_worlds(frame.id()));
+            realms.extend(self.release_frame_worlds(frame.id(), frame.document()));
             // A discarded context's document unloads, and its blob URLs with it.
             self.net.revoke_blob_urls_created_by(frame.id());
         }

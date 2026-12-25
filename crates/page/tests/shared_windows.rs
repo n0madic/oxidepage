@@ -199,6 +199,259 @@ fn listeners_of_two_windows_are_one_list() {
 }
 
 #[test]
+fn listeners_run_in_the_order_they_were_added_whichever_window_added_them() {
+    let page = page_around(
+        "document.body.on = (target, say) => target.addEventListener('x', () => log.push(say));",
+    );
+    text(
+        &page,
+        "const theirs = inner().body.on;
+         for (const target of [document.body, inner().body, window]) {
+             target.addEventListener('x', () => log.push('1'));
+             theirs(target, '2');
+             target.addEventListener('x', () => log.push('3'));
+             target.dispatchEvent(new Event('x')); } ''",
+    );
+    assert_log(&page, &["1", "2", "3", "1", "2", "3", "1", "2", "3"]);
+}
+
+/// An element has one handler of a type, and takes it along.
+#[test]
+fn a_handler_moves_with_its_element() {
+    let page = page_around("document.body.say = () => log.push('theirs');");
+    let moved = |make: &str, from: &str, to: &str| {
+        text(
+            &page,
+            &format!(
+                "(() => {{ log.length = 0; const b = {make}; const first = () => log.push('first');
+                 b.onclick = first; {from}.append(b); {to}.append(b);
+                 log.push(b.onclick === first); b.click();
+                 b.onclick = () => log.push('second'); b.click();
+                 b.onclick = inner().body.say; {from}.append(b); b.click();
+                 b.onclick = null; {to}.append(b); log.push(b.onclick); b.click();
+                 b.remove(); return log.join(); }})()"
+            ),
+        )
+    };
+    let (mine, theirs) = ("document.body", "inner().body");
+    let button = "createElement('button')";
+    for document in ["document", "inner()"] {
+        let make = format!("{document}.{button}");
+        for (from, to) in [(mine, theirs), (theirs, mine)] {
+            assert_eq!(
+                moved(&make, from, to),
+                "true,first,second,theirs,",
+                "{make}: {from} to {to}"
+            );
+        }
+    }
+}
+
+/// An `onclick="…"` is compiled in the window of the document it is in when it
+/// is first asked for, and once.
+#[test]
+fn an_inline_handler_stays_the_one_it_was_compiled_to() {
+    let page = page_around("window.name = 'theirs';");
+    text(
+        &page,
+        "window.name = 'mine';
+         window.make = () => {
+             const d = document.createElement('div');
+             d.innerHTML = `<button onclick=\"(window.log).push(window.name)\">`;
+             return d.firstChild; }; ''",
+    );
+    let clicks = |before: &str| {
+        text(
+            &page,
+            &format!(
+                "(() => {{ log.length = 0; const b = make(); {before}
+                 inner().body.append(b); b.click(); b.click();
+                 document.body.append(b); b.click();
+                 b.setAttribute('onclick', 'log.push(window.name + 2)'); b.click();
+                 b.removeAttribute('onclick'); b.click(); b.remove();
+                 return log.join(); }})()"
+            ),
+        )
+    };
+    assert_eq!(clicks(""), "theirs,theirs,theirs,mine2");
+    assert_eq!(
+        clicks("document.body.append(b); b.click();"),
+        "mine,mine,mine,mine,mine2"
+    );
+    // Whichever window's function dispatches, and whichever script calls it.
+    assert_eq!(
+        text(
+            &page,
+            "(() => { log.length = 0; const b = make(); inner().body.append(b);
+             EventTarget.prototype.dispatchEvent.call(b, new MouseEvent('click'));
+             b.dispatchEvent(new f.contentWindow.MouseEvent('click'));
+             b.remove(); return log.join(); })()"
+        ),
+        "theirs,theirs"
+    );
+}
+
+/// What listens goes with the window that added it, and not with the one whose
+/// document the node came from.
+#[test]
+fn listeners_outlive_a_frame_unless_they_are_its_own() {
+    for gone in ["f.remove()", "f.src = 'about:blank'"] {
+        let page = page_around(
+            "document.body.on = (target) => {
+                 target.addEventListener('click', () => log.push('their listener'));
+                 target.onmouseup = () => log.push('their handler'); };",
+        );
+        text(
+            &page,
+            "window.b = inner().createElement('button');
+             b.addEventListener('click', () => log.push('listener'));
+             b.onclick = () => log.push('handler');
+             document.body.append(b);
+             inner().body.on(b); inner().body.on(document.body);
+             window.up = () => { for (const target of [b, document.body])
+                 target.dispatchEvent(new MouseEvent('mouseup')); };
+             b.click(); up(); ''",
+        );
+        assert_log(
+            &page,
+            &[
+                "listener",
+                "their listener",
+                "handler",
+                "their listener",
+                "their handler",
+                "their handler",
+            ],
+        );
+        text(&page, &format!("log.length = 0; {gone}; ''"));
+        page.settle(Duration::from_millis(200));
+        text(
+            &page,
+            "b.click(); up(); log.push(document.body.onmouseup);
+             b.addEventListener('click', () => log.push('late')); b.click(); ''",
+        );
+        assert_log(
+            &page,
+            &["listener", "handler", "", "listener", "late", "handler"],
+        );
+    }
+}
+
+/// A function that the page kept of a removed frame adds for the page.
+#[test]
+fn what_a_function_of_a_gone_window_adds_is_heard() {
+    let page = page_around(
+        "document.body.on = (target, log) => {
+             target.addEventListener('click', () => log.push('listener'));
+             target.onclick = () => log.push('handler'); };",
+    );
+    text(
+        &page,
+        "window.on = inner().body.on; window.b = document.createElement('button'); f.remove(); ''",
+    );
+    page.settle(Duration::from_millis(200));
+    page.collect_garbage();
+    text(&page, "on(b, log); ''");
+    page.collect_garbage();
+    text(&page, "b.click(); document.body.append(b); b.click(); ''");
+    assert_log(&page, &["listener", "handler", "listener", "handler"]);
+    // Another frame's window gets no hold of them, though it may be given the
+    // number that the first one had.
+    text(
+        &page,
+        "log.length = 0; window.g = document.createElement('iframe');
+         document.body.append(g); b.click(); g.remove(); ''",
+    );
+    page.settle(Duration::from_millis(200));
+    text(&page, "b.click(); ''");
+    assert_log(&page, &["listener", "handler", "listener", "handler"]);
+}
+
+/// `this` at a window is what the window of the listener calls it.
+#[test]
+fn a_listener_at_a_window_is_called_with_that_window() {
+    let page = page_around(
+        "window.addEventListener('x', function (e) {
+             log.push('own ' + (this === window) + (this === e.currentTarget)); });
+         window.onmessage = function () { log.push('own ' + (this === window)); };",
+    );
+    text(
+        &page,
+        "const w = f.contentWindow;
+         w.addEventListener('x', function (e) {
+             log.push('page ' + (this === w) + (this === e.currentTarget)); });
+         w.dispatchEvent(new Event('x'));
+         w.dispatchEvent(new Event('message'));
+         w.onmessage = function () { log.push('page ' + (this === w)); };
+         w.dispatchEvent(new Event('message')); ''",
+    );
+    assert_log(
+        &page,
+        &["own truetrue", "page truetrue", "own true", "page true"],
+    );
+}
+
+/// A callback that one window put at a node of another keeps neither window
+/// from being freed when the frame goes, whatever it refers to.
+#[test]
+fn listeners_across_windows_hold_no_window() {
+    let page = page_around("");
+    let one_more = |script: &str| {
+        text(
+            &page,
+            &format!(
+                "(() => {{ const g = document.createElement('iframe'); document.body.append(g);
+                 const w = g.contentWindow, d = g.contentDocument;
+                 const run = (code) => {{ const s = d.createElement('script');
+                     s.textContent = code; d.body.append(s); }};
+                 {script}; g.remove(); return ''; }})()"
+            ),
+        );
+        page.settle(Duration::from_millis(20));
+        page.collect_garbage();
+        page.collect_garbage();
+        assert_eq!((live_runtimes(), live_realms()), (1, 2), "{script}");
+    };
+    // The page's, at what is the frame's.
+    one_more("d.addEventListener('x', () => d); d.body.onclick = () => w.x");
+    one_more("w.addEventListener('x', () => d); w.onresize = () => d");
+    one_more("d.body.attachShadow({ mode: 'open' }).addEventListener('x', () => d)");
+    one_more("const t = new w.EventTarget(); t.addEventListener('x', () => t)");
+    one_more("const x = new w.XMLHttpRequest(); x.onload = () => x");
+    // The frame's, at what is the page's.
+    one_more("run(`const p = parent; p.document.addEventListener('x', () => document)`)");
+    one_more("run(`parent.document.body.ondblclick = () => document`)");
+    one_more("run(`parent.addEventListener('x', () => document)`)");
+}
+
+/// A listener does not outlive its node, which may go along with another one.
+#[test]
+fn listeners_of_nodes_that_are_gone_are_let_go() {
+    let page = page_of("<body>");
+    let most_used_in = |rounds: usize| {
+        let used = (0..rounds).map(|_| {
+            text(
+                &page,
+                "for (let i = 0; i < 100; i++) {
+                     const d = document.createElement('div'); d.innerHTML = '<b></b>';
+                     const text = 'x'.repeat(4000) + i;
+                     d.addEventListener('x', () => text);
+                     d.firstChild.onclick = () => text; } ''",
+            );
+            page.settle(Duration::from_millis(5));
+            page.js_heap_used()
+        });
+        used.max().unwrap()
+    };
+    // Nodes that went along with another are looked for only once there may be
+    // enough of them, so the size goes up and down: by some two megabytes. All
+    // of the later ones are twenty.
+    let early = most_used_in(20);
+    let late = most_used_in(50);
+    assert!(late < early + early / 2, "{early} bytes became {late}");
+}
+
+#[test]
 fn an_observer_of_one_window_watches_a_node_of_another() {
     let page = page_around("");
     text(
