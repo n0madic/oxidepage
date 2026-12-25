@@ -9,11 +9,9 @@ use crate::cx::BindCx;
 ///
 /// It is the same object `document.styleSheets` lists, because both come from
 /// the one `[SameObject]` slot per owner node. A sheet exists only while the
-/// element is in this realm's rendered document (or one of its shadow trees)
-/// and, for a `<link>`, once it is a loaded style sheet. An element of
-/// another frame's document answers `null` here, the documented limit
-/// `iframe.contentDocument.styleSheets` shares: that sheet is registered with
-/// the other frame's engine, not this realm's.
+/// element is in a rendered document (or one of its shadow trees) and, for a
+/// `<link>`, once it is a loaded style sheet. Which document that is need not
+/// be this realm's: script moves elements from window to window.
 pub(crate) fn sheet(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow> {
     // A `<style>` inserted or removed earlier in this script must show (or
     // lose) its sheet now, not at the next style flush.

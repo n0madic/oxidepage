@@ -404,7 +404,10 @@
                 const how = windowOf(t, prop);
                 if (how === OTHER_ORIGIN) throw refused(prop);
                 if (typeof how !== "object") return reflectDefineProperty(t, prop, desc);
-                return indexOf(prop) === null && reflectDefineProperty(how, prop, desc);
+                // The engine would refuse a `true` for a property that is to be
+                // fixed and that the target lacks, after the window got it.
+                return indexOf(prop) === null && desc.configurable !== false
+                    && reflectDefineProperty(how, prop, desc);
             },
             getOwnPropertyDescriptor(t, prop) {
                 const how = windowOf(t, prop);

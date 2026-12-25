@@ -78,6 +78,7 @@ pub(crate) fn constructor(
     }
     cx.new_constructed_sheet(Rc::new(ConstructedSheet {
         sheet,
+        document: (!cx.window_is_gone()).then(|| cx.state.frame.document()),
         wrapper: RefCell::new(JsValue::Undefined),
     }))
 }
@@ -89,7 +90,7 @@ pub(crate) fn replace_sync(
     this: Rc<SheetData>,
     text: String,
 ) -> Result<(), JsThrow> {
-    let Some(sheet) = this.constructed_sheet() else {
+    let Some(ConstructedSheet { sheet, .. }) = this.constructed_sheet() else {
         return Err(cx.dom_throw(
             DomExceptionKind::NotAllowedError,
             "replaceSync is only allowed on constructed stylesheets",
@@ -125,7 +126,8 @@ pub(crate) fn replace_sync(
     }
     // Every rule the list handed out is a rule of the old contents.
     cx.invalidate_css_rule_list(&this);
-    cx.state.style.borrow_mut().note_constructed_sheet_changed();
+    let frame = cx.frame_of_sheet(&this.sheet_ref());
+    frame.style.borrow_mut().note_constructed_sheet_changed();
     Ok(())
 }
 
@@ -139,8 +141,7 @@ pub(crate) fn replace(
     let sheet = this.sheet_ref();
     match replace_sync(cx, this, text) {
         Ok(()) => cx.resolved_promise(cx.sheet_wrapper(&sheet)?),
-        Err(JsThrow::Value(value)) => cx.rejected_promise(value),
-        Err(other) => Err(other),
+        Err(thrown) => cx.rejected_promise(cx.thrown_value(thrown)?),
     }
 }
 
@@ -177,7 +178,8 @@ pub(crate) fn insert_rule(
     index: u32,
 ) -> Result<f64, JsThrow> {
     let sheet = sheet(cx, &this)?;
-    cx.state
+    let frame = cx.frame_of_sheet(&this.sheet_ref());
+    frame
         .style
         .borrow_mut()
         .insert_rule(&sheet, &rule, index as usize)
@@ -185,14 +187,15 @@ pub(crate) fn insert_rule(
     // The insert shifted every rule at or after `index`.
     cx.invalidate_css_rule_list(&this);
     if this.owner().is_none() {
-        cx.state.style.borrow_mut().note_constructed_sheet_changed();
+        frame.style.borrow_mut().note_constructed_sheet_changed();
     }
     Ok(f64::from(index))
 }
 
 pub(crate) fn delete_rule(cx: &BindCx<'_>, this: Rc<SheetData>, index: u32) -> Result<(), JsThrow> {
     let sheet = sheet(cx, &this)?;
-    cx.state
+    let frame = cx.frame_of_sheet(&this.sheet_ref());
+    frame
         .style
         .borrow_mut()
         .delete_rule(&sheet, index as usize)
@@ -200,7 +203,7 @@ pub(crate) fn delete_rule(cx: &BindCx<'_>, this: Rc<SheetData>, index: u32) -> R
     // The removal shifted every rule after `index`.
     cx.invalidate_css_rule_list(&this);
     if this.owner().is_none() {
-        cx.state.style.borrow_mut().note_constructed_sheet_changed();
+        frame.style.borrow_mut().note_constructed_sheet_changed();
     }
     Ok(())
 }

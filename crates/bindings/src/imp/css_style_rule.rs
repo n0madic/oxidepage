@@ -20,7 +20,8 @@ pub(crate) fn set_selector_text(
     if cssom::set_style_rule_selector_text(&cx.style_lock(), &this.rule, &value, &cx.doc_url()) {
         // A selector change re-affects which elements match; reprocess author
         // origins on the next resolution.
-        cx.state.style.borrow_mut().note_sheets_changed();
+        let frame = cx.frame_of_sheet(&this.owner);
+        frame.style.borrow_mut().note_sheets_changed();
     }
     Ok(())
 }

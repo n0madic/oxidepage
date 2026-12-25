@@ -42,7 +42,7 @@ The roadmap mandates that the mapping carry the generation. It **cannot** be a
 bit-pack. CDP node ids are JSON *integers* that a driver round-trips through
 `JSON.parse`, exact only below 2^53. `NodeId` is `{u32 index, NonZeroU32
 generation}` = 64 bits, and the generation genuinely uses its range:
-`Arena::free` bumps it and `DomTree::with_generation_base` seeds each new
+`Arena::free` bumps it and `DomTree::successor` seeds each new
 document above the outgoing arena's high-water mark. So `generation << 32 |
 index` rounds away the **low** bits — the index — and a corrupted token names a
 *different live node* with no error anywhere. That is strictly worse than not

@@ -133,19 +133,26 @@ fn apply_adopted(cx: &BindCx<'_>, node: NodeId, value: &JsValue) -> Result<(), J
         ));
     };
     let len = cx.scope.array_length(array).map_err(JsThrow::from)?;
+    let document = cx.state.dom.borrow().containing_document(node);
     let mut sheets = Vec::with_capacity(len);
     for i in 0..len {
         let entry = cx.scope.array_get(array, i).map_err(JsThrow::from)?;
         let data = cx.this_style_sheet(&entry)?;
         // CSSOM: a sheet whose constructed flag is unset is a
         // `NotAllowedError`, not a type error (it *is* a `CSSStyleSheet`).
-        let Some(sheet) = data.constructed_sheet() else {
+        let Some(constructed) = data.constructed_sheet() else {
             return Err(cx.dom_throw(
                 oxidepage_base::DomExceptionKind::NotAllowedError,
                 "adoptedStyleSheets entries must be constructed CSSStyleSheet objects",
             ));
         };
-        sheets.push(sheet);
+        if constructed.document.is_none() || constructed.document != document {
+            return Err(cx.dom_throw(
+                oxidepage_base::DomExceptionKind::NotAllowedError,
+                "a constructed CSSStyleSheet can be adopted only in the document it was made for",
+            ));
+        }
+        sheets.push(constructed.sheet.clone());
     }
     sync_adopted_sheets(cx, node, sheets);
     Ok(())
@@ -154,29 +161,24 @@ fn apply_adopted(cx: &BindCx<'_>, node: NodeId, value: &JsValue) -> Result<(), J
 /// Pushes the adopted sheets into the style engine for `node`'s scope and
 /// invalidates the cascade.
 ///
-/// `node` is a shadow root (scoped cascade) or a document (the page's document
-/// scope). A **second** document is neither: it has no stylist of its own, and
-/// `scope = None` would route its sheets into the *page's* cascade and restyle
-/// the page. Its sheets are stored and reflected back by the getter, but never
-/// applied — nothing renders them.
+/// `node` is a shadow root (scoped cascade) or the document of a window (its
+/// document scope). A document that no window shows is neither: it has no
+/// stylist of its own, and `scope = None` would route its sheets into the
+/// cascade of whoever asks. Its sheets are stored and reflected back by the
+/// getter, but never applied — nothing renders them.
 pub(crate) fn sync_adopted_sheets(
     cx: &BindCx<'_>,
     node: NodeId,
     sheets: Vec<style::stylesheets::DocumentStyleSheet>,
 ) {
-    let scope = {
-        let dom = cx.state.dom.borrow();
-        if dom.is_shadow_root(node) {
-            Some(node)
-        } else if node == dom.document() {
-            None
-        } else {
-            return;
-        }
+    let frame = cx.frame_for(node);
+    let scope = if cx.state.dom.borrow().is_shadow_root(node) {
+        Some(node)
+    } else if node == frame.document() {
+        None
+    } else {
+        return;
     };
-    cx.state
-        .style
-        .borrow_mut()
-        .set_adopted_sheets(scope, sheets);
+    frame.style.borrow_mut().set_adopted_sheets(scope, sheets);
     cx.state.dom.borrow_mut().note_adopted_sheets_changed(node);
 }

@@ -130,7 +130,7 @@ while surveying this work; a standalone correctness bug. Navigation replaced the
 whole arena, and a fresh arena re-issued `(k, FIRST_GENERATION)` — so ids the old
 document handed to script did **not** go stale, they *aliased* unrelated nodes of
 the new document. `CLAUDE.md` documented a guarantee that did not exist.
-`DomTree::with_generation_base` seeds the replacement arena above the outgoing
+`DomTree::successor` seeds the replacement arena above the outgoing
 one's high-water mark. Slot 0 is the deliberate exception (`window.document` is a
 non-configurable data property whose wrapper outlives the realm-wide navigation,
 so its payload must keep resolving — to the incoming document).

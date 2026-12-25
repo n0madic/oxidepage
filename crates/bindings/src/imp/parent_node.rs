@@ -111,20 +111,12 @@ pub(crate) fn replace_children(
     nodes: Vec<JsValue>,
 ) -> Result<(), JsThrow> {
     let node = convert_nodes(cx, this, &nodes)?;
-    let removed: Vec<NodeId> = {
-        let mut dom = cx.state.dom.borrow_mut();
-        let old: Vec<NodeId> = dom.children(this).collect();
-        for &child in &old {
-            // The replacement node's contents may include old children that
-            // were moved into the fragment; skip nodes no longer attached.
-            if dom.node(child).parent() == Some(this) {
-                dom.remove(child);
-            }
-        }
-        dom.append_child(this, node)
-            .map_err(|e| cx.dom_exception(e))?;
-        old
-    };
+    let removed = cx
+        .state
+        .dom
+        .borrow_mut()
+        .replace_children(this, node)
+        .map_err(|e| cx.dom_exception(e))?;
     cx.free_detached(&removed);
     Ok(())
 }

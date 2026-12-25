@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use thiserror::Error;
 
+use crate::JsScope;
 use crate::value::JsValue;
 
 /// One frame of a JS call stack.
@@ -204,15 +205,26 @@ impl JsError {
 
 /// An exception raised by a host callback, surfaced to page script.
 ///
-/// Spec-named `DOMException`s are constructed as real JS objects by the
-/// bindings and thrown via [`JsThrow::Value`]; the engine crate only knows
-/// the ECMAScript-native error kinds it must be able to mint itself.
-#[derive(Debug)]
+/// The engine crate only knows the ECMAScript-native error kinds it must be
+/// able to mint itself. A spec-named `DOMException` is the bindings' to
+/// construct, through [`JsThrow::Host`].
 pub enum JsThrow {
     /// `TypeError` (the WebIDL workhorse).
     Type(String),
     /// `RangeError`.
     Range(String),
+    /// An exception of a kind that only the host has, a `DOMException` above
+    /// all.
+    ///
+    /// `make` is called with the name and the message when the callback has
+    /// returned, and not before. Making an error object runs script (the page's
+    /// `Error.prepareStackTrace`), which may use whatever the callback had
+    /// borrowed when it failed.
+    Host {
+        name: &'static str,
+        message: String,
+        make: fn(&dyn JsScope, &str, &str) -> JsThrow,
+    },
     /// Throw this exact value.
     Value(JsValue),
     /// End the script. It cannot catch this, exactly as when the interrupt
@@ -220,6 +232,41 @@ pub enum JsThrow {
     ///
     /// [`JsRealm::set_interrupt`]: crate::JsRealm::set_interrupt
     Interrupt,
+}
+
+/// Without `make`: these texts are logged, and an address says nothing there.
+impl fmt::Debug for JsThrow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JsThrow::Type(message) => f.debug_tuple("Type").field(message).finish(),
+            JsThrow::Range(message) => f.debug_tuple("Range").field(message).finish(),
+            JsThrow::Host { name, message, .. } => {
+                f.debug_tuple("Host").field(name).field(message).finish()
+            }
+            JsThrow::Value(value) => f.debug_tuple("Value").field(value).finish(),
+            JsThrow::Interrupt => f.write_str("Interrupt"),
+        }
+    }
+}
+
+impl JsThrow {
+    /// This throw with its [`JsThrow::Host`] exception made, for a host that
+    /// hands the value on instead of throwing it. It runs script, so nothing
+    /// that script could need may be borrowed.
+    #[must_use]
+    pub fn made(self, scope: &dyn JsScope) -> Self {
+        match self {
+            JsThrow::Host {
+                name,
+                message,
+                make,
+            } => match make(scope, name, &message) {
+                JsThrow::Host { .. } => JsThrow::Type(format!("{name}: {message}")),
+                made => made,
+            },
+            other => other,
+        }
+    }
 }
 
 impl From<JsError> for JsThrow {

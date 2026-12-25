@@ -3680,17 +3680,15 @@ impl Page {
         // new parse begins from an empty document. The document node is always
         // arena slot (0, gen 1), so in a window that stays (`document.open()`)
         // the JS `document` wrapper keeps resolving; every *other* node of the
-        // old document must go stale, which is what seeding the fresh arena
-        // above the outgoing generation high-water mark buys — a fresh arena
-        // would otherwise re-issue the same generations and the old ids would
+        // old document must go stale, which is what a successor buys: a plain
+        // fresh tree would re-issue the same generations and the old ids would
         // alias unrelated new nodes rather than die.
-        let prev_url = self.shared.dom.borrow().document_url().to_owned();
-        let generation_base = self.shared.dom.borrow().next_generation_base();
         let viewport = self.viewport.get();
         {
-            let mut tree = DomTree::with_generation_base(generation_base);
-            tree.set_document_url(prev_url);
-            *self.shared.dom.borrow_mut() = tree;
+            let mut dom = self.shared.dom.borrow_mut();
+            let mut tree = dom.successor();
+            tree.set_document_url(dom.document_url().to_owned());
+            *dom = tree;
         }
         // Build the layout engine *first*: `font_metrics_factory` captures the
         // font collection of the engine it is called on, so taking it from the
@@ -4125,14 +4123,24 @@ impl Page {
             // No rendered context — an inert document. Nothing runs there.
             return false;
         };
-        if !frame.shared().sandbox().scripts {
-            self.hooks.report_resource_error(
-                "a sandboxed iframe without `allow-scripts` runs no script".to_owned(),
-            );
+        if !self.may_run_script(&frame) {
             return false;
         }
         let world = frame.shared().default_world();
         self.eval_classic_in(frame.shared(), world, source, url, Some(node))
+    }
+
+    /// Whether the document of `frame` may run script of its own. A sandbox
+    /// without `allow-scripts` forbids it, and that is reported, so a page
+    /// whose frame does nothing can find out why (ADR-0035 D11).
+    fn may_run_script(&self, frame: &frame::Frame) -> bool {
+        let may = frame.shared().sandbox().scripts;
+        if !may {
+            self.hooks.report_resource_error(
+                "a sandboxed iframe without `allow-scripts` runs no script".to_owned(),
+            );
+        }
+        may
     }
 
     fn eval_classic(&self, source: &str, url: &str, node: Option<NodeId>) -> bool {
@@ -5635,8 +5643,10 @@ impl Page {
                     );
                 }
                 oxidepage_bindings::PendingNavigation::JavaScriptUrl { source } => {
-                    let world = frame.shared().default_world();
-                    self.eval_classic_in(frame.shared(), world, &source, &current, None);
+                    if self.may_run_script(&frame) {
+                        let world = frame.shared().default_world();
+                        self.eval_classic_in(frame.shared(), world, &source, &current, None);
+                    }
                 }
                 oxidepage_bindings::PendingNavigation::Traverse { delta } => {
                     // A frame's history is replace-only (ADR-0035 D10), so
@@ -6015,13 +6025,7 @@ impl Page {
         node: NodeId,
         doc_url: &str,
     ) -> Option<Deferred> {
-        // A sandboxed frame without `allow-scripts` runs none. Reported the
-        // first time rather than silently, so a page whose frame does nothing
-        // can find out why (ADR-0035 D11).
-        if !frame.shared().sandbox().scripts {
-            self.hooks.report_resource_error(
-                "a sandboxed iframe without `allow-scripts` runs no script".to_owned(),
-            );
+        if !self.may_run_script(frame) {
             return None;
         }
         let (src, script_type, defer, no_module, source) = {
@@ -9159,6 +9163,7 @@ fn content_type_charset(content_type: &str) -> Option<String> {
 fn report_throw(hooks: &LoopHooks, throw: oxidepage_js::JsThrow) {
     let message = match throw {
         oxidepage_js::JsThrow::Type(m) | oxidepage_js::JsThrow::Range(m) => m,
+        oxidepage_js::JsThrow::Host { name, message, .. } => format!("{name}: {message}"),
         oxidepage_js::JsThrow::Value(_) => "exception while firing a lifecycle event".to_owned(),
         oxidepage_js::JsThrow::Interrupt => "interrupted".to_owned(),
     };

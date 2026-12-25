@@ -2417,13 +2417,13 @@ fn attach_shadow_validation_errors() {
         "(() => { try { document.getElementById('main').attachShadow({}); return false; } \
          catch (e) { return e instanceof TypeError; } })()"
     ));
-    // Repeat attach is an InvalidStateError DOMException.
+    // Repeat attach is a NotSupportedError DOMException.
     assert_eq!(
         h.eval_string(
             "(() => { const el = document.createElement('div'); el.attachShadow({mode:'open'}); \
              try { el.attachShadow({mode:'open'}); return 'no-throw'; } catch (e) { return e.name; } })()"
         ),
-        "InvalidStateError"
+        "NotSupportedError"
     );
     // An unsupported host name is a NotSupportedError.
     assert_eq!(

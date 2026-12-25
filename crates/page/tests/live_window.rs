@@ -443,3 +443,56 @@ fn a_removed_window_starts_nothing_and_moves_no_other() {
         assert_eq!(text(&page, before), was, "{when}");
     }
 }
+
+/// The page may still ask what it kept of a removed frame. The engine answers
+/// for the window that asks, which never had any of it.
+#[test]
+fn what_a_removed_window_kept_for_itself_can_be_asked_for() {
+    for gone in ["f.remove()", "f.srcdoc = '<p>next'"] {
+        let page = page_of(
+            "<iframe id=f srcdoc='<p>x'></iframe>\
+             <script>window.w = f.contentWindow; window.fonts = w.document.fonts;\
+             window.registry = w.customElements; window.other = document.fonts;</script>",
+        );
+        page.eval(gone).unwrap();
+        page.settle(SETTLE);
+        assert_eq!(
+            text(
+                &page,
+                "fonts.ready.then((it) => log.push(it === fonts, it !== other));\
+                 fonts.load('1px x').then((it) => log.push(it.length));\
+                 [fonts.status, read(() => registry.get('x-y'))].join()"
+            ),
+            "loaded,InvalidStateError",
+            "after `{gone}`"
+        );
+        page.settle(SETTLE);
+        assert_eq!(text(&page, "log.join()"), "true,true,0", "after `{gone}`");
+    }
+}
+
+/// A `Proxy` may not report a property as fixed that its own target lacks, and
+/// what is fixed on one window is not on the frame's next. So it is refused,
+/// and refused whole: the window does not get the property either.
+#[test]
+fn a_window_refuses_a_property_that_is_fixed_by_name() {
+    let page =
+        page_of("<iframe id=f srcdoc='<p>x'></iframe><script>window.w = f.contentWindow;</script>");
+    assert_eq!(
+        each(
+            &page,
+            &[
+                "Object.defineProperty(w, 'a', { value: 1, configurable: false })",
+                "'a' in w",
+                "Reflect.defineProperty(w, 'b', { get() { return 1; }, configurable: false })",
+                "w.eval('typeof b')",
+                // Not asked for in so many words, it is what the window has.
+                "Object.defineProperty(w, 'c', { value: 3 }) === w && w.c",
+                "Object.getOwnPropertyDescriptor(w.eval('window'), 'c').configurable",
+                "Reflect.defineProperty(w, 'c', { value: 4 })",
+                "Object.defineProperty(w, 'd', { value: 5, configurable: true }).d",
+            ]
+        ),
+        "TypeError,false,false,undefined,3,false,false,5"
+    );
+}

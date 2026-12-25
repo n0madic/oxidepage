@@ -297,16 +297,17 @@ fn computed_value(
 /// scopes, or by none, so it takes the same "every author origin is dirty"
 /// path `replaceSync` does.
 fn note_rule_changed(cx: &BindCx<'_>, owner: &SheetRef, rule: &CssRule) {
+    let frame = cx.frame_of_sheet(owner);
     match owner {
         SheetRef::Node(node) => {
             if let Some(sheet) = cx.sheet_for(*node) {
-                cx.state
+                frame
                     .style
                     .borrow_mut()
                     .note_style_rule_declarations_changed(&sheet, rule);
             }
         }
-        SheetRef::Constructed(_) => cx.state.style.borrow_mut().note_constructed_sheet_changed(),
+        SheetRef::Constructed(_) => frame.style.borrow_mut().note_constructed_sheet_changed(),
     }
 }
 

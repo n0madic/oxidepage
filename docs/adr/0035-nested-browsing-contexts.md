@@ -305,7 +305,7 @@ unconditional free, because a parent-held `contentDocument` wrapper pins the
 document (ADR-0017 D3); allocate the replacement with `create_document` plus
 `add_rendered_root`; and rebuild the engine pair layout-before-style so
 `StyleEngine` can take the new `LayoutEngine`'s font-metrics factory.
-`DomTree::with_generation_base` has no role here — the arena lives on, and stale
+`DomTree::successor` has no role here — the arena lives on, and stale
 ids die by the ordinary generation bump when their slots are freed.
 
 Loading counters become per frame. `await_pending_stylesheets` waits on **its

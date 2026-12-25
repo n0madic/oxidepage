@@ -132,8 +132,14 @@ struct Helpers {
 /// without counting it, and queues its jobs there. Script can cut every other
 /// tie between the two, so the callback the engine is given is always a
 /// function of that same realm: it holds the context, and dies with it.
+///
+/// The engine's setter of `Error.stackTraceLimit` never frees what it replaces,
+/// and an object that is left in a runtime ends the process when the runtime is
+/// freed. A number is not an object, so that is all the setter is ever given.
+/// Script gets what it set back from here, and like in Chrome no frames for
+/// anything but a number.
 const PRELUDE: &str = r#"(() => {
-    const { defineProperty, setPrototypeOf } = Object;
+    const { defineProperty, getOwnPropertyDescriptor, setPrototypeOf } = Object;
     const { apply, construct } = Reflect;
     const { deref } = WeakRef.prototype;
     const Native = FinalizationRegistry;
@@ -147,6 +153,16 @@ const PRELUDE: &str = r#"(() => {
     defineProperty(Registry, "prototype", { value: prototype, writable: false });
     defineProperty(prototype, "constructor", { value: Registry });
     defineProperty(globalThis, "FinalizationRegistry", { value: Registry });
+    const frames = getOwnPropertyDescriptor(Error, "stackTraceLimit");
+    let limit = apply(frames.get, Error, []);
+    const { get, set } = getOwnPropertyDescriptor({
+        get stackTraceLimit() { return limit; },
+        set stackTraceLimit(value) {
+            limit = value;
+            apply(frames.set, Error, [typeof value === "number" ? value : 0]);
+        },
+    }, "stackTraceLimit");
+    defineProperty(Error, "stackTraceLimit", { get, set });
     const root = Function.prototype;
     return [
         defineProperty,
@@ -926,8 +942,10 @@ impl<'js> QuickScope<'js> {
 
     /// Raises a host throw as a pending engine exception.
     fn throw_of(&self, throw: JsThrow) -> rquickjs::Error {
-        match throw {
-            JsThrow::Type(m) => Exception::throw_type(&self.ctx, &m),
+        match throw.made(self) {
+            JsThrow::Type(m) | JsThrow::Host { message: m, .. } => {
+                Exception::throw_type(&self.ctx, &m)
+            }
             JsThrow::Range(m) => Exception::throw_range(&self.ctx, &m),
             JsThrow::Value(v) => match self.export(&v) {
                 Ok(value) => self.ctx.throw(value),

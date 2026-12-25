@@ -425,3 +425,24 @@ fn a_script_in_a_late_shadow_tree_runs_once_when_its_host_is_inserted() {
     page.settle(std::time::Duration::from_millis(500));
     assert_eq!(s(&page, "[before, after, runs].join()"), "0,1,1");
 }
+
+/// A shadow tree is no document: what is in it is of the host's.
+#[test]
+fn a_node_in_a_shadow_tree_is_owned_by_the_document() {
+    let page = load_html_page(
+        "<!DOCTYPE html><body><div id=host></div></body>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    let owners = page
+        .eval_to_string(
+            "const root = host.attachShadow({ mode: 'open' }); root.innerHTML = '<p>x</p><span></span>';\
+             const inner = root.querySelector('span').attachShadow({ mode: 'closed' });\
+             inner.append(document.createElement('b'));\
+             const apart = document.createElement('div').attachShadow({ mode: 'open' });\
+             [root, root.firstChild, root.firstChild.firstChild, inner, inner.firstChild, apart]\
+               .map((node) => node.ownerDocument === document).join()",
+        )
+        .unwrap();
+    assert_eq!(owners, "true,true,true,true,true,true");
+}

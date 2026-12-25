@@ -48,6 +48,11 @@ Everything else is the window's: listeners, handlers, observers, timers,
 requests, the hold on wrappers with expandos, adopted sheets, remote handles, and
 the registry of custom elements, whose names now count per document.
 
+A style sheet belongs to a document, not to the window whose script holds it. That
+of a `<style>` is found, and told of changes, in the frame the element is in. One
+made by `new CSSStyleSheet()` is for the document of the window whose constructor
+that was, and no other document adopts it (`NotAllowedError`, as in CSSOM).
+
 A listener or a handler at a window is kept by *that* window, whoever put it
 there. Kept by the one that called, it would outlive the frame's window and hear
 the frame's next document, which may be another site's.
@@ -137,6 +142,22 @@ Three operations in `crates/js/src/quickjs.rs`, none elsewhere:
 An embedder's handle to a value (`JsObject`) holds its runtime, so one that is
 forgotten costs memory and not the process.
 
+### D9 — What script a failing call may run
+
+`Error.prepareStackTrace` is the page's, and the engine calls it whenever an error
+object is made. A member that fails has often the DOM borrowed at that moment, and
+the hook may use the DOM: the page's thread panicked. So a member that throws a
+`DOMException` returns only its name and message (`JsThrow::Host` in `crates/js`),
+and the object is made when the member has returned and holds nothing. Who hands
+such an exception on as a value, a promise's rejection for example, asks for it
+with `JsThrow::made` first.
+
+The engine's setter of `Error.stackTraceLimit` does not free the value it
+replaces. An object lost that way is still there when the runtime is freed, and
+the engine ends the process over it. Before windows shared a runtime it took the
+end of the page, now a navigation is enough. Every realm therefore starts by
+putting an accessor in front of the engine's, which passes on numbers only.
+
 ## Costs
 
 Release builds on one machine, against the commit before (`26c5cca`):
@@ -164,6 +185,12 @@ has changed; it used to be done after each call.
 - `contentWindow.eval("window") === contentWindow` is `false`. The left side is
   the global object itself, which stays with the old document when the frame
   moves on. The two are the same to every built-in that takes a window.
+- `Object.defineProperty(contentWindow, name, { configurable: false, … })` is
+  refused, with a `TypeError`, and defines nothing. A proxy may not say that it
+  made a property that cannot be removed when its target has none, and the target
+  cannot have it, because the window behind it changes. Without `configurable` the
+  window gets a fixed property, as it should, and only the descriptor read through
+  the proxy says that it is configurable.
 - `this` in a listener that a page put on a frame's window is that global object
   too. In a sloppy function called as `contentWindow.f()` it is the other way
   round: the proxy, where a browser has the two as one.

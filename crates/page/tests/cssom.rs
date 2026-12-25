@@ -839,3 +839,59 @@ fn background_clip_text_is_supported_under_both_names() {
         "currentcolor by default"
     );
 }
+
+/// `document.open()` keeps the window and replaces the tree, so script goes on
+/// holding sheets, rules and declarations of the document that was.
+#[test]
+fn what_was_kept_of_the_cssom_survives_a_reopened_document() {
+    let page = load_html_page(
+        "<!DOCTYPE html><head><style>p { color: rgb(1, 0, 0) }</style></head><body><p>x</p></body>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    page.eval(
+        "var made = new CSSStyleSheet(); made.replaceSync('p { color: rgb(2, 0, 0) }');\
+         var rule = made.cssRules[0], owned = document.styleSheets[0], theirs = owned.cssRules[0];\
+         var p = document.querySelector('p'); p.style.color = 'red'; var inline = p.style;\
+         document.open(); document.write('<p>y</p>'); document.close();",
+    )
+    .unwrap();
+    page.settle(std::time::Duration::from_millis(200));
+    let read = |source: &str| {
+        page.eval_to_string(&format!(
+            "(() => {{ try {{ return String({source}); }} catch (e) {{ return e.name; }} }})()"
+        ))
+        .unwrap()
+    };
+    assert_eq!(read("document.querySelector('p').textContent"), "y");
+    for (source, expected) in [
+        ("made.cssRules.length", "1"),
+        ("rule.cssText", "p { color: rgb(2, 0, 0); }"),
+        ("(rule.selectorText = 'b', rule.selectorText)", "b"),
+        (
+            "(rule.style.color = 'blue', rule.style.cssText)",
+            "color: blue;",
+        ),
+        ("made.insertRule('i {}', 0)", "0"),
+        ("made.deleteRule(0)", "undefined"),
+        ("made.replaceSync('p { color: rgb(3, 0, 0) }')", "undefined"),
+        // The window is the same, so the sheet is still for its document.
+        (
+            "(document.adoptedStyleSheets = [made],\
+              getComputedStyle(document.querySelector('p')).color)",
+            "rgb(3, 0, 0)",
+        ),
+        // These are of elements that are gone.
+        ("owned.cssRules.length", "0"),
+        ("theirs.cssText", "p { color: rgb(1, 0, 0); }"),
+        ("(theirs.style.color = 'blue', theirs.style.color)", "blue"),
+        ("(theirs.selectorText = 'b', theirs.selectorText)", "b"),
+        ("inline.color", ""),
+        (
+            "getComputedStyle(document.querySelector('p')).color",
+            "rgb(3, 0, 0)",
+        ),
+    ] {
+        assert_eq!(read(source), expected, "{source}");
+    }
+}

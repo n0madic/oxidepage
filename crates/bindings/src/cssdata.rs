@@ -73,6 +73,9 @@ pub(crate) enum SheetData {
 /// rule declaration block that points back to it.
 pub(crate) struct ConstructedSheet {
     pub sheet: style::stylesheets::DocumentStyleSheet,
+    /// CSSOM's constructor document, the only one that may adopt the sheet:
+    /// that of the window whose constructor made it, `None` if it was gone.
+    pub document: Option<NodeId>,
     /// A JS `WeakRef` to the sheet's wrapper, so `parentStyleSheet` answers
     /// with the same object. It is weak because the wrapper holds its
     /// `cssRules` list, the list holds its rules, and a rule holding the
@@ -92,10 +95,10 @@ impl SheetData {
     }
 
     /// The constructed sheet, when this wrapper was made by `new CSSStyleSheet()`.
-    pub(crate) fn constructed_sheet(&self) -> Option<style::stylesheets::DocumentStyleSheet> {
+    pub(crate) fn constructed_sheet(&self) -> Option<&ConstructedSheet> {
         match self {
             SheetData::Node { .. } => None,
-            SheetData::Constructed { handle, .. } => Some(handle.sheet.clone()),
+            SheetData::Constructed { handle, .. } => Some(handle),
         }
     }
 

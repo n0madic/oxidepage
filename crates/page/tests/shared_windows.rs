@@ -597,3 +597,153 @@ fn frames_that_come_and_go_leave_nothing() {
         "{before} bytes became {after}"
     );
 }
+
+/// A `<style>` is of the document it is in, whichever window made the element.
+#[test]
+fn a_style_element_has_its_sheet_in_whatever_document_it_is() {
+    let page = page_around("");
+    page.eval(
+        "window.color = (d) => d.defaultView.getComputedStyle(d.querySelector('p')).color;\
+         document.body.append(document.createElement('p'));\
+         window.probe = (maker, home) => {\
+           const s = maker.createElement('style');\
+           home.head.append(s);\
+           const out = [s.sheet !== null, s.sheet === home.styleSheets[home.styleSheets.length - 1]];\
+           const sheet = s.sheet;\
+           const rule = (n) => sheet.insertRule(`p { color: rgb(${n}, 0, 0) }`, 0);\
+           rule(1); out.push(color(home));\
+           sheet.cssRules[0].style.color = 'rgb(2, 0, 0)'; out.push(color(home));\
+           sheet.cssRules[0].style.cssText = 'color: rgb(3, 0, 0)'; out.push(color(home));\
+           sheet.cssRules[0].selectorText = 'b'; out.push(color(home));\
+           sheet.cssRules[0].selectorText = 'p'; out.push(color(home));\
+           sheet.disabled = true; out.push(color(home));\
+           sheet.disabled = false; out.push(color(home));\
+           sheet.deleteRule(0); out.push(color(home), sheet.cssRules.length);\
+           out.push(sheet.ownerNode === s);\
+           s.remove(); out.push(s.sheet);\
+           return out.join('|').replaceAll('rgb', '').replaceAll(', 0, 0', '');\
+         };",
+    )
+    .unwrap();
+    let expected = "true|true|(1)|(2)|(3)|(0)|(3)|(0)|(3)|(0)|0|true|";
+    for (maker, home) in [
+        ("document", "document"),
+        ("document", "inner()"),
+        ("inner()", "document"),
+        ("inner()", "inner()"),
+    ] {
+        assert_eq!(
+            text(&page, &format!("probe({maker}, {home})")),
+            expected,
+            "made by {maker}, put in {home}"
+        );
+    }
+}
+
+/// A constructed sheet is for the document of the window it was made in, and
+/// no other may adopt it (CSSOM).
+#[test]
+fn a_constructed_sheet_is_adopted_only_in_its_own_document() {
+    let page = page_around("");
+    page.eval(
+        "window.w = f.contentWindow;\
+         window.color = (el) => el.ownerDocument.defaultView.getComputedStyle(el).color;\
+         window.host = (maker, home) => {\
+           const el = maker.createElement('div'); home.body.append(el);\
+           el.attachShadow({ mode: 'open' }).innerHTML = '<p>x</p>'; return el.shadowRoot;\
+         };\
+         window.probe = (scope, p, sheet) => {\
+           try { scope.adoptedStyleSheets = [sheet]; } catch (e) { return e.name; }\
+           sheet.replaceSync('p { color: rgb(1, 0, 0) }'); const out = [color(p)];\
+           sheet.cssRules[0].style.color = 'rgb(2, 0, 0)'; out.push(color(p));\
+           sheet.insertRule('p { color: rgb(3, 0, 0) }', 1); out.push(color(p));\
+           sheet.disabled = true; out.push(color(p));\
+           scope.adoptedStyleSheets = []; out.push(color(p));\
+           return out.join('|').replaceAll('rgb', '').replaceAll(', 0, 0', '');\
+         };\
+         document.body.append(document.createElement('p'));",
+    )
+    .unwrap();
+    let works = "(1)|(2)|(3)|(0)|(0)";
+    for (scope, own, other) in [
+        ("document", "new CSSStyleSheet", "new w.CSSStyleSheet"),
+        ("inner()", "new w.CSSStyleSheet", "new CSSStyleSheet"),
+        (
+            "host(document, document)",
+            "new CSSStyleSheet",
+            "new w.CSSStyleSheet",
+        ),
+        (
+            "host(inner(), inner())",
+            "new w.CSSStyleSheet",
+            "new CSSStyleSheet",
+        ),
+        (
+            "host(document, inner())",
+            "new w.CSSStyleSheet",
+            "new CSSStyleSheet",
+        ),
+        (
+            "host(inner(), document)",
+            "new CSSStyleSheet",
+            "new w.CSSStyleSheet",
+        ),
+    ] {
+        let probe = |sheet: &str| {
+            text(
+                &page,
+                &format!(
+                    "(() => {{ const s = {scope}; return probe(s, s.querySelector('p'), {sheet}()); }})()"
+                ),
+            )
+        };
+        assert_eq!(probe(own), works, "{scope} and a sheet of its document");
+        assert_eq!(
+            probe(other),
+            "NotAllowedError",
+            "{scope} and a sheet of another"
+        );
+    }
+    // The list is an observable array, and is checked at every change.
+    assert_eq!(
+        text(
+            &page,
+            "(() => { try { inner().adoptedStyleSheets.push(new CSSStyleSheet()); }\
+             catch (e) { return e.name; } })()"
+        ),
+        "NotAllowedError"
+    );
+}
+
+/// A relative address in a style sheet is of the document the sheet is for, and
+/// not of the page that the frame is in.
+#[test]
+fn a_frames_sheet_resolves_addresses_against_the_frame() {
+    let base = serve(|path| {
+        Reply::Html(match path {
+            "/page" => "<!doctype html><body><p>x</p><iframe id=f src=/deep/frame></iframe>\
+                        <script>window.inner = () => f.contentDocument;</script>"
+                .to_owned(),
+            _ => "<!doctype html><body><p>y</p>".to_owned(),
+        })
+    });
+    let page = page_of("");
+    page.navigate(&format!("{base}/page"), WaitUntil::Load)
+        .unwrap();
+    let image = |make: &str, home: &str| {
+        text(
+            &page,
+            &format!(
+                "(() => {{ const s = new {make}CSSStyleSheet(), d = {home};\
+                 s.replaceSync('p {{ background-image: url(a.png) }}');\
+                 d.adoptedStyleSheets = [s];\
+                 return d.defaultView.getComputedStyle(d.querySelector('p')).backgroundImage; }})()"
+            ),
+        )
+    };
+    assert_eq!(image("", "document"), format!("url(\"{base}/a.png\")"));
+    assert_eq!(
+        image("f.contentWindow.", "inner()"),
+        format!("url(\"{base}/deep/a.png\")")
+    );
+}

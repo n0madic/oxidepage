@@ -7,13 +7,17 @@ use oxidepage_js::{JsThrow, JsValue};
 use crate::cx::BindCx;
 use crate::state::ReadyState;
 
-pub(crate) fn status(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
-    Ok(if cx.state.frame.fonts_loading.get() {
-        "loading"
-    } else {
-        "loaded"
-    }
-    .to_owned())
+pub(crate) fn status(cx: &BindCx<'_>, _this: JsValue) -> Result<String, JsThrow> {
+    let loading = !cx.window_is_gone() && cx.state.frame.fonts_loading.get();
+    Ok(if loading { "loading" } else { "loaded" }.to_owned())
+}
+
+/// Whether nothing this document started is still to come. A window that is
+/// gone waits for nothing, whatever the one that answers for it is loading.
+fn settled(cx: &BindCx<'_>) -> bool {
+    let frame = &cx.state.frame;
+    cx.window_is_gone()
+        || (!frame.fonts_loading.get() && frame.ready_state() != ReadyState::Loading)
 }
 
 /// `ready`: a promise that resolves with the `FontFaceSet` once every
@@ -30,17 +34,9 @@ pub(crate) fn status(cx: &BindCx<'_>, _this: u64) -> Result<String, JsThrow> {
 /// resolving on `fonts_loading` alone could fire before that load even
 /// starts. `Page::settle_font_ready` (the resolution side, in the page
 /// crate) applies the same two-part condition.
-pub(crate) fn ready(cx: &BindCx<'_>, _this: u64) -> Result<JsValue, JsThrow> {
-    let value = cx
-        .state
-        .font_face_set_js
-        .borrow()
-        .clone()
-        .expect("ready() is reachable only through the cached document.fonts wrapper");
-    let settled =
-        !cx.state.frame.fonts_loading.get() && cx.state.frame.ready_state() != ReadyState::Loading;
-    if settled {
-        return cx.resolved_promise(value);
+pub(crate) fn ready(cx: &BindCx<'_>, this: JsValue) -> Result<JsValue, JsThrow> {
+    if settled(cx) {
+        return cx.resolved_promise(this);
     }
     let (promise, resolve, _reject) = cx.make_promise()?;
     cx.state.font_ready_resolvers.borrow_mut().push(resolve);
@@ -58,7 +54,7 @@ pub(crate) fn ready(cx: &BindCx<'_>, _this: u64) -> Result<JsValue, JsThrow> {
 /// to scope the wait, which conservatively resolves no earlier than needed.
 pub(crate) fn load(
     cx: &BindCx<'_>,
-    _this: u64,
+    _this: JsValue,
     _font: String,
     _text: String,
 ) -> Result<JsValue, JsThrow> {
@@ -66,9 +62,7 @@ pub(crate) fn load(
         .scope
         .eval("[]", "oxidepage:font-load")
         .map_err(JsThrow::from)?;
-    let settled =
-        !cx.state.frame.fonts_loading.get() && cx.state.frame.ready_state() != ReadyState::Loading;
-    if settled {
+    if settled(cx) {
         return cx.resolved_promise(empty);
     }
     let (promise, resolve, _reject) = cx.make_promise()?;

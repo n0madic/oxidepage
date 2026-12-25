@@ -87,6 +87,7 @@ use state::{AbortSignalData, HostData, JsRefs, TAG_NODE, TAG_SLAB};
 fn engine_error(throw: JsThrow) -> JsError {
     match throw {
         JsThrow::Type(m) | JsThrow::Range(m) => JsError::Engine(m),
+        JsThrow::Host { name, message, .. } => JsError::Engine(format!("{name}: {message}")),
         JsThrow::Value(_) => JsError::Engine("exception during bindings install".into()),
         JsThrow::Interrupt => JsError::Engine("interrupted during bindings install".into()),
     }
@@ -1611,11 +1612,7 @@ fn install_fetch(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
         // goes wrong on the way, an argument that does not convert included,
         // into a rejection.
         start_fetch(cx, call).or_else(|thrown| {
-            let reason = match thrown {
-                JsThrow::Value(value) => value,
-                JsThrow::Type(message) | JsThrow::Range(message) => cx.type_error_value(&message),
-                JsThrow::Interrupt => return Err(thrown),
-            };
+            let reason = cx.thrown_value(thrown)?;
             cx.rejected_promise(reason)
         })
     })
@@ -3367,11 +3364,10 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
                         }
                         // Building the Response failed: reject rather than leave the
                         // promise pending forever.
-                        Err(e) => {
-                            let msg = format!("{e:?}");
-                            let err =
-                                cx.type_error_value(&format!("Failed to build response: {msg}"));
-                            let _ = cx.scope.call(&reject, &JsValue::Undefined, &[err]);
+                        Err(thrown) => {
+                            if let Ok(reason) = cx.thrown_value(thrown) {
+                                let _ = cx.scope.call(&reject, &JsValue::Undefined, &[reason]);
+                            }
                         }
                     }
                 }

@@ -39,12 +39,12 @@ fn attach_shadow_links_host_and_fragment() {
 }
 
 #[test]
-fn attach_shadow_twice_is_invalid_state() {
+fn attach_shadow_twice_is_not_supported() {
     let mut tree = parse("<div></div>");
     let div = find_element(&tree, "div");
     tree.attach_shadow(div, ShadowMode::Open).unwrap();
     let err = tree.attach_shadow(div, ShadowMode::Open).unwrap_err();
-    assert_eq!(err.kind, DomExceptionKind::InvalidStateError);
+    assert_eq!(err.kind, DomExceptionKind::NotSupportedError);
 }
 
 #[test]

@@ -367,21 +367,22 @@ impl DomTree {
     /// Creates a tree containing only a document node.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_generation_base(FIRST_GENERATION)
+        Self::build(FIRST_GENERATION, SharedRwLock::new())
     }
 
-    /// The generation base a tree replacing this one must be built with, so
-    /// that ids of this document cannot alias nodes of the next one. See
-    /// [`Arena::with_generation_base`].
+    /// An empty tree to replace this one with when its document is replaced.
+    ///
+    /// Script may go on holding things of the old document, and must not reach
+    /// the new one through them. Every node of the new tree is allocated above
+    /// the generations of this one, so an old id finds nothing (see
+    /// [`Arena::with_generation_base`]). The style lock is the same one, because
+    /// stylo panics when it is given a rule or a declaration block of another.
     #[must_use]
-    pub fn next_generation_base(&self) -> NonZeroU32 {
-        self.arena.next_generation_base()
+    pub fn successor(&self) -> Self {
+        Self::build(self.arena.next_generation_base(), self.style_lock.clone())
     }
 
-    /// Creates a tree whose nodes are allocated above `base`, used to build the
-    /// successor document at navigation.
-    #[must_use]
-    pub fn with_generation_base(base: NonZeroU32) -> Self {
+    fn build(base: NonZeroU32, style_lock: SharedRwLock) -> Self {
         init_stylo_prefs();
         let mut arena = Arena::with_generation_base(base);
         let mut doc = Node::new(NodeData::Document(DocumentData::default()));
@@ -395,7 +396,7 @@ impl DomTree {
             listeners: ListenerRegistry::default(),
             observers: MutationObserverRegistry::default(),
             pins: HashMap::new(),
-            style_lock: SharedRwLock::new(),
+            style_lock,
             snapshots: SnapshotMap::new(),
             style_updates: Vec::new(),
             image_updates: Vec::new(),
@@ -1312,11 +1313,11 @@ impl DomTree {
 
     // === Node documents (spec "node document" / `ownerDocument`) ===
 
-    /// Spec `ownerDocument`: the node's node document, or `None` iff `id` *is*
-    /// a Document.
+    /// Spec `ownerDocument`: the Document the node is in, inside a shadow tree
+    /// or not, and `None` for a Document itself.
     #[must_use]
     pub fn owner_document(&self, id: NodeId) -> Option<NodeId> {
-        self.node(id).owner
+        self.containing_document(id).filter(|&doc| doc != id)
     }
 
     /// The node document of `id` — `id` itself when it is a Document. This is
@@ -1700,8 +1701,7 @@ impl DomTree {
 
     /// Spec `attachShadow`: creates and links a shadow root fragment to
     /// `host`. Validates that `host` is an HTML element whose name may host a
-    /// shadow root (`NotSupportedError`) and does not already have one
-    /// (`InvalidStateError`).
+    /// shadow root and that it does not already have one (`NotSupportedError`).
     pub fn attach_shadow(
         &mut self,
         host: NodeId,
@@ -1722,7 +1722,7 @@ impl DomTree {
             }
             if el.shadow_root.is_some() {
                 return Err(DomException::new(
-                    DomExceptionKind::InvalidStateError,
+                    DomExceptionKind::NotSupportedError,
                     "element already hosts a shadow root",
                 ));
             }
@@ -2394,6 +2394,18 @@ impl DomTree {
         }
     }
 
+    /// The spec's `replaceChildren(node)`: replaces every child of `parent` with
+    /// `node`, or changes nothing if `node` cannot be there. Returns the removed
+    /// children.
+    pub fn replace_children(
+        &mut self,
+        parent: NodeId,
+        node: NodeId,
+    ) -> Result<Vec<NodeId>, DomException> {
+        self.ensure_pre_insert_validity(node, parent, None)?;
+        Ok(self.replace_all(parent, Some(node)))
+    }
+
     /// Spec "replace all with node within parent": removes every child of
     /// `parent` and inserts `node` (if any), queueing **exactly one** childList
     /// record naming all the removals and the addition together.
@@ -2402,6 +2414,9 @@ impl DomTree {
     /// set, which is the whole point: doing this as `remove()`-per-child plus
     /// `append_child` queues N+1 records, and `textContent =` is specified to
     /// produce one. Returns the removed children so the caller can free them.
+    ///
+    /// Nothing is checked: [`Self::replace_children`] is the one for a node that
+    /// script chose.
     pub fn replace_all(&mut self, parent: NodeId, node: Option<NodeId>) -> Vec<NodeId> {
         let removed: Vec<NodeId> = self.children(parent).collect();
         // Named before the insertion empties a fragment: the record lists what

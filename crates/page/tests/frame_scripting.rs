@@ -1306,3 +1306,22 @@ fn a_kept_location_does_not_follow_a_frame_to_another_origin() {
         "SecurityError,SecurityError,SecurityError"
     );
 }
+
+/// A `javascript:` link is script of the document it is in.
+#[test]
+fn a_javascript_link_runs_only_where_scripts_may() {
+    for (tokens, ran) in [
+        ("allow-same-origin", ""),
+        ("allow-same-origin allow-scripts", "1"),
+    ] {
+        let page = page(&format!(
+            "<!DOCTYPE html><body><script>window.log = [];</script>\
+             <iframe id=f sandbox='{tokens}' \
+              srcdoc='<a href=\"javascript:top.log.push(1)\">x</a>'></iframe></body>"
+        ));
+        page.eval("document.getElementById('f').contentDocument.querySelector('a').click()")
+            .unwrap();
+        page.settle(Duration::from_millis(300));
+        assert_eq!(s(&page, "log.join()"), ran, "sandbox='{tokens}'");
+    }
+}

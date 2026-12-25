@@ -1314,8 +1314,6 @@ css/cssom/CSSStyleSheet-constructable-replace-thenable.html	__harness__	OK
 css/cssom/CSSStyleSheet-constructable.html	Adopting a shadow host will empty adoptedStyleSheets if adopting to a different document	FAIL
 css/cssom/CSSStyleSheet-constructable.html	Adopting a shadow host's ancestor will empty adoptedStyleSheets if adopting to a different document	FAIL
 css/cssom/CSSStyleSheet-constructable.html	CSSStyleSheet.replace produces Promise<CSSStyleSheet>	FAIL
-css/cssom/CSSStyleSheet-constructable.html	Stylesheet constructed on iframe cannot be used in the main Document	FAIL
-css/cssom/CSSStyleSheet-constructable.html	Stylesheets constructed on the main Document cannot be used in iframes	FAIL
 css/cssom/CSSStyleSheet-constructable.html	__harness__	OK
 css/cssom/CSSStyleSheet-constructable.html	new CSSStyleSheet produces empty CSSStyleSheet	FAIL
 css/cssom/CSSStyleSheet-modify-after-removal.html	__harness__	OK
@@ -4438,21 +4436,12 @@ dom/nodes/ParentNode-querySelectorAll-removed-elements.html	__harness__	OK
 dom/nodes/ParentNode-querySelectors-exclusive.html	__harness__	OK
 dom/nodes/ParentNode-querySelectors-namespaces.html	__harness__	OK
 dom/nodes/ParentNode-querySelectors-space-and-dash-attribute-value.html	__harness__	OK
-dom/nodes/ParentNode-replaceChildren.html	DocumentFragment.replaceChildren() should move nodes in the right order	FAIL
-dom/nodes/ParentNode-replaceChildren.html	Element.replaceChildren() should move nodes in the right order	FAIL
-dom/nodes/ParentNode-replaceChildren.html	If node is a DocumentFragment with an element and parent is a document with another element, then throw a HierarchyRequestError DOMException.	FAIL
-dom/nodes/ParentNode-replaceChildren.html	If node is a doctype and parent is a document with an element, then throw a HierarchyRequestError DOMException.	FAIL
-dom/nodes/ParentNode-replaceChildren.html	If node is a doctype and parent is a document with another doctype, then throw a HierarchyRequestError DOMException.	FAIL
-dom/nodes/ParentNode-replaceChildren.html	If node is an Element and parent is a document with another element, then throw a HierarchyRequestError DOMException.	FAIL
-dom/nodes/ParentNode-replaceChildren.html	There should be MutationRecords for the nodes removed from another parent node.	TIMEOUT
-dom/nodes/ParentNode-replaceChildren.html	There should be a MutationRecord for the node removed from another parent node.	TIMEOUT
-dom/nodes/ParentNode-replaceChildren.html	__harness__	TIMEOUT
+dom/nodes/ParentNode-replaceChildren.html	__harness__	OK
 dom/nodes/Text-constructor.html	__harness__	OK
 dom/nodes/Text-splitText.html	__harness__	OK
 dom/nodes/Text-wholeText.html	__harness__	OK
 dom/nodes/adoption.window.js	__harness__	OK
 dom/nodes/adoption.window.js	appendChild() and DocumentFragment with host	FAIL
-dom/nodes/adoption.window.js	appendChild() and ShadowRoot	FAIL
 dom/nodes/append-on-Document.html	Document.append() with only one element as an argument, on a Document having no child.	FAIL
 dom/nodes/append-on-Document.html	Document.append() with only one element as an argument, on a Document having one child.	FAIL
 dom/nodes/append-on-Document.html	Document.append() with text as an argument, on a Document having no child.	FAIL

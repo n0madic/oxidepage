@@ -67,7 +67,8 @@ pub(crate) fn set_disabled(
     value: bool,
 ) -> Result<(), JsThrow> {
     if let Some(sheet) = resolve_sheet(cx, &this) {
-        let mut style = cx.state.style.borrow_mut();
+        let frame = cx.frame_of_sheet(&this.sheet_ref());
+        let mut style = frame.style.borrow_mut();
         style.set_sheet_disabled(&sheet, value);
         // A constructed sheet may be adopted by shadow roots, whose scopes
         // `set_sheet_disabled` does not dirty.

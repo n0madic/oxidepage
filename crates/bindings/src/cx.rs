@@ -54,6 +54,16 @@ pub fn world_state(scope: &dyn JsScope) -> Result<Rc<WorldState>, JsThrow> {
         .ok_or_else(|| JsThrow::Type("no page state installed in this realm".into()))
 }
 
+/// Makes the object of a [`BindCx::dom_throw`].
+fn make_dom_exception(scope: &dyn JsScope, name: &str, message: &str) -> JsThrow {
+    let made = world_state(scope)
+        .and_then(|state| BindCx { scope, state }.make_dom_exception_value(name, message));
+    match made {
+        Ok(value) => JsThrow::Value(value),
+        Err(_) => JsThrow::Type(format!("{name}: {message}")),
+    }
+}
+
 /// Wraps a plain glue function into an engine `HostFn`. The closure captures
 /// nothing stateful: the page state is recovered from the scope at call time.
 pub(crate) fn native(f: NativeFn) -> HostFn {
@@ -670,20 +680,14 @@ impl BindCx<'_> {
     }
 
     /// Builds a `DOMException` throw by spec name.
+    ///
+    /// The object itself is made when the member has returned, so this may be
+    /// called with the DOM or anything else borrowed.
     pub fn dom_throw(&self, kind: DomExceptionKind, message: &str) -> JsThrow {
-        let make = match self.with_js(|js| js.make_dom_exception.clone()) {
-            Ok(make) => make,
-            Err(_) => return JsThrow::Type(format!("{}: {message}", kind.name())),
-        };
-        match self.call_helper(
-            &make,
-            &[
-                JsValue::String(kind.name().to_owned()),
-                JsValue::String(message.to_owned()),
-            ],
-        ) {
-            Ok(value) => JsThrow::Value(value),
-            Err(_) => JsThrow::Type(format!("{}: {message}", kind.name())),
+        JsThrow::Host {
+            name: kind.name(),
+            message: message.to_owned(),
+            make: make_dom_exception,
         }
     }
 
@@ -1361,12 +1365,13 @@ impl BindCx<'_> {
         self.new_slab_object("PerformanceTiming", HostData::PerformanceTiming)
     }
 
-    pub(crate) fn this_font_face_set(&self, value: &JsValue) -> Result<u64, JsThrow> {
+    /// The `FontFaceSet` itself, which is what its promise resolves with.
+    pub(crate) fn this_font_face_set(&self, value: &JsValue) -> Result<JsValue, JsThrow> {
         let Some((TAG_SLAB, key)) = self.payload(value) else {
             return Err(JsThrow::Type("receiver is not a FontFaceSet".into()));
         };
         match self.state.group.slab.borrow().get(key) {
-            Some(HostData::FontFaceSet) => Ok(key),
+            Some(HostData::FontFaceSet) => Ok(value.clone()),
             _ => Err(JsThrow::Type("receiver is not a FontFaceSet".into())),
         }
     }
@@ -1933,7 +1938,23 @@ impl BindCx<'_> {
         &self,
         owner: NodeId,
     ) -> Option<style::stylesheets::DocumentStyleSheet> {
-        self.state.style.borrow().sheet_for_node(owner).cloned()
+        let frame = self.frame_for(owner);
+        frame.style.borrow().sheet_for_node(owner).cloned()
+    }
+
+    /// The browsing context whose cascade `sheet` takes part in, or may. It is
+    /// that one's engine which has to hear of a change, whoever makes it.
+    pub(crate) fn frame_of_sheet(
+        &self,
+        sheet: &crate::cssdata::SheetRef,
+    ) -> Rc<crate::state::FrameShared> {
+        match sheet {
+            crate::cssdata::SheetRef::Node(owner) => self.frame_for(*owner),
+            crate::cssdata::SheetRef::Constructed(handle) => handle
+                .document
+                .and_then(|document| self.state.frame.global.frame_of_document(document))
+                .unwrap_or_else(|| Rc::clone(&self.state.frame)),
+        }
     }
 
     /// A clone of the document's shared style lock (for CSSOM reads/writes of
@@ -1942,9 +1963,11 @@ impl BindCx<'_> {
         self.state.style.borrow().lock().clone()
     }
 
-    /// The document URL as stylo URL data (for parsing CSSOM values/selectors).
+    /// The URL of this window's document as stylo URL data (for parsing CSSOM
+    /// values/selectors).
     pub(crate) fn doc_url(&self) -> style::stylesheets::UrlExtraData {
-        self.state.dom.borrow().url_extra_data().clone()
+        let dom = self.state.dom.borrow();
+        dom.url_extra_data_of(self.state.frame.document()).clone()
     }
 
     /// Creates a `CSSStyleSheet` host object (identity is managed by the caller
@@ -2371,6 +2394,18 @@ impl BindCx<'_> {
             .new_array_buffer(bytes)
             .map(JsValue::Object)
             .map_err(JsThrow::from)
+    }
+
+    /// What a promise is rejected with when `thrown` was the outcome. An
+    /// interrupt is no exception, and goes on ending the script.
+    pub(crate) fn thrown_value(&self, thrown: JsThrow) -> Result<JsValue, JsThrow> {
+        match thrown.made(self.scope) {
+            JsThrow::Value(value) => Ok(value),
+            JsThrow::Type(message) | JsThrow::Range(message) | JsThrow::Host { message, .. } => {
+                Ok(self.type_error_value(&message))
+            }
+            JsThrow::Interrupt => Err(JsThrow::Interrupt),
+        }
     }
 
     /// Builds a `TypeError` value (for rejecting a `fetch()` promise).

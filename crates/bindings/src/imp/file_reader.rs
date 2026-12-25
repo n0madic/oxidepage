@@ -130,13 +130,11 @@ fn fail_read(cx: &BindCx<'_>, this: &Reader, size: f64) {
     *this.result.borrow_mut() = JsValue::Null;
     // The exception as a *value*, not a throw: `reader.error` is a property a
     // handler reads, and nothing here is throwing.
-    *this.error.borrow_mut() = match cx.dom_throw(
-        DomExceptionKind::NotReadableError,
+    let error = cx.make_dom_exception_value(
+        DomExceptionKind::NotReadableError.name(),
         "the blob could not be read",
-    ) {
-        JsThrow::Value(value) => value,
-        _ => JsValue::Null,
-    };
+    );
+    *this.error.borrow_mut() = error.unwrap_or(JsValue::Null);
     fire(cx, this, "error", 0.0, size);
     fire(cx, this, "loadend", 0.0, size);
 }

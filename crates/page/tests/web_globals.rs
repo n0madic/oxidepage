@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use oxidepage_js::JsValue;
 use oxidepage_page::{Page, PageOptions, load_html_page};
 
 fn page(html: &str) -> Page {
@@ -246,4 +247,96 @@ fn a_reported_error_goes_to_the_window_first() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].message, "text");
     assert_eq!(attempt(&page, "reportError()"), "TypeError");
+}
+
+/// `Error.prepareStackTrace` runs whenever an exception is made, those of the
+/// engine included, and may use the engine as any script does.
+#[test]
+fn a_stack_hook_may_use_the_dom_while_a_call_fails() {
+    let page = load_html_page(
+        "<!DOCTYPE html><body><p id=p>text</p><div id=host></div></body>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    page.eval(
+        "host.attachShadow({ mode: 'open' });\
+         var hooked = 0;\
+         Error.prepareStackTrace = () => {\
+           hooked += 1;\
+           document.title = document.body.appendChild(document.createElement('i')).localName;\
+           new URL('http://a.example/');\
+           p.getBoundingClientRect(); getComputedStyle(p).color;\
+           return 'made';\
+         };\
+         var root = document.documentElement, body = document.body;",
+    )
+    .unwrap();
+    let calls = [
+        ("body.appendChild(root)", "HierarchyRequestError"),
+        ("body.insertBefore(root, p)", "HierarchyRequestError"),
+        ("body.insertBefore(new Text(''), root)", "NotFoundError"),
+        ("body.removeChild(root)", "NotFoundError"),
+        ("body.replaceChild(root, p)", "HierarchyRequestError"),
+        ("body.append(root)", "HierarchyRequestError"),
+        ("body.prepend(root)", "HierarchyRequestError"),
+        ("body.replaceChildren(root)", "HierarchyRequestError"),
+        ("p.before(root)", "HierarchyRequestError"),
+        ("p.after(root)", "HierarchyRequestError"),
+        ("p.replaceWith(root)", "HierarchyRequestError"),
+        ("root.attachShadow({ mode: 'open' })", "NotSupportedError"),
+        ("host.attachShadow({ mode: 'open' })", "NotSupportedError"),
+        ("AbortSignal.abort().throwIfAborted()", "AbortError"),
+        ("p.insertAdjacentText('bad', 'x')", "SyntaxError"),
+        ("p.insertAdjacentHTML('bad', 'x')", "SyntaxError"),
+        ("p.insertAdjacentElement('bad', p)", "SyntaxError"),
+        ("p.setAttribute('', 'x')", "InvalidCharacterError"),
+        ("p.toggleAttribute('a b')", "InvalidCharacterError"),
+        ("p.setAttributeNS('', 'a:b', '')", "NamespaceError"),
+        ("p.matches('!')", "SyntaxError"),
+        ("p.closest('!')", "SyntaxError"),
+        ("document.querySelector('!')", "SyntaxError"),
+        ("p.classList.add('')", "SyntaxError"),
+        ("p.classList.toggle('a b')", "InvalidCharacterError"),
+        ("p.firstChild.splitText(99)", "IndexSizeError"),
+        ("p.firstChild.deleteData(99, 1)", "IndexSizeError"),
+        ("document.createElement('1')", "InvalidCharacterError"),
+        ("document.createEvent('nosuch')", "NotSupportedError"),
+        ("document.adoptNode(document)", "NotSupportedError"),
+        ("document.importNode(document)", "NotSupportedError"),
+        (
+            "document.dispatchEvent(document.createEvent('Event'))",
+            "InvalidStateError",
+        ),
+        ("customElements.define('bad', class {})", "SyntaxError"),
+        ("new CSSStyleSheet().insertRule('!', 0)", "SyntaxError"),
+        ("new CSSStyleSheet().deleteRule(0)", "IndexSizeError"),
+        (
+            "history.pushState(1, '', 'http://b.example/')",
+            "SecurityError",
+        ),
+        ("new XMLHttpRequest().send()", "InvalidStateError"),
+        ("structuredClone(() => 1)", "DataCloneError"),
+        (
+            "getComputedStyle(p).color = 'red'",
+            "NoModificationAllowedError",
+        ),
+    ];
+    for (call, name) in calls {
+        // Not caught in script: a panic that `try` swallowed would go unseen.
+        let result = page.eval(&format!("hooked = 0; {call}"));
+        let error = result.expect_err(call);
+        assert_eq!(error.name(), Some(name), "{call}: {error}");
+        assert!(
+            matches!(page.eval("hooked > 0").unwrap(), JsValue::Bool(true)),
+            "{call} made no exception"
+        );
+    }
+    // Nothing that failed did half of its work.
+    assert_eq!(
+        s(
+            &page,
+            "[...body.children].slice(0, 2).map((el) => el.id).join()"
+        ),
+        "p,host"
+    );
 }

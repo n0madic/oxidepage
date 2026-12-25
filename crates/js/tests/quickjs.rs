@@ -1104,3 +1104,78 @@ fn a_host_panic_goes_through_a_compiled_script() {
         panic!("the panic stayed behind in the engine");
     });
 }
+
+/// The engine's own setter never frees what it replaces. An object left in a
+/// runtime that way ends the process when the runtime is freed.
+#[test]
+fn a_stack_trace_limit_may_be_anything() {
+    let runtimes = live_runtimes();
+    let realm = realm();
+    realm.with_scope(|s| {
+        let text = |source: &str| match s.eval(source, "t").unwrap() {
+            JsValue::String(v) => v,
+            other => format!("{other:?}"),
+        };
+        assert_eq!(
+            text("typeof Error.stackTraceLimit + (Error.stackTraceLimit > 0)"),
+            "numbertrue"
+        );
+        // It reads back as it was set, and only a number limits anything.
+        assert_eq!(
+            text(
+                "const frames = () => (new Error('m').stack.match(/ at /g) || []).length;\
+                 const deep = (n) => n ? deep(n - 1) : frames();\
+                 const o = { valueOf() { throw 1; } };\
+                 [4, 2, '3', o, {}, Symbol.iterator, 10n ** 40n, undefined, 3].map((limit) => {\
+                   Error.stackTraceLimit = limit;\
+                   return (Error.stackTraceLimit === limit) + ':' + deep(8);\
+                 }).join()"
+            ),
+            "true:4,true:2,true:0,true:0,true:0,true:0,true:0,true:0,true:3"
+        );
+    });
+    drop(realm);
+    assert!(live_runtimes() <= runtimes);
+}
+
+/// An exception of the host's own kind is an object, and script runs while it
+/// is made. By then the callback must have let go of everything.
+#[test]
+fn a_host_exception_is_made_after_the_callback_has_returned() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        let lock = Rc::new(std::cell::RefCell::new(0));
+        let busy = Rc::clone(&lock);
+        let fails: HostFn = Rc::new(move |_, _| {
+            let _held = busy.borrow_mut();
+            Err(JsThrow::Host {
+                name: "Refusal",
+                message: "no".into(),
+                make: |scope, name, message| {
+                    let source =
+                        format!("Object.assign(new Error('{message}'), {{ name: '{name}' }})");
+                    match scope.eval(&source, "make") {
+                        Ok(made) => JsThrow::Value(made),
+                        Err(error) => error.into(),
+                    }
+                },
+            })
+        });
+        let takes: HostFn = Rc::new(move |_, _| {
+            *lock.borrow_mut() += 1;
+            Ok(JsValue::Number(f64::from(*lock.borrow())))
+        });
+        for (name, f) in [("fails", fails), ("takes", takes)] {
+            let f = s.new_function(name, 0, f).unwrap();
+            s.set(&s.global(), name, &JsValue::Object(f)).unwrap();
+        }
+        let got = s.eval(
+            "let ran = 0;\
+             Error.prepareStackTrace = () => { ran = takes(); return 'st'; };\
+             let got; try { fails(); } catch (e) { got = e; }\
+             [got.name, got.message, ran > 0, got instanceof Error].join()",
+            "t",
+        );
+        assert!(matches!(got.unwrap(), JsValue::String(v) if v == "Refusal,no,true,true"));
+    });
+}

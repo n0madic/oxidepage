@@ -264,8 +264,9 @@ v1 limits.
   `replaceSync`, both dropping `@import`, and a `cssRules` list whose rules
   answer `parentStyleSheet` with the sheet itself). `adoptedStyleSheets`
   keeps WebIDL ObservableArray semantics: in-place `push`/`pop`/`splice`
-  work, a non-sheet is a `TypeError` and a non-constructed sheet a
-  `NotAllowedError`, and a refused write leaves the list as it was. The
+  work, a non-sheet is a `TypeError`, a non-constructed sheet or one made for
+  another document a `NotAllowedError`, and a refused write leaves the list as
+  it was. The
   sheet's `media` attribute (`MediaList`) is not implemented. Shadow-aware `getRootNode({composed})`; the
   event dispatch path is composed (crosses shadow → host for `composed`
   events, stops at the root otherwise). Shadow ids never leak into the
