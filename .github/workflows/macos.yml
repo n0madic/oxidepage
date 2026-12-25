@@ -1,0 +1,17 @@
+# Apart from ci.yml so that macOS cannot fail it. `continue-on-error` is not
+# enough: it covers a job that ran and failed, but a job GitHub found no runner
+# for ends as cancelled, and that still fails the run it belongs to. It is left
+# out here too, where all it could do is hide a real failure.
+name: CI (macOS)
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    name: Test (macos-latest)
+    uses: ./.github/workflows/test.yml
+    with:
+      os: macos-latest

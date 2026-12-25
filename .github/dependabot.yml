@@ -14,7 +14,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
 
-  # Actions are SHA-pinned in `.github/workflows/ci.yml`, which is exactly why
+  # Actions are SHA-pinned in `.github/workflows/`, which is exactly why
   # this entry is needed: a pin does not float, so nothing else would ever move
   # it. Dependabot rewrites the SHA and keeps the trailing version comment in
   # step.
