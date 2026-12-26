@@ -75,6 +75,32 @@ hop travels to the page's thread as an internal `NetEvent`, which
 `NetService::note_event` consumes, so that nothing that waits for a response can
 see it, a worker included. Resource Timing does not read the record's redirects.
 
+### D6 — A chain can outlive one fetch
+
+What a redirect decides holds for the rest of the chain: the farthest site, CORS
+tainting, the opaque origin, and what was taken off the request, its body and its
+credentials among it. All of that was kept in the loop that follows redirects.
+But a request also goes on from the middle of a chain in two other ways: when a
+driver answers an auth challenge, and when it makes a redirect up. Both started a
+new request at the new address. An auth retry after A → B → A said
+`Sec-Fetch-Site: same-origin`, which is how a server tells a request of its own
+pages from one that another site has sent. It also posted a form again that a
+redirect had turned into a `GET`, and gave back an `Authorization` that was taken
+off on the way.
+
+`RedirectChain` holds that state now and travels with the request
+(`NetRequest::chain`). The response of a redirected request brings its last hop
+along, and the retry is that request with credentials.
+
+The headers a driver sets (`Fetch.continueRequest`) replace the page's own on
+every request of the chain, because the engine does not ask again at a redirect.
+`Authorization`, `Proxy-Authorization` and `Cookie` among them now stop where the
+origin changes, like the page's own credentials: a driver that adds one header to
+`request.headers()` passes the page's `Authorization` back with it. Chrome,
+measured at a redirect to another origin, takes none of a driver's headers along
+and asks about the new URL instead. The others still go along here, or a driver
+could not set them there at all.
+
 ## Consequences
 
 - Servers that vary by `Accept` or by Fetch Metadata treat the engine as they
@@ -87,7 +113,9 @@ see it, a worker included. Resource Timing does not read the record's redirects.
   first request, as it was. Pausing at every hop means following redirects above
   the pause point, and is a change of ADR-0032 of its own.
 - `NetEvent`, `NetworkEvent` and `Redirect` are public, and an embedder that
-  matches them exhaustively has an arm to add.
+  matches them exhaustively has an arm to add. `NetRequest` has a public field
+  more; its contents are not. `FetchOutcome` has a private field and can no longer
+  be put together outside `net`.
 - `is_potentially_trustworthy` moved from `bindings` to `net`; both ask the one.
 
 ## Alternatives considered

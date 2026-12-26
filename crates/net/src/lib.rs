@@ -25,6 +25,7 @@
 
 pub mod blob;
 pub mod cache;
+pub mod chain;
 pub mod client;
 pub mod connector;
 pub mod cookies;
@@ -42,6 +43,7 @@ pub mod timing;
 
 pub use blob::{BlobCapture, BlobUrlError, BlobUrlStore};
 pub use cache::{CachePartition, HttpCache};
+pub use chain::RedirectChain;
 pub use client::HttpClient;
 pub use cookies::{CookieJar, CookieSource, CookieView, SameSiteContext};
 pub use data::DataBody;

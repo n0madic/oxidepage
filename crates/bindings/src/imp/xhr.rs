@@ -20,7 +20,7 @@ use std::rc::Rc;
 use oxidepage_base::{DomExceptionKind, NodeId};
 use oxidepage_js::{HostCall, HostFn, JsThrow, JsValue};
 use oxidepage_net::{
-    Credentials, NetRequest, RequestMode, ResourceType, charset_from_content_type,
+    Credentials, NetRequest, RedirectChain, RequestMode, ResourceType, charset_from_content_type,
     decode_with_charset, is_forbidden_request_header,
 };
 
@@ -350,6 +350,7 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
         // Script-initiated: no driver override.
         header_overrides: None,
         blob: None,
+        chain: RedirectChain::default(),
         method,
         url,
         headers,

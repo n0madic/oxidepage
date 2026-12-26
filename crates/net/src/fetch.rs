@@ -26,6 +26,7 @@ use tokio::io::AsyncReadExt;
 use url::{Origin, Url};
 
 use crate::cache::{CachePartition, HttpCache};
+use crate::chain::{LastHop, RedirectChain};
 use crate::client::HttpClient;
 use crate::cookies::{CookieJar, CookieSource, SameSiteContext, registrable_domain};
 use crate::data;
@@ -314,6 +315,9 @@ pub struct NetRequest {
     /// [`NetService`](crate::NetService) fills it in as it accepts the request;
     /// a caller sets it when that is too late.
     pub blob: Option<crate::BlobCapture>,
+    /// Where the request has been already, when this one goes on with a chain.
+    /// [`NetService`](crate::NetService) keeps it; a new request has none.
+    pub chain: RedirectChain,
 }
 
 impl Default for NetRequest {
@@ -324,6 +328,7 @@ impl Default for NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::default(),
             mode: RequestMode::default(),
@@ -348,6 +353,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::Include,
             mode: RequestMode::Navigate,
@@ -417,6 +423,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::Include,
             mode: RequestMode::NoCors,
@@ -458,6 +465,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::SameOrigin,
             mode: RequestMode::Cors,
@@ -614,6 +622,8 @@ pub fn timing_allow_origin_of(headers: &[(String, String)]) -> Option<String> {
 pub struct FetchOutcome {
     pub head: ResponseHead,
     pub body: Bytes,
+    /// The request that got this response, if it was redirected to it.
+    pub(crate) last_hop: Option<Box<LastHop>>,
 }
 
 /// The shareable half of a [`FetchEngine`]: the connection pool and the HTTP
@@ -849,7 +859,7 @@ impl FetchEngine {
 
     async fn fetch_inner(
         &self,
-        request: NetRequest,
+        mut request: NetRequest,
         mut on_redirect: impl FnMut(Redirect) + Send,
     ) -> NetResult<FetchOutcome> {
         let now = SystemTime::now();
@@ -890,7 +900,6 @@ impl FetchEngine {
         let mut method = Method::from_bytes(request.method.to_ascii_uppercase().as_bytes())
             .map_err(|_| NetError::invalid_url(format!("invalid method `{}`", request.method)))?;
         let mut body = request.body.clone().unwrap_or_default();
-        let mut redirected = false;
         let mut hops = 0u32;
         // A working copy of the script headers so a cross-origin redirect can
         // strip credential-bearing headers for the following hops.
@@ -900,26 +909,19 @@ impl FetchEngine {
         // a redirect points at is the leak `strip_cross_origin_credentials`
         // exists to prevent.
         let mut auth = request.auth.clone();
-        // Set once any redirect hop crosses origin: it taints the whole chain
-        // so the final CORS gate applies even if the last hop lands back on the
-        // initiator's origin.
-        let mut cross_origin_taint = false;
-        // Fetch §HTTP-redirect fetch: a cors-mode request that is redirected
-        // across origins continues with an opaque origin, so later hops carry
-        // `Origin: null` instead of naming the initiator.
-        let mut origin_opaque = false;
-        // The same for `Sec-Fetch-Site`, which counts every URL of the chain.
-        let mut fetch_site: Option<FetchSite> = None;
+        let mut chain = request.chain.clone();
 
         // HTTP cache (RFC 9111): only a plain same-origin GET with no body is
         // cacheable, or one that takes the whole page there from its own site.
         // From another site it is not: the answer was made without the `Strict`
-        // cookies, and a later visit that has them must not be served it. The key/policy use the original request; a redirected
-        // chain is never stored (its final URL would be lost on a hit), and
-        // neither is a response carrying `Set-Cookie` (the cache stays out of
+        // cookies, and a later visit that has them must not be served it. The
+        // key/policy use the original request; a redirected
+        // chain is neither looked up nor stored (its final URL would be lost on
+        // a hit), and neither is a response carrying `Set-Cookie` (the cache stays out of
         // cookie correctness). Correctness never depends on it — a miss just
         // re-fetches.
         let cache_parts = (!request.bypass_cache
+            && !chain.redirected
             && !self.cache_disabled.load(Ordering::Relaxed)
             && method == Method::GET
             && request.body.is_none()
@@ -948,9 +950,7 @@ impl FetchEngine {
                 )));
             }
 
-            let cross_origin = is_cross_origin(initiator, &url);
-            cross_origin_taint |= cross_origin;
-            fetch_site = fetch_site.max(initiator.map(|origin| FetchSite::of(origin, &url)));
+            let cross_origin = chain.visit(initiator, &url);
             if cross_origin {
                 match request.mode {
                     RequestMode::SameOrigin => {
@@ -975,9 +975,9 @@ impl FetchEngine {
 
             let origin = request_origin(
                 &method,
-                request.mode == RequestMode::Cors && cross_origin_taint,
+                request.mode == RequestMode::Cors && chain.cross_origin,
                 initiator,
-                origin_opaque,
+                chain.origin_opaque,
             );
             let hreq = self.build_request(
                 &request,
@@ -992,7 +992,7 @@ impl FetchEngine {
                 auth.as_ref(),
                 referrer_source.as_ref(),
                 origin.as_deref(),
-                fetch_site,
+                chain.site,
                 send_cookies,
                 same_site_context(&method, request.top_level, initiator, &url),
                 now,
@@ -1030,12 +1030,12 @@ impl FetchEngine {
                 // A cross-origin redirect must not carry the initiator's
                 // credentials onward (Fetch: strip `Authorization` /
                 // `Proxy-Authorization` when the origin changes).
-                if next.origin() != url.origin() {
+                if chain.redirect(request.mode, &url, &next) {
                     strip_cross_origin_credentials(&mut headers);
-                    auth = None;
-                    if request.mode == RequestMode::Cors {
-                        origin_opaque = true;
+                    if let Some(overrides) = &mut request.header_overrides {
+                        strip_cross_origin_credentials(overrides);
                     }
+                    auth = None;
                 }
                 downgrade_method(status, &mut method, &mut body);
                 let from = std::mem::replace(&mut url, next);
@@ -1048,7 +1048,6 @@ impl FetchEngine {
                     timestamp: crate::service::epoch_ms(),
                 });
                 hops += 1;
-                redirected = true;
                 // Drop the redirect's body and loop (per-hop SSRF re-check).
                 drop(incoming);
                 continue;
@@ -1090,7 +1089,7 @@ impl FetchEngine {
             // A redirect chain that ever crossed origin taints the whole chain,
             // so the CORS gate applies even when the final hop lands back on the
             // initiator's origin.
-            let cross_origin = cross_origin_taint;
+            let cross_origin = chain.cross_origin;
             if cross_origin && request.mode == RequestMode::Cors {
                 check_cors(&parts.headers, initiator, request.credentials)?;
             }
@@ -1107,7 +1106,7 @@ impl FetchEngine {
             // `Vary` response is skipped: the cache key omits the request
             // headers, so honoring `Vary` would risk serving the wrong variant.
             if let Some(req_parts) = &cache_parts
-                && !redirected
+                && !chain.redirected
                 && !parts.headers.contains_key(SET_COOKIE)
                 && !parts.headers.contains_key(VARY)
                 && let Some(res_parts) = decoded_response_parts(&parts)
@@ -1152,13 +1151,23 @@ impl FetchEngine {
                 final_url: url.to_string(),
                 headers: visible.headers,
                 internal,
-                redirected,
+                redirected: chain.redirected,
                 response_type,
                 timing_allow_origin: timing_allow_origin_in(&parts.headers),
             };
+            let last_hop = chain.redirected.then(|| {
+                Box::new(LastHop {
+                    method: method.to_string(),
+                    headers,
+                    header_overrides: request.header_overrides.take(),
+                    body,
+                    chain,
+                })
+            });
             return Ok(FetchOutcome {
                 head,
                 body: body_bytes,
+                last_hop,
             });
         }
     }
@@ -1203,6 +1212,7 @@ impl FetchEngine {
                 timing_allow_origin: None,
             },
             body: Bytes::from(f.bytes),
+            last_hop: None,
         })
     }
 
@@ -1481,6 +1491,7 @@ fn data_outcome(url: &Url, max_bytes: u64) -> NetResult<FetchOutcome> {
             timing_allow_origin: None,
         },
         body: Bytes::from(body.bytes),
+        last_hop: None,
     })
 }
 
@@ -1533,6 +1544,7 @@ fn blob_outcome(
             timing_allow_origin: None,
         },
         body: bytes,
+        last_hop: None,
     })
 }
 
@@ -1789,11 +1801,13 @@ fn is_cors_safelisted_request_header(name: &HeaderName, value: &HeaderValue) -> 
 
 /// Removes credential-bearing headers from the working set after a cross-origin
 /// redirect so they are never replayed to the new origin (Fetch: strip
-/// `Authorization` / `Proxy-Authorization` when the origin changes).
-fn strip_cross_origin_credentials(headers: &mut Vec<(String, String)>) {
+/// `Authorization` / `Proxy-Authorization` when the origin changes). `Cookie` is
+/// one of them only among a driver's headers, script cannot name it: the next
+/// origin then gets the cookies it has in the jar.
+pub(crate) fn strip_cross_origin_credentials(headers: &mut Vec<(String, String)>) {
     headers.retain(|(name, _)| {
         let n = name.to_ascii_lowercase();
-        n != "authorization" && n != "proxy-authorization"
+        n != "authorization" && n != "proxy-authorization" && n != "cookie"
     });
 }
 
@@ -1871,6 +1885,7 @@ fn cached_outcome(cached: crate::cache::CachedResponse, url: &Url) -> FetchOutco
             timing_allow_origin: timing_allow_origin_in(&cached.headers),
         },
         body: cached.body,
+        last_hop: None,
     }
 }
 

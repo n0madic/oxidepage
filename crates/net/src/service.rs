@@ -48,6 +48,7 @@ use crate::error::{NetError, NetResult};
 use crate::fetch::{
     FetchEngine, FetchOutcome, InternalHead, NetRequest, Redirect, RequestDefaults, ResourceType,
     ResponseHead, ResponseType, SharedFetchParts, basic_auth_header, parse_auth_challenge,
+    strip_cross_origin_credentials,
 };
 use crate::intercept::{
     AuthChallenge, AuthResponse, AuthSource, DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse,
@@ -667,7 +668,7 @@ impl NetService {
         };
         let resource_type = open.resource_type;
         match outcome {
-            Ok(FetchOutcome { head, body }) => {
+            Ok(FetchOutcome { head, body, .. }) => {
                 let content_type = header_value(head.wire_headers(), "content-type");
                 self.log
                     .borrow_mut()
@@ -940,6 +941,19 @@ impl NetService {
             request.body = None;
         }
         let from = std::mem::replace(&mut request.url, target);
+        // The part of the chain that no fetch will see.
+        if let (Ok(from), Ok(to)) = (url::Url::parse(&from), url::Url::parse(&request.url)) {
+            request
+                .chain
+                .visit(request.initiator_origin.as_ref(), &from);
+            if request.chain.redirect(request.mode, &from, &to) {
+                strip_cross_origin_credentials(&mut request.headers);
+                if let Some(overrides) = &mut request.header_overrides {
+                    strip_cross_origin_credentials(overrides);
+                }
+                request.auth = None;
+            }
+        }
         self.note_redirect(
             id,
             Redirect {
@@ -1019,7 +1033,7 @@ impl NetService {
                 })
                 .await;
             match outcome {
-                Ok(out) if !cancel.load(Ordering::Relaxed) => {
+                Ok(mut out) if !cancel.load(Ordering::Relaxed) => {
                     if let Some(mut retry) = retry
                         && let Some(challenge) = parse_auth_challenge(
                             out.head.wire_headers(),
@@ -1028,7 +1042,7 @@ impl NetService {
                         )
                     {
                         // The snapshot was taken before the redirect loop ran.
-                        retarget_to_challenger(&mut retry, &out.head.final_url);
+                        retarget_to_challenger(&mut retry, &mut out);
                         let _ = tx.send(NetEvent::AuthRequired {
                             id,
                             challenge: Box::new(challenge),
@@ -1503,7 +1517,7 @@ impl NetService {
                     // refuses the credentials re-challenges, and looping here
                     // would hold the page thread for as long as it kept saying
                     // no. The second 401 is what the page then sees.
-                    retarget_to_challenger(&mut request, &outcome.head.final_url);
+                    retarget_to_challenger(&mut request, &mut outcome);
                     apply_basic_auth(&mut request, challenge.source, &username, &password);
                     outcome = self.block_on_fetch(id, &request)?;
                 }
@@ -1550,7 +1564,7 @@ impl NetService {
 /// wait — the contract ADR-0030 D5 records as having already cost a driver
 /// twice.
 fn emit_outcome(tx: &Sender<NetEvent>, id: RequestId, outcome: FetchOutcome) {
-    let FetchOutcome { head, body } = outcome;
+    let FetchOutcome { head, body, .. } = outcome;
     let _ = tx.send(NetEvent::Headers {
         id,
         status: head.status,
@@ -1616,6 +1630,7 @@ fn fulfilled_outcome(url: &str, response: FulfilledResponse) -> FetchOutcome {
             timing_allow_origin,
         },
         body: Bytes::from(body),
+        last_hop: None,
     }
 }
 
@@ -1646,19 +1661,27 @@ fn apply_overrides(request: &mut NetRequest, overrides: &RequestOverrides) {
     }
 }
 
-/// Re-points a retry at the URL that actually issued the challenge.
+/// Turns a retry into the request that was actually challenged.
 ///
 /// `FetchEngine::fetch` follows redirects internally, so the request handed to
-/// it names the *first* hop while the 401/407 comes from `final_url`. Retrying
-/// the original URL sends the credentials to the wrong origin — and
-/// `fetch::strip_auth_on_cross_origin` then removes them at the redirect, so the
+/// it is the *first* of its chain while the 401/407 answers the last. Retrying
+/// the first sends the credentials to the wrong origin — and
+/// `fetch::strip_cross_origin_credentials` then removes them at the redirect, so the
 /// challenging server never sees them at all and the page gets the 401 back
-/// however correct the credentials were.
+/// however correct the credentials were. Retrying the first at the last one's
+/// URL is no better: it posts a form that a redirect had turned into a `GET`,
+/// brings back the credentials a redirect took off, and forgets that the chain
+/// has been to another origin (ADR-0055 D6).
 ///
 /// A no-op when nothing redirected, which is the common case.
-fn retarget_to_challenger(request: &mut NetRequest, final_url: &str) {
-    if request.url != final_url {
-        request.url = final_url.to_owned();
+fn retarget_to_challenger(request: &mut NetRequest, challenged: &mut FetchOutcome) {
+    if let Some(last) = challenged.last_hop.take() {
+        request.url.clone_from(&challenged.head.final_url);
+        request.method = last.method;
+        request.headers = last.headers;
+        request.header_overrides = last.header_overrides;
+        request.body = (!last.body.is_empty()).then_some(last.body);
+        request.chain = last.chain;
     }
 }
 

@@ -38,7 +38,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use oxidepage_js::{HostCall, JsError, JsObject, JsRealm, JsScope, JsThrow, JsValue, PropertyDef};
-use oxidepage_net::{Credentials, NetEvent, NetRequest, RequestMode, ResourceType, ResponseType};
+use oxidepage_net::{
+    Credentials, NetEvent, NetRequest, RedirectChain, RequestMode, ResourceType, ResponseType,
+};
 use oxidepage_style::Viewport;
 
 pub use clone::SerializedValue;
@@ -1690,6 +1692,7 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
         // Script-initiated: no driver override.
         header_overrides: None,
         blob: None,
+        chain: RedirectChain::default(),
         method,
         url: absolute,
         headers,

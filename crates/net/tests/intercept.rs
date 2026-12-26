@@ -12,8 +12,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use oxidepage_net::{
-    AuthResponse, FulfilledResponse, Initiator, InterceptCommand, NetEvent, NetRequest, NetService,
-    NetworkEvent, RequestOverrides, RequestPattern, ResourcePolicy, ResourceType,
+    AuthResponse, Credentials, FulfilledResponse, Initiator, InterceptCommand, NetEvent,
+    NetRequest, NetService, NetworkEvent, RequestMode, RequestOverrides, RequestPattern,
+    ResourcePolicy, ResourceType, ResponseType,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -22,6 +23,8 @@ use tokio::net::TcpListener;
 ///
 /// * `/auth` — 401 `WWW-Authenticate: Basic` until an `Authorization` header
 ///   arrives, then 200 with the credentials it saw.
+/// * `/guarded` — 407 until a `Proxy-Authorization` header arrives, then 200
+///   with the request as it reached the wire. Readable across origins.
 /// * `/echo` — 200 whose body names the method and the path.
 /// * `/to?<url>` — 302 to `<url>`.
 /// * anything else — 200 `hello`.
@@ -76,6 +79,15 @@ fn spawn_server() -> u16 {
                              WWW-Authenticate: Basic realm=\"nope\"\r\n\
                              Content-Length: 0\r\nConnection: close\r\n\r\n",
                         )
+                    } else if head.contains("/guarded") {
+                        match proxy_authorization {
+                            Some(_) => with_cors(&ok_response(&request.to_ascii_lowercase())),
+                            None => with_cors(
+                                "HTTP/1.1 407 Proxy Authentication Required\r\n\
+                                 Proxy-Authenticate: Basic realm=\"gateway\"\r\n\
+                                 Content-Length: 0\r\nConnection: close\r\n\r\n",
+                            ),
+                        }
                     } else if head.contains("/proxy-auth") {
                         // Accepts only `Proxy-Authorization`, so credentials
                         // sent in `Authorization` never get through.
@@ -130,6 +142,11 @@ fn ok_response(body: &str) -> String {
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
+}
+
+/// `response`, for any origin to read.
+fn with_cors(response: &str) -> String {
+    response.replacen("\r\n", "\r\nAccess-Control-Allow-Origin: *\r\n", 1)
 }
 
 struct Harness {
@@ -1381,4 +1398,160 @@ fn an_auth_retry_does_not_repeat_the_redirect() {
             "finished"
         ]
     );
+}
+
+/// Lets every request through and answers every challenge.
+fn answer_challenges(harness: &Harness) {
+    let control = harness.service.intercept();
+    control.enable(0, "s", Vec::new(), /* handle_auth */ true);
+    let log = Rc::clone(&harness.log);
+    harness
+        .service
+        .set_observer(Some(Rc::new(move |event, _frame| {
+            match &event {
+                NetworkEvent::Paused { id, .. } => control.send(InterceptCommand::release(*id)),
+                NetworkEvent::AuthRequired { id, .. } => control.send(InterceptCommand::Auth {
+                    id: *id,
+                    response: AuthResponse::Provide {
+                        username: String::from("alice"),
+                        password: String::from("secret"),
+                    },
+                }),
+                _ => {}
+            }
+            log.borrow_mut().push(event);
+        })));
+}
+
+/// The request with credentials is the last one of its chain over again, not
+/// the first one at another address: what the redirects took from it stays
+/// taken, and the server can tell that another origin sent it.
+#[test]
+fn an_auth_retry_goes_on_where_the_chain_was() {
+    let near = format!("http://127.0.0.1:{}", spawn_server());
+    let far = format!("http://127.0.0.1:{}", spawn_server());
+    let there_and_back = format!("{near}/to?{far}/to?{near}/guarded");
+    let harness = Harness::new();
+    answer_challenges(&harness);
+
+    // A form in a frame: posted, and sent on with a GET.
+    let form = || NetRequest {
+        method: String::from("POST"),
+        body: Some(b"the-form".to_vec()),
+        headers: vec![(
+            String::from("Authorization"),
+            String::from("Bearer-of-near"),
+        )],
+        ..NetRequest::frame_navigation(there_and_back.clone(), &Initiator::new(format!("{near}/")))
+    };
+    let blocking = harness.service.fetch_blocking(form()).expect("a response");
+    assert!(blocking.head.redirected, "{:?}", blocking.head);
+    let id = harness.service.start_resource(form());
+    harness.pump(|h| h.terminal_count() == 2);
+    for sent in [
+        String::from_utf8_lossy(&blocking.body).into_owned(),
+        harness.body_of(id),
+    ] {
+        assert!(sent.starts_with("get /guarded "), "{sent}");
+        assert!(!sent.contains("the-form"), "{sent}");
+        assert!(!sent.contains("bearer-of-near"), "{sent}");
+        assert!(sent.contains("sec-fetch-site: same-site\r"), "{sent}");
+    }
+
+    // And a script's request, which has been where its origin counts for
+    // nothing.
+    let mut script = NetRequest::subresource(there_and_back, &Initiator::new(format!("{near}/")));
+    script.mode = RequestMode::Cors;
+    script.credentials = Credentials::SameOrigin;
+    let outcome = harness.service.fetch_blocking(script).expect("a response");
+    let sent = String::from_utf8_lossy(&outcome.body);
+    assert!(sent.contains("origin: null\r"), "{sent}");
+    assert_eq!(outcome.head.response_type, ResponseType::Cors);
+}
+
+/// A redirect the driver makes up counts like one from the network.
+#[test]
+fn a_stubbed_redirect_is_part_of_the_chain() {
+    let near = format!("http://127.0.0.1:{}", spawn_server());
+    let far = format!("http://127.0.0.1:{}", spawn_server());
+    let harness = Harness::new();
+    let control = harness.service.intercept();
+    enable_all(&harness);
+    let back = format!("{near}/echo-headers");
+    harness
+        .service
+        .set_observer(Some(Rc::new(move |event, _frame| {
+            if let NetworkEvent::Paused { id, .. } = event {
+                control.send(InterceptCommand::Fulfill {
+                    id,
+                    response: Box::new(FulfilledResponse {
+                        status: 302,
+                        status_text: String::from("Found"),
+                        headers: vec![(String::from("location"), back.clone())],
+                        body: Vec::new(),
+                    }),
+                });
+            }
+        })));
+    let outcome = harness
+        .service
+        .fetch_blocking(NetRequest {
+            headers: vec![(String::from("Authorization"), String::from("Bearer-of-far"))],
+            ..NetRequest::frame_navigation(
+                format!("{far}/stub"),
+                &Initiator::new(format!("{near}/")),
+            )
+        })
+        .expect("a response");
+    let sent = String::from_utf8_lossy(&outcome.body);
+    assert!(sent.contains("sec-fetch-site: same-site"), "{sent}");
+    assert!(!sent.contains("bearer-of-far"), "{sent}");
+    assert!(outcome.head.redirected, "{:?}", outcome.head);
+}
+
+/// Headers a driver put on a request are on every request of its chain, except
+/// for the credentials: those were meant for the origin the driver saw.
+#[test]
+fn credentials_a_driver_set_stay_with_the_origin() {
+    let near = format!("http://127.0.0.1:{}", spawn_server());
+    let far = format!("http://127.0.0.1:{}", spawn_server());
+    let harness = Harness::new();
+    let control = harness.service.intercept();
+    enable_all(&harness);
+    harness
+        .service
+        .set_observer(Some(Rc::new(move |event, _frame| {
+            if let NetworkEvent::Paused { id, .. } = event {
+                let header = |name: &str, value: &str| (String::from(name), String::from(value));
+                control.send(InterceptCommand::Continue {
+                    id,
+                    overrides: Box::new(RequestOverrides {
+                        headers: Some(vec![
+                            header("Authorization", "bearer-of-near"),
+                            header("Cookie", "sid=near"),
+                            header("X-Trace", "1"),
+                        ]),
+                        ..RequestOverrides::default()
+                    }),
+                });
+            }
+        })));
+    let sent = |url: String| {
+        let request = NetRequest::subresource(url, &Initiator::new(format!("{near}/")));
+        let outcome = harness.service.fetch_blocking(request).expect("a response");
+        String::from_utf8_lossy(&outcome.body).into_owned()
+    };
+
+    let within = sent(format!("{near}/to?/echo-headers"));
+    assert!(within.contains("authorization: bearer-of-near"), "{within}");
+    assert!(within.contains("cookie: sid=near"), "{within}");
+
+    let away = sent(format!("{near}/to?{far}/echo-headers"));
+    assert!(away.contains("x-trace: 1"), "{away}");
+    assert!(!away.contains("bearer-of-near"), "{away}");
+    assert!(!away.contains("sid=near"), "{away}");
+
+    // Nor do they come back with the chain.
+    let back = sent(format!("{near}/to?{far}/to?{near}/echo-headers"));
+    assert!(!back.contains("bearer-of-near"), "{back}");
 }

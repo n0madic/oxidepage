@@ -365,6 +365,9 @@ v1 limits.
   request is for, `Sec-Fetch-*` go to every trustworthy URL, and a same-origin
   `GET` by `fetch()` no longer names its `Origin`. A driver is told of every
   redirect (`redirectChain()`, `redirectedFrom()`), except under interception.
+  What a redirect takes off a request stays off when a driver answers an auth
+  challenge after it, and credentials among a driver's own headers do not follow
+  a redirect to another origin.
 - **Commands answer while the page works (ADR-0056)**: done. `evaluate`, clicks
   and keys answer once the script has returned and what a browser does at once
   is done. They used to wait until no task was ready, up to 30 seconds. The tasks
