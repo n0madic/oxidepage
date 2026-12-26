@@ -403,6 +403,99 @@ fn an_interrupted_muted_script_leaves_the_page_its_hook() {
     });
 }
 
+/// Describing an error calls nothing that the page has put in the way of it.
+/// What lies before that is still read.
+#[test]
+fn describing_an_error_calls_no_script() {
+    const PROXY: &str = "new Proxy({}, Object.fromEntries(Reflect.ownKeys(Reflect)
+        .filter((trap) => typeof trap === 'string')
+        .map((trap) => [trap, (...parts) => { seen.push(trap); return Reflect[trap](...parts); }])))";
+    let ways = [
+        (
+            "a proxy up the chain",
+            format!("Object.setPrototypeOf(Error.prototype, {PROXY})"),
+        ),
+        (
+            "a proxy next to the error",
+            format!("Object.setPrototypeOf(error, {PROXY})"),
+        ),
+        (
+            "what the descriptor of an accessor inherits",
+            "Object.defineProperty(Error.prototype, 'name', { get() { seen.push('name'); } });
+             Object.defineProperty(Object.prototype, 'value', { get() { seen.push('value'); } })"
+                .to_owned(),
+        ),
+    ];
+    for (way, set) in ways {
+        let realm = realm();
+        realm.with_scope(|s| {
+            let source = format!(
+                "globalThis.seen = [];
+                 delete Error.prototype.name;
+                 const error = new Error('kept');
+                 {set};
+                 error"
+            );
+            let error = s.eval(&source, "page.js").unwrap();
+            let told = s.describe_unseen(&error);
+            let seen = s.eval("seen.join()", "page.js").unwrap();
+            assert!(
+                matches!(&seen, JsValue::String(seen) if seen.is_empty()),
+                "{way}: {seen:?}"
+            );
+            assert_eq!((told.name(), told.message()), (None, "kept"), "{way}");
+            assert_eq!(told.stack().len(), 1, "{way}");
+        });
+    }
+}
+
+/// The engine itself can fail on the way, and shows the page's hook the error
+/// that it makes for that. Then the page's time is what the hook may take.
+#[test]
+fn what_runs_while_an_error_is_described_can_be_interrupted() {
+    let realm = realm();
+    let stopped = Rc::new(Cell::new(false));
+    let stop = Rc::clone(&stopped);
+    realm.set_interrupt(Some(Box::new(move || stop.get())));
+    let files = std::collections::HashMap::from([(
+        "app/self.js".to_owned(),
+        "import * as self from './self.js';
+         globalThis.unfinished = self;
+         throw 0;
+         export let name = 1;"
+            .to_owned(),
+    )]);
+    realm.set_module_loader(Rc::new(MemModules { files }));
+    realm.with_scope(|s| {
+        s.eval_module("import './self.js'", "app/main.js").unwrap();
+        s.pump_jobs();
+        let error = s
+            .eval(
+                "delete Error.prototype.name;
+                 const error = new Error('kept');
+                 Object.setPrototypeOf(Error.prototype, unfinished);
+                 globalThis.hook = 'not called';
+                 Error.prepareStackTrace = () => {
+                     hook = 'called';
+                     for (let i = 0; i < 1e6; i++) {}
+                     hook = 'done';
+                 };
+                 error",
+                "page.js",
+            )
+            .unwrap();
+        stopped.set(true);
+        let told = s.describe_unseen(&error);
+        stopped.set(false);
+        assert_eq!(told.message(), "kept");
+        let hook = s.eval("hook", "page.js").unwrap();
+        assert!(
+            matches!(&hook, JsValue::String(hook) if hook == "called"),
+            "{hook:?}"
+        );
+    });
+}
+
 #[test]
 fn an_object_is_recognized_without_a_scope() {
     let realm = realm();

@@ -152,6 +152,17 @@ fn answer(mut sock: TcpStream) {
         "rejects.js" => "Promise.reject(new RangeError('secret'));",
         "module.js" => "throw new RangeError('visible');",
         "fine.js" => "seen.push('ran');",
+        // A name that nobody can read, for the engine throws where it is.
+        "nameless.js" => {
+            "import * as self from './nameless.js';
+             delete Error.prototype.name;
+             const error = new Error('unreadable');
+             Object.setPrototypeOf(Error.prototype, self);
+             Error.prepareStackTrace = () => { for (;;) {} };
+             Promise.reject(error);
+             throw 0;
+             export let name = 1;"
+        }
         _ => "",
     };
     let _ = write!(
@@ -852,6 +863,34 @@ fn a_stopped_script_is_the_embedders_to_know() {
             .iter()
             .filter(|(kind, _)| *kind == ScriptErrorKind::ScriptBudget);
         assert_eq!(stopped.count(), 1, "{script}: {errors:?}");
+    }
+}
+
+/// The page has some say in how long it takes to read what it threw. That is its
+/// own time, and the embedder hears of both.
+#[test]
+fn reading_an_error_is_within_the_time_limit() {
+    let server = serve();
+    for script in [
+        "<script>Object.defineProperty(Error.prototype, 'name', { get() { for (;;) {} } });
+         Promise.reject(new Error('unreadable'))</script>",
+        "<script type=module src=/nameless.js></script>",
+    ] {
+        let page = load_at(
+            &format!("http://127.0.0.1:{}/index.html", server.port),
+            script,
+            PageOptions {
+                policy: Some(ResourcePolicy::permissive_localhost()),
+                script_budget: Some(Duration::from_millis(200)),
+                ..PageOptions::default()
+            },
+        );
+        let errors = reported(&page);
+        let of = |kind| errors.iter().filter(|error| error.0 == kind).count();
+        assert_eq!(of(ScriptErrorKind::ScriptBudget), 1, "{script}: {errors:?}");
+        let told = (ScriptErrorKind::UnhandledRejection, "unreadable".to_owned());
+        assert!(errors.contains(&told), "{script}: {errors:?}");
+        assert!(!seen(&page).contains("unreadable"), "{script}");
     }
 }
 

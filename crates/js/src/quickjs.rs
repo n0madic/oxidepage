@@ -134,9 +134,12 @@ struct Helpers {
     strict_equals: Persistent<Function<'static>>,
     /// `(ref) => value | undefined`, for a `WeakRef`.
     deref: Persistent<Function<'static>>,
-    /// `(error) => [name, message, stack]`, each a string or `undefined`, read
-    /// without calling anything that script has defined.
-    describe: Persistent<Function<'static>>,
+    /// `(object, key) => value`: what a data property of the object's own is set
+    /// to, `null` for one with accessors and `undefined` where there is none.
+    /// Calls nothing that script has defined, unless `object` is a proxy.
+    own_data: Persistent<Function<'static>>,
+    /// `(error) => stack`, as the engine recorded it.
+    stack_of: Persistent<Function<'static>>,
     /// `() => hook`: takes away `Error.prepareStackTrace`.
     mute_traces: Persistent<Function<'static>>,
     /// `(hook) => void`: gives it back, unless there is another by now.
@@ -160,12 +163,13 @@ struct Helpers {
 /// Script gets what it set back from here, and like in Chrome no frames for
 /// anything but a number.
 ///
-/// `describe` is for an error that script must not learn of. A getter, or a
-/// proxy further up the chain, that script has put on a prototype would be
-/// handed the error itself, so this looks for data properties only.
+/// `own_data` is for an error that script must not learn of: a getter would be
+/// handed the error itself. The descriptor loses its prototype before it is
+/// read, because an accessor's has no `value`, and script can give one to
+/// `Object.prototype`.
 const PRELUDE: &str = r#"(() => {
     const {
-        defineProperty, getOwnPropertyDescriptor, getPrototypeOf, setPrototypeOf,
+        defineProperty, getOwnPropertyDescriptor, setPrototypeOf,
     } = Object;
     const { apply, construct } = Reflect;
     const { deref } = WeakRef.prototype;
@@ -192,28 +196,16 @@ const PRELUDE: &str = r#"(() => {
     defineProperty(Error, "stackTraceLimit", { get, set });
     const hook = getOwnPropertyDescriptor(Error, "prepareStackTrace");
     const stack = getOwnPropertyDescriptor(Error.prototype, "stack").get;
-    const read = (error, key) => {
-        for (let at = error, depth = 0; at !== null && depth < 100; depth++) {
-            const found = getOwnPropertyDescriptor(at, key);
-            if (found !== undefined) {
-                return typeof found.value === "string" ? found.value : undefined;
-            }
-            at = getPrototypeOf(at);
-        }
-    };
     const root = Function.prototype;
     return [
         defineProperty,
         (a, b) => a === b,
         (ref) => apply(deref, ref, []),
-        (error) => {
-            const trace = apply(stack, error, []);
-            return [
-                read(error, "name"),
-                read(error, "message"),
-                typeof trace === "string" ? trace : read(error, "stack"),
-            ];
+        (object, key) => {
+            const found = getOwnPropertyDescriptor(object, key);
+            return found === undefined ? undefined : setPrototypeOf(found, null).value ?? null;
         },
+        (error) => apply(stack, error, []),
         () => {
             const muted = apply(hook.get, Error, []);
             apply(hook.set, Error, [undefined]);
@@ -310,9 +302,6 @@ impl Heap {
         ctx: &Ctx<'js>,
         promise: &Value<'js>,
     ) -> Option<Rc<RealmInner>> {
-        /// Deeper than any class hierarchy, and an end to a chain made to have
-        /// none.
-        const MAX_DEPTH: usize = 100;
         let realms: Vec<_> = {
             let realms = self.realms.borrow();
             realms.iter().filter_map(Weak::upgrade).collect()
@@ -327,19 +316,10 @@ impl Heap {
                 Some((own, realm))
             })
             .collect();
-        let mut at = promise.as_object()?.get_prototype();
-        for _ in 0..MAX_DEPTH {
-            let object = at?;
-            if let Some((_, realm)) = own.iter().find(|(own, _)| own == object.as_value()) {
-                return Some(Rc::clone(realm));
-            }
-            // The next step would call the proxy's handler.
-            if object.is_proxy() {
-                return None;
-            }
-            at = object.get_prototype();
-        }
-        None
+        with_prototypes(promise.as_object()?.clone()).find_map(|object| {
+            let (_, realm) = own.iter().find(|(own, _)| own == object.as_value())?;
+            Some(Rc::clone(realm))
+        })
     }
 
     /// The realm that stands in for one that is gone: that of the caller, or
@@ -429,6 +409,18 @@ impl Heap {
         // Going on without knowing which contexts are alive is not an option.
         read.expect("a weak reference can always be read")
     }
+}
+
+/// `object` and what it inherits from, as far as script need not be asked: a
+/// proxy ends it, for both a look at one and the step past it call its handler.
+fn with_prototypes<'js>(object: Object<'js>) -> impl Iterator<Item = Object<'js>> {
+    /// Deeper than any class hierarchy, and an end to a chain made to have none.
+    const MAX_DEPTH: usize = 100;
+    let plain = |object: &Object<'js>| !object.is_proxy();
+    std::iter::successors(Some(object).filter(plain), move |object| {
+        object.get_prototype().filter(plain)
+    })
+    .take(MAX_DEPTH)
 }
 
 /// `value` as one of `ctx`, whichever realm of the runtime it came from. A
@@ -746,14 +738,15 @@ fn run_prelude(ctx: &Ctx<'_>) -> Result<(Helpers, Gone), JsError> {
             define_property: function(0)?,
             strict_equals: function(1)?,
             deref: function(2)?,
-            describe: function(3)?,
-            mute_traces: function(4)?,
-            unmute_traces: function(5)?,
-            promise_prototype: value(6)?,
+            own_data: function(3)?,
+            stack_of: function(4)?,
+            mute_traces: function(5)?,
+            unmute_traces: function(6)?,
+            promise_prototype: value(7)?,
         },
         Gone {
-            _root: value(7)?,
-            weak: value(8)?,
+            _root: value(8)?,
+            weak: value(9)?,
             _counted: CountedRealm::new(),
         },
     ))
@@ -1077,38 +1070,50 @@ impl<'js> QuickScope<'js> {
         self.ctx.eval_with_options(source, opts)
     }
 
-    /// Calls one of the [`Helpers`], which are the engine's own and call no
-    /// script, so nothing need stop them.
+    /// Calls one of the [`Helpers`]. What it throws is nobody's to know.
     fn own_helper(
         &self,
         helper: &Persistent<Function<'static>>,
         args: impl rquickjs::function::IntoArgs<'js>,
     ) -> Option<Value<'js>> {
-        self.inner.heap.without_interrupt(|| {
-            let helper = helper.clone().restore(&self.ctx).ok()?;
-            let result = helper.call(args);
-            if result.is_err() && self.ctx.has_exception() {
-                let _ = self.ctx.catch();
+        let helper = helper.clone().restore(&self.ctx).ok()?;
+        let result = helper.call(args);
+        if result.is_err() && self.ctx.has_exception() {
+            let _ = self.ctx.catch();
+        }
+        result.ok()
+    }
+
+    /// The text that `object` has or inherits under `key`, unless that takes a
+    /// call of what script has defined.
+    fn text_of(&self, object: &Object<'js>, key: &str) -> Option<String> {
+        for at in with_prototypes(object.clone()) {
+            let found = self.own_helper(&self.inner.helpers.own_data, (at, key))?;
+            if !found.is_undefined() {
+                return found.as_string().map(string_to_lossy);
             }
-            result.ok()
-        })
+        }
+        None
     }
 
     /// What `thrown` is, for the embedder alone: nothing that script defined is
-    /// called, and the value is not passed on.
+    /// shown it, and the value is not passed on.
+    ///
+    /// Within reach of the interrupt all the same, because script may run. The
+    /// engine can fail on the way, for one at a module's export that has no value
+    /// yet, and it calls `Error.prepareStackTrace` with the error that it makes.
     fn describe(&self, thrown: Value<'js>) -> JsError {
-        if thrown.is_error() {
-            let parts = self
-                .own_helper(&self.inner.helpers.describe, (thrown,))
-                .and_then(Value::into_array);
-            let part = |index| {
-                let part = parts.as_ref()?.get::<Value<'_>>(index).ok()?;
-                part.as_string().map(string_to_lossy)
-            };
+        if let Some(error) = thrown.as_object().filter(|_| thrown.is_error()) {
+            let stack = self
+                .own_helper(&self.inner.helpers.stack_of, (error.clone(),))
+                .and_then(|stack| stack.as_string().map(string_to_lossy))
+                .or_else(|| self.text_of(error, "stack"));
             return JsError::Exception {
-                name: part(0).filter(|name| !name.is_empty()),
-                message: part(1).unwrap_or_else(|| "<no message>".into()),
-                stack: part(2).map_or_else(Vec::new, |stack| parse_stack(&stack)),
+                name: self.text_of(error, "name").filter(|name| !name.is_empty()),
+                message: self
+                    .text_of(error, "message")
+                    .unwrap_or_else(|| "<no message>".into()),
+                stack: stack.map_or_else(Vec::new, |stack| parse_stack(&stack)),
                 value: None,
             };
         }
@@ -1314,8 +1319,10 @@ impl<'js> JsScope for QuickScope<'js> {
     fn eval_muted(&self, source: &str, filename: &str) -> Result<JsValue, JsError> {
         let helpers = &self.inner.helpers;
         // Out of reach of the interrupt, which may be what ends the script:
-        // the page would be left without what it had set.
-        let hook = self.own_helper(&helpers.mute_traces, ());
+        // the page would be left without what it had set. Both only call
+        // accessors of the engine's.
+        let heap = &self.inner.heap;
+        let hook = heap.without_interrupt(|| self.own_helper(&helpers.mute_traces, ()));
         let result = self.eval_script(source, filename);
         // Taken before anything else runs, or it would be raised there.
         let result = result.map_err(|error| {
@@ -1326,7 +1333,7 @@ impl<'js> JsScope for QuickScope<'js> {
             }
         });
         if let Some(hook) = hook.filter(|hook| !hook.is_undefined()) {
-            let _ = self.own_helper(&helpers.unmute_traces, (hook,));
+            heap.without_interrupt(|| self.own_helper(&helpers.unmute_traces, (hook,)));
         }
         result.map(|value| self.import(value))
     }

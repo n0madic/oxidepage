@@ -72,6 +72,11 @@ of it. This is HTML's "muted errors".
 - When the place is not known, as when a string is thrown, a page with such a
   script is not told either.
 - A rejection that is hidden fires no event at all.
+- Before it is decided who may know of an error, the engine reads its text without
+  showing it to the page: it looks for data properties only, and stops at a proxy.
+  The time limit of a script holds meanwhile all the same. The engine can fail on
+  the way itself, and calls `Error.prepareStackTrace` with what it fails with. If
+  the time runs out over a rejection, the embedder is told of both.
 
 ### D4 — What a page may lay itself out by
 

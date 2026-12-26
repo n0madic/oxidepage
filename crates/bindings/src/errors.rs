@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use oxidepage_js::{JsError, JsObject, JsThrow, JsValue, Rejection, StackFrame};
 
@@ -131,18 +132,8 @@ fn report(
     let hooks = &cx.state.hooks;
     let now = cx.state.epoch_now_ms();
     if let Some(limit) = hooks.script_overran() {
-        // No script of this task runs any more, a listener's included. The
-        // engine says "interrupted", which does not say why; the frames of what
-        // was stopped do name the function that looped.
-        hooks.report_error(ScriptError {
-            name: None,
-            message: format!(
-                "script exceeded the {} ms execution budget",
-                limit.as_millis()
-            ),
-            muted,
-            ..ScriptError::from_js(ScriptErrorKind::ScriptBudget, error, now)
-        });
+        // No script of this task runs any more, a listener's included.
+        report_overrun(cx, limit, error, muted);
         return;
     }
     let report = ScriptError {
@@ -163,6 +154,22 @@ fn report(
         }
     }
     hooks.report_error(report);
+}
+
+/// Tells the embedder that a task was stopped after `limit`, which `error` came
+/// of. The engine says "interrupted", which does not say why; the frames of what
+/// was stopped do name the function that looped.
+fn report_overrun(cx: &BindCx<'_>, limit: Duration, error: &JsError, muted: bool) {
+    let now = cx.state.epoch_now_ms();
+    cx.state.hooks.report_error(ScriptError {
+        name: None,
+        message: format!(
+            "script exceeded the {} ms execution budget",
+            limit.as_millis()
+        ),
+        muted,
+        ..ScriptError::from_js(ScriptErrorKind::ScriptBudget, error, now)
+    });
 }
 
 /// Whether there is a page to tell: not in a driver's own world, and not in a
@@ -346,6 +353,8 @@ fn notify_rejection(cx: &BindCx<'_>, rejection: Rejection) {
     let JsValue::Object(promise) = rejection.promise else {
         return;
     };
+    let hooks = &cx.state.hooks;
+    let had_time = hooks.script_overran().is_none();
     let mut error = cx.scope.describe_unseen(&rejection.reason);
     let muted = match rejection.script.as_deref().and_then(named) {
         Some(script) => cx.state.group.muted.borrow().hide(Some(script)),
@@ -353,10 +362,17 @@ fn notify_rejection(cx: &BindCx<'_>, rejection: Rejection) {
         // function threw.
         None => hides(cx, error.stack()),
     };
-    let told = !muted && !rejection.stands_in && hears_errors(cx);
-    if !muted && !rejection.stands_in {
+    let visible = !muted && !rejection.stands_in;
+    if visible {
         error = cx.thrown(&rejection.reason).unwrap_or(error);
     }
+    // A getter of the page's can take all the time there is. Nobody else would
+    // tell of that: whoever read the error just went without.
+    let overran = hooks.script_overran();
+    if let Some(limit) = overran.filter(|_| had_time) {
+        report_overrun(cx, limit, &error, muted);
+    }
+    let told = visible && overran.is_none() && hears_errors(cx);
     let report = ScriptError {
         muted,
         ..ScriptError::from_js(
@@ -378,7 +394,7 @@ fn notify_rejection(cx: &BindCx<'_>, rejection: Rejection) {
             return;
         }
     }
-    cx.state.hooks.report_error(report);
+    hooks.report_error(report);
 }
 
 fn fire_rejection(

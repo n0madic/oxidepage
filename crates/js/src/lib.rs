@@ -188,13 +188,18 @@ pub trait JsScope {
     ///
     /// Whatever it fails with, before or after it begins to run, is told to
     /// nobody but the caller: `Error.prepareStackTrace`, which the engine calls
-    /// with every error it makes, is out of its sight meanwhile, and no getter
-    /// is called to describe the error. The error has no `value`.
+    /// with every error it makes, is out of its sight meanwhile, and neither a
+    /// getter nor a proxy is asked to describe the error. The error has no
+    /// `value`.
     fn eval_muted(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
 
-    /// Describes what script has thrown without calling anything that script
-    /// has defined, for a caller that has yet to decide whether script may know
-    /// of it. The error has no `value`.
+    /// Describes what script has thrown without showing it to anything that
+    /// script has defined, for a caller that has yet to decide whether script
+    /// may know of it. The error has no `value`.
+    ///
+    /// Script can still run, and the interrupt end it: the engine may fail on
+    /// the way, and calls `Error.prepareStackTrace` with the error it makes of
+    /// that. What was thrown is described as far as it could be read.
     fn describe_unseen(&self, thrown: &JsValue) -> JsError;
 
     /// Does what [`JsScope::eval`] of the source `script` was compiled from

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use super::link::{Flow, FromWorker, PageLink, stop_signal};
+use super::link::{Envelope, Flow, FromWorker, PageLink, Stop, ToWorker, stop_signal};
 use super::*;
 use crate::{PageOptions, load_html_page};
 
@@ -205,28 +205,29 @@ fn an_ended_worker_leaves_nothing_behind() {
     assert_all_ended(&flow, 2);
 }
 
-/// A panic in the worker's thread is the worker's end and nobody else's, with
-/// live timers, handlers and a request under way.
-#[test]
-fn a_panic_in_the_thread_is_an_error_event() {
+/// What a thread is started with, and the page's ends of it: its stop signal, its
+/// inbox and what it says.
+fn launch(
+    worker_type: WorkerType,
+    source: &str,
+) -> (Launch, Stop, Sender<ToWorker>, Receiver<Envelope>) {
     let to_page = Flow::new(MAX_BYTES_TO_PAGE);
-    let (_stop, signal) = stop_signal(&to_page);
+    let (stop, signal) = stop_signal(&to_page);
     let (events, received) = crossbeam_channel::unbounded();
-    let link = PageLink {
-        worker: WorkerId(1),
-        events,
-        flow: to_page,
-        stop: signal,
-    };
-    let (_inbox, inbox_rx) = crossbeam_channel::unbounded();
+    let (inbox, inbox_rx) = crossbeam_channel::unbounded();
     let launch = Launch {
-        link: link.clone(),
+        link: PageLink {
+            worker: WorkerId(1),
+            events,
+            flow: to_page,
+            stop: signal,
+        },
         inbox: inbox_rx,
         script: Script {
             url: "https://a.test/w.js".to_owned(),
-            source: "setInterval(() => {}, 1); onmessage = () => {}; fetch('/never');".to_owned(),
+            source: source.to_owned(),
         },
-        worker_type: WorkerType::Classic,
+        worker_type,
         name: String::new(),
         credentials: Credentials::SameOrigin,
         owner_origin: url::Origin::new_opaque(),
@@ -236,6 +237,46 @@ fn a_panic_in_the_thread_is_an_error_event() {
         options: RealmOptions::default(),
         blob_urls: Arc::new(oxidepage_net::BlobUrlStore::new(1024)),
     };
+    (launch, stop, inbox, received)
+}
+
+/// A worker has no time limit, so its stop signal has to end whatever script of
+/// its runs. Here that is the hook the engine calls with an error of its own,
+/// which it made on the way to the name of one that nobody handled.
+#[test]
+fn a_worker_stuck_where_its_errors_are_read_can_be_stopped() {
+    let (launch, stop, _inbox, received) = launch(
+        WorkerType::Module,
+        "import * as self from './w.js';
+         delete Error.prototype.name;
+         const error = new Error('unreadable');
+         Object.setPrototypeOf(Error.prototype, self);
+         Error.prepareStackTrace = () => { postMessage('stuck'); for (;;) {} };
+         Promise.reject(error);
+         await 0;
+         throw 0;
+         export let name = 1;",
+    );
+    let thread = thread::spawn(launch).expect("a thread");
+    let hears = |what: fn(&FromWorker) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        std::iter::from_fn(|| received.recv_deadline(deadline).ok())
+            .any(|envelope| what(&envelope.event))
+    };
+    assert!(hears(|event| matches!(event, FromWorker::Message(_))));
+    drop(stop);
+    assert!(hears(|event| matches!(event, FromWorker::Exited)));
+    thread.join();
+}
+
+/// A panic in the worker's thread is the worker's end and nobody else's, with
+/// live timers, handlers and a request under way.
+#[test]
+fn a_panic_in_the_thread_is_an_error_event() {
+    let (launch, _stop, _inbox, received) = launch(
+        WorkerType::Classic,
+        "setInterval(() => {}, 1); onmessage = () => {}; fetch('/never');",
+    );
     let thread = thread::spawn_with(launch, |worker| {
         worker.panic_in_a_task();
     })
