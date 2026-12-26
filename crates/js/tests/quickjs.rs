@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use oxidepage_js::{
-    CompiledScript, HostFn, JsEngine, JsRealm, JsThrow, JsValue, PropertyDef, QuickJsEngine,
-    QuickJsRealm, RealmOptions, Rejection, ValueKind, live_runtimes,
+    CompiledScript, HostFn, JsEngine, JsError, JsRealm, JsThrow, JsValue, PropertyDef,
+    QuickJsEngine, QuickJsRealm, RealmOptions, Rejection, ValueKind, live_runtimes,
 };
 
 fn realm() -> impl JsRealm {
@@ -538,43 +538,57 @@ fn the_place_of_an_error_is_never_what_script_says_it_is() {
 
 /// With next to no stack left the page's hook cannot be taken away. Then the
 /// script does not run, or the hook would be shown what it fails with.
+///
+/// The hook is shown something only if the recursion ends in the right few KiB,
+/// and a step of it is 10 KiB or more, depending on the platform. So the limit is
+/// moved on in small steps, over more than one of the recursion's.
 #[test]
 fn a_muted_script_does_not_run_in_sight_of_a_hook() {
-    let realm = realm();
-    realm.with_scope(|s| {
-        let runs = Rc::new(Cell::new(0));
-        let count = Rc::clone(&runs);
-        let run = s
-            .new_function(
-                "run",
-                0,
-                Rc::new(move |scope, _| {
-                    count.set(count.get() + 1);
-                    let _ = scope.eval_muted("'secret", "other.js");
-                    Ok(JsValue::Undefined)
-                }),
-            )
+    let (ran, refused) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    for shift in 0..64 {
+        let realm = QuickJsEngine
+            .new_realm(RealmOptions {
+                max_stack_size: Some(128 * 1024 + shift * 512),
+                ..RealmOptions::default()
+            })
             .unwrap();
-        s.set(&s.global(), "run", &JsValue::Object(run)).unwrap();
-        let seen = s
-            .eval(
-                "globalThis.seen = [];
-                 Error.prepareStackTrace = (error, frames) => {
-                     if (error instanceof SyntaxError) seen.push(error.message);
-                     return '';
-                 };
-                 const down = (pad) => { try { down(pad); } catch {} try { run(); } catch {} };
-                 down();
-                 seen.join()",
-                "page.js",
-            )
-            .unwrap();
-        assert!(runs.get() > 100, "{}", runs.get());
-        assert!(
-            matches!(&seen, JsValue::String(seen) if seen.is_empty()),
-            "{seen:?}"
-        );
-    });
+        realm.with_scope(|s| {
+            let (ran, refused) = (Rc::clone(&ran), Rc::clone(&refused));
+            let run = s
+                .new_function(
+                    "run",
+                    0,
+                    Rc::new(move |scope, _| {
+                        let outcome = match scope.eval_muted("'secret", "other.js") {
+                            Err(JsError::Engine(why)) if why.contains("no room left") => &refused,
+                            _ => &ran,
+                        };
+                        outcome.set(outcome.get() + 1);
+                        Ok(JsValue::Undefined)
+                    }),
+                )
+                .unwrap();
+            s.set(&s.global(), "run", &JsValue::Object(run)).unwrap();
+            let seen = s
+                .eval(
+                    "globalThis.seen = [];
+                     Error.prepareStackTrace = (error, frames) => {
+                         if (error instanceof SyntaxError) seen.push(error.message);
+                         return '';
+                     };
+                     const down = () => { try { down(); } catch {} try { run(); } catch {} };
+                     down();
+                     seen.join()",
+                    "page.js",
+                )
+                .unwrap();
+            assert!(
+                matches!(&seen, JsValue::String(seen) if seen.is_empty()),
+                "{shift}: {seen:?}"
+            );
+        });
+    }
+    assert!(ran.get() > 0 && refused.get() > 0, "{ran:?} {refused:?}");
 }
 
 #[test]
