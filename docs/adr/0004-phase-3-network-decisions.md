@@ -63,6 +63,11 @@ design document left open. This ADR records them.
    pinned to `=0.12.0` and a module smoke test guards it. (Pinned to `=0.15.0`
    since December 2026, for RUSTSEC-2026-0709; the test still guards the path.)
 
+   **Amended (2026-12-26, ADR-0058).** Only inline modules, and the one that a
+   worker starts with, go through `eval_module`. The module of a `<script src>` is imported by its URL, so that
+   it is the one that other modules import. `import.meta.url` and the base of
+   nested imports are where a module was found, after redirects.
+
 6. **fetch/XHR promises are built with a JS bootstrap helper.** `makePromise()`
    → `{promise, resolve, reject}` (mirroring the existing `makeDomException`
    pattern) plus `resolvedPromise`/`recordPairs` avoid adding

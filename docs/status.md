@@ -353,8 +353,7 @@ v1 limits.
   `nonce`; and `navigator.sendBeacon`, `Option()` and the `Crypto` interface.
   Still absent among what pages look for: `crypto.subtle`, a 2D canvas, `Range`
   and `Selection`, `MessageChannel`, `BroadcastChannel`, `trustedTypes`,
-  `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, and a
-  script-inserted `<script type=module>`.
+  `WebSocket`, `indexedDB`, `Intl` and `document.createAttribute`.
 - **Navigations answer at the commit (ADR-0052)**: done. `Page.navigate`,
   `Page.reload` and `Page.navigateToHistoryEntry` answer once the document has
   been replaced. After `DOMContentLoaded` the event loop finishes the load and
@@ -376,6 +375,13 @@ v1 limits.
   `<canvas>` has a size, 300×150 by default, and media queries report a mouse. Not
   there yet: document-relative lines for inline scripts, and handlers in the order
   they were set (`onclick` runs after every listener).
+- **Module scripts and what a script element is told (ADR-0058)**: done. A
+  `<script type=module>` that script inserts runs. A module runs once per window,
+  whichever elements and imports name it. `load` and `error` fire at every external
+  script, those of the markup included, and at one that is taken out of the
+  document while it loads. Not there: `async` on a module in the markup, the check
+  of a module's MIME type, `crossorigin` on a module, import maps and import
+  attributes. What a module imports is still fetched with the page standing still.
 - **Commands answer while the page works (ADR-0056)**: done. `evaluate`, clicks
   and keys answer once the script has returned and what a browser does at once
   is done. They used to wait until no task was ready, up to 30 seconds. The tasks
@@ -1049,8 +1055,7 @@ reported and refused. `allow` (Permissions Policy) and `loading="lazy"` are not
 implemented on `<iframe>`. Inside a frame, modules and `defer` scripts run after
 the parse, in document order and before `DOMContentLoaded`, once the frame's own
 stylesheets are in; an `async` script runs where it appears, and no other script
-waits for the stylesheets before it. A module script that script inserts is
-ignored, in a frame as in the page. A `display: none` `<iframe>` still
+waits for the stylesheets before it. A `display: none` `<iframe>` still
 gets a browsing context that loads and lays out, so `getComputedStyle` inside
 one answers with a box where a browser reports none — the context is right
 (HTML creates it either way), the *rendering* of it is what should be

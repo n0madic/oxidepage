@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use oxidepage_js::{
-    HostFn, JsEngine, JsError, JsRealm, JsScope, JsThrow, JsValue, ModuleSource, QuickJsEngine,
-    QuickJsRealm, RealmOptions,
+    HostFn, JsEngine, JsError, JsRealm, JsScope, JsThrow, JsValue, ModuleSource, ModuleText,
+    QuickJsEngine, QuickJsRealm, RealmOptions,
 };
 
 fn realm(opts: RealmOptions) -> QuickJsRealm {
@@ -372,8 +372,11 @@ impl ModuleSource for Modules {
     fn resolve(&self, _base: &str, name: &str) -> Result<String, String> {
         Ok(name.to_owned())
     }
-    fn load(&self, _url: &str) -> Result<String, String> {
-        Ok(format!("export default '{}' + me", self.0))
+    fn load(&self, url: &str) -> Result<ModuleText, String> {
+        Ok(ModuleText {
+            source: format!("export default '{}' + me", self.0),
+            url: url.to_owned(),
+        })
     }
 }
 

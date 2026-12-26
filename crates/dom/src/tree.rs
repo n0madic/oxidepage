@@ -928,8 +928,20 @@ impl DomTree {
         self.pinned_connectivity.clear();
     }
 
-    /// Removes and returns queued `<script>` preparation candidates. Entries
-    /// are snapshots and must be revalidated by the consumer.
+    /// Queues a connected `<script>` that may be ready to be prepared,
+    /// **pinning** it until the drain releases it.
+    ///
+    /// HTML prepares it there and then. Loaders count on that: they take the
+    /// element out again in the next statement and keep no reference to it.
+    fn push_script_update(&mut self, node: NodeId) {
+        self.pin(node);
+        self.script_updates.push(node);
+    }
+
+    /// Removes and returns queued `<script>` preparation candidates, each of
+    /// which was connected when it was queued. Entries are snapshots and must
+    /// be revalidated by the consumer. Each carries one pin the consumer must
+    /// release, as [`Self::take_image_updates`] does.
     #[must_use]
     pub fn take_script_updates(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.script_updates)
@@ -1023,7 +1035,7 @@ impl DomTree {
                     el.is_html_element() && el.name.local == local_name!("script")
                 })
             {
-                self.script_updates.push(id);
+                self.push_script_update(id);
             }
         }
     }
@@ -3569,7 +3581,7 @@ impl DomTree {
                 .as_element()
                 .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
         {
-            self.script_updates.push(parent);
+            self.push_script_update(parent);
         }
     }
 
@@ -3896,7 +3908,7 @@ impl DomTree {
                 .as_element()
                 .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
         {
-            self.script_updates.push(element);
+            self.push_script_update(element);
         }
     }
 
@@ -3945,7 +3957,7 @@ impl DomTree {
                 .as_element()
                 .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
         {
-            self.script_updates.push(parent);
+            self.push_script_update(parent);
         }
     }
 

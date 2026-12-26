@@ -970,12 +970,80 @@ impl oxidepage_js::ModuleSource for MemModules {
             Ok(specifier.to_owned())
         }
     }
-    fn load(&self, url: &str) -> Result<String, String> {
-        self.files
+    fn load(&self, url: &str) -> Result<oxidepage_js::ModuleText, String> {
+        // `from => to` is a redirect.
+        let found_at = match self
+            .files
             .get(url)
-            .cloned()
+            .and_then(|text| text.strip_prefix("=> "))
+        {
+            Some(target) => target,
+            None => url,
+        };
+        self.files
+            .get(found_at)
+            .map(|source| oxidepage_js::ModuleText {
+                source: source.clone(),
+                url: found_at.to_owned(),
+            })
             .ok_or_else(|| format!("module not found: {url}"))
     }
+}
+
+/// `import_module` goes by the realm's own list of modules, as `import` does.
+#[test]
+fn a_module_is_loaded_and_evaluated_once() {
+    let realm = realm();
+    let file = |url: &str, text: &str| (url.to_owned(), text.to_owned());
+    let files = std::collections::HashMap::from([
+        file("app/a.js", "log.push('a'); export default 1"),
+        file("app/uses-a.js", "import './a.js'; log.push('uses a')"),
+        file("app/old.js", "=> lib/new.js"),
+        file(
+            "lib/new.js",
+            "import './part.js'; log.push(import.meta.url)",
+        ),
+        file("lib/part.js", "log.push('part')"),
+        file(
+            "app/throws.js",
+            "log.push('throws'); throw new Error('own')",
+        ),
+        file("app/uses-missing.js", "import './missing.js'"),
+        file("app/broken.js", ")"),
+    ]);
+    realm.set_module_loader(Rc::new(MemModules { files }));
+    realm.with_scope(|s| {
+        s.eval("globalThis.log = []", "t").unwrap();
+        let import = |url: &str| {
+            let promise = s.import_module(url).unwrap();
+            assert!(s.pump_jobs().is_empty());
+            let error = s.promise_rejection(&promise);
+            let log = s.eval("log.splice(0).join()", "t").unwrap();
+            let JsValue::String(log) = log else {
+                panic!("{log:?}");
+            };
+            (log.to_string(), error.map(|error| error.to_string()))
+        };
+        let ran = |log: &str| (log.to_owned(), None);
+        assert!(!realm.has_module("app/a.js"));
+        assert_eq!(import("app/uses-a.js"), ran("a,uses a"));
+        assert!(realm.has_module("app/a.js") && realm.has_module("app/uses-a.js"));
+        assert_eq!(import("app/a.js"), ran(""));
+        // Known by the address it was asked for with, and at home where it is.
+        assert_eq!(import("app/old.js"), ran("part,lib/new.js"));
+        assert_eq!(import("app/old.js"), ran(""));
+        assert!(realm.has_module("app/old.js") && !realm.has_module("lib/new.js"));
+
+        // It has run, and that is what it came to.
+        let own = Some("own".to_owned());
+        assert_eq!(import("app/throws.js"), ("throws".to_owned(), own.clone()));
+        assert_eq!(import("app/throws.js"), (String::new(), own));
+        assert!(realm.has_module("app/throws.js"));
+        for url in ["app/missing.js", "app/uses-missing.js", "app/broken.js"] {
+            assert!(import(url).1.is_some(), "{url}");
+            assert!(!realm.has_module(url), "{url}");
+        }
+    });
 }
 
 #[test]
@@ -1478,5 +1546,33 @@ fn a_host_exception_is_made_after_the_callback_has_returned() {
             "t",
         );
         assert!(matches!(got.unwrap(), JsValue::String(v) if v == "Refusal,no,true,true"));
+    });
+}
+
+/// Two modules import each other, and one of them something that is not there.
+/// Neither can be had, now or later.
+#[test]
+fn a_cycle_of_modules_that_does_not_load_stays_out() {
+    let realm = realm();
+    let file = |url: &str, text: &str| (url.to_owned(), text.to_owned());
+    let files = std::collections::HashMap::from([
+        file("app/a.js", "import './b.js'; import './missing.js'"),
+        file("app/b.js", "import './a.js'; globalThis.ran = true"),
+    ]);
+    realm.set_module_loader(Rc::new(MemModules { files }));
+    realm.with_scope(|s| {
+        for url in ["app/a.js", "app/b.js", "app/b.js", "app/a.js"] {
+            let promise = s.import_module(url).unwrap();
+            assert!(s.pump_jobs().is_empty());
+            let why = s.promise_rejection(&promise).map(|error| error.to_string());
+            assert_eq!(
+                why.as_deref(),
+                Some("module not found: app/missing.js"),
+                "{url}"
+            );
+            assert!(!realm.has_module("app/a.js") && !realm.has_module("app/b.js"));
+        }
+        let ran = s.eval("typeof ran", "t").unwrap();
+        assert!(matches!(ran, JsValue::String(ran) if &*ran == "undefined"));
     });
 }

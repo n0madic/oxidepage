@@ -166,6 +166,8 @@ fn revoking_a_url_does_not_reach_a_request_already_made() {
             request.send();
         })));
         once('got.push("script")', 'text/javascript', (url) => waits.push(put('script', (s) => { s.src = url; })));
+        once('got.push("module")', 'text/javascript', (url) =>
+            waits.push(put('script', (s) => { s.type = 'module'; s.src = url; })));
         once('body { color: rgb(1, 2, 3) }', 'text/css', (url) =>
             waits.push(put('link', (l) => { l.rel = 'stylesheet'; l.href = url; })
                 .then(() => got.push(getComputedStyle(document.body).color))));
@@ -184,7 +186,10 @@ fn revoking_a_url_does_not_reach_a_request_already_made() {
         Promise.all(waits).then(() => { document.title = got.sort().join('|'); });
         "#,
     );
-    assert_eq!(title, "fetched|framed|img:7|rgb(1, 2, 3)|script|worker|xhr");
+    assert_eq!(
+        title,
+        "fetched|framed|img:7|module|rgb(1, 2, 3)|script|worker|xhr"
+    );
 }
 
 /// Kept for what had asked, and for nothing that asks later.

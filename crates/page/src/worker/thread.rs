@@ -20,7 +20,7 @@ use oxidepage_bindings::{
     install_worker, microtask_checkpoint, report_script_exception,
 };
 use oxidepage_js::{
-    JsEngine, JsRealm, JsValue, ModuleSource, QuickJsEngine, QuickJsRealm, RealmOptions,
+    JsEngine, JsRealm, JsValue, ModuleSource, ModuleText, QuickJsEngine, QuickJsRealm, RealmOptions,
 };
 use oxidepage_net::{
     BlobCapture, BlobUrlStore, Credentials, Initiator, NetRequest, ResourceTiming, ResourceType,
@@ -565,7 +565,7 @@ impl ModuleSource for Modules {
         })
     }
 
-    fn load(&self, url: &str) -> Result<String, String> {
+    fn load(&self, url: &str) -> Result<ModuleText, String> {
         let load = || {
             let worker = self.hooks.initiator()?;
             let origin = self.owner.borrow().clone();
@@ -578,7 +578,10 @@ impl ModuleSource for Modules {
                 ..NetRequest::module(url, &initiator)
             };
             let script = self.hooks.load_script(request)?.into_script()?;
-            Ok(script.source)
+            Ok(ModuleText {
+                source: script.source,
+                url: script.url,
+            })
         };
         load().map_err(|reason: String| {
             let reason = format!("module `{url}`: {reason}");

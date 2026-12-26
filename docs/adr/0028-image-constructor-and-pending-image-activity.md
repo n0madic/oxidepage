@@ -91,7 +91,7 @@ must cover spans two different owners:
 
 The drain releases the queue pin **after** `start_image_load` returns, never
 before: the settled path fires an event, and a GC inside that callback would
-find the node unpinned. Both releases go through `release_image_pin`, which
+find the node unpinned. Both releases go through `release_load_pin`, which
 retries `free_detached_tree_if_unpinned` under the same guard the wrapper
 finalizer uses — this pin may well be the last one, and nothing else would come
 back to collect the node.

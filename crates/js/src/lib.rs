@@ -32,11 +32,22 @@ pub use value::{JsObject, JsValue};
 /// synchronously on the page thread (the implementation may block on the net
 /// runtime; tokio workers deliver the bytes).
 pub trait ModuleSource {
-    /// Resolves `specifier` relative to the importing module's URL
+    /// Resolves `specifier` relative to the URL the importing module came from
     /// (`referrer`), returning the absolute module URL that keys the module.
     fn resolve(&self, referrer: &str, specifier: &str) -> Result<String, String>;
-    /// Loads the source text of an already-resolved module URL.
-    fn load(&self, url: &str) -> Result<String, String>;
+    /// Loads the text of an already-resolved module URL. Asked for only if the
+    /// realm has no module under that URL.
+    fn load(&self, url: &str) -> Result<ModuleText, String>;
+}
+
+/// The text of an ES module.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ModuleText {
+    pub source: String,
+    /// Where it was found, which a redirect makes another URL than the one it
+    /// was asked for with and is known by. What the module imports is relative
+    /// to this one, and `import.meta.url` answers it.
+    pub url: String,
 }
 
 /// The settled state of a JS `Promise`.
@@ -354,7 +365,18 @@ pub trait JsScope {
     /// Static imports resolve through the loader installed via
     /// [`JsRealm::set_module_loader`]. Returns the module's evaluation
     /// promise (inspect it with [`JsScope::promise_state`]).
+    ///
+    /// Each call is a module of its own, as an inline one is, though `url` may
+    /// be the same.
     fn eval_module(&self, source: &str, url: &str) -> Result<JsValue, JsError>;
+
+    /// Imports the module at the absolute `url`, as `import(url)` does: the one
+    /// that the realm has under that URL already, or else the one its
+    /// [`ModuleSource`] gives. So it is evaluated once, whoever asks first.
+    ///
+    /// Everything that can go wrong with the module rejects the promise that is
+    /// returned.
+    fn import_module(&self, url: &str) -> Result<JsValue, JsError>;
 
     /// The settled state of `value` if it is a Promise, otherwise `None`.
     fn promise_state(&self, value: &JsValue) -> Option<PromiseState>;
@@ -384,6 +406,11 @@ pub trait JsRealm: 'static {
     /// [`JsScope::eval_module`], and their static imports, resolve and load
     /// through `source`.
     fn set_module_loader(&self, source: Rc<dyn ModuleSource>);
+
+    /// Whether the realm has got a module from its [`ModuleSource`] under
+    /// `url`, and all that it imports. If so, [`JsScope::import_module`] asks
+    /// for no text.
+    fn has_module(&self, url: &str) -> bool;
 
     /// Drains the engine job queue, like [`JsScope::pump_jobs`].
     fn pump_jobs(&self) -> Vec<JsError>;

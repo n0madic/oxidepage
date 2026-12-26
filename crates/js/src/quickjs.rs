@@ -22,6 +22,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::rc::{Rc, Weak};
 
@@ -40,8 +41,8 @@ use rquickjs::{
 use crate::error::{JsError, JsThrow, StackFrame, parse_stack};
 use crate::value::{JsObject, JsValue, ObjectRef};
 use crate::{
-    HostCall, HostFn, JsEngine, JsRealm, JsScope, ModuleSource, PromiseState, PropertyDef,
-    RealmOptions, Rejection, ValueKind,
+    HostCall, HostFn, JsEngine, JsRealm, JsScope, ModuleSource, ModuleText, PromiseState,
+    PropertyDef, RealmOptions, Rejection, ValueKind,
 };
 
 /// The QuickJS-NG engine backend.
@@ -485,6 +486,14 @@ struct RealmInner {
     /// Passed on to the heap when the realm goes.
     kept: Cell<Option<Gone>>,
     modules: RefCell<Option<Rc<dyn ModuleSource>>>,
+    /// Where each module that `modules` has given was found, under the URL it
+    /// was asked for with, which is its name in the context.
+    module_urls: RefCell<HashMap<String, String>>,
+    /// Those of them that got all they import.
+    whole_modules: RefCell<HashSet<String>>,
+    /// Those that are being declared: one that `import` named, or script, and
+    /// all that were asked for on its behalf.
+    declaring: RefCell<Vec<String>>,
     rejections: RefCell<Option<RejectionTracker>>,
     context: Context,
     heap: Rc<Heap>,
@@ -660,6 +669,9 @@ impl QuickJsRealm {
             helpers,
             kept: Cell::new(Some(kept)),
             modules: RefCell::new(None),
+            module_urls: RefCell::new(HashMap::new()),
+            whole_modules: RefCell::new(HashSet::new()),
+            declaring: RefCell::new(Vec::new()),
             rejections: RefCell::new(None),
             context,
             heap: Rc::clone(&heap),
@@ -796,6 +808,10 @@ impl JsRealm for QuickJsRealm {
             .heap
             .rt
             .set_loader(SourceResolver(heap.clone()), SourceLoader(heap));
+    }
+
+    fn has_module(&self, url: &str) -> bool {
+        self.inner.whole_modules.borrow().contains(url)
     }
 
     fn pump_jobs(&self) -> Vec<JsError> {
@@ -1847,6 +1863,11 @@ impl<'js> JsScope for QuickScope<'js> {
         Ok(self.import(promise.into_value()))
     }
 
+    fn import_module(&self, url: &str) -> Result<JsValue, JsError> {
+        let promise = Module::import(&self.ctx, url).map_err(|e| self.error_from(e))?;
+        Ok(self.import(promise.into_value()))
+    }
+
     fn promise_state(&self, value: &JsValue) -> Option<PromiseState> {
         let JsValue::Object(o) = value else {
             return None;
@@ -1875,11 +1896,17 @@ impl<'js> JsScope for QuickScope<'js> {
     }
 }
 
-/// The module source of the realm that is importing.
-fn module_source(heap: &Weak<Heap>, ctx: &Ctx<'_>) -> rquickjs::Result<Rc<dyn ModuleSource>> {
+/// The realm that is importing, and its module source.
+fn importing(
+    heap: &Weak<Heap>,
+    ctx: &Ctx<'_>,
+) -> rquickjs::Result<(Rc<RealmInner>, Rc<dyn ModuleSource>)> {
     heap.upgrade()
         .and_then(|heap| heap.realm_of(ctx))
-        .and_then(|realm| realm.modules.borrow().clone())
+        .and_then(|realm| {
+            let source = realm.modules.borrow().clone()?;
+            Some((realm, source))
+        })
         .ok_or_else(|| Exception::throw_type(ctx, "this window is gone and loads no modules"))
 }
 
@@ -1894,8 +1921,11 @@ impl Resolver for SourceResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        module_source(&self.0, ctx)?
-            .resolve(base, name)
+        let (realm, source) = importing(&self.0, ctx)?;
+        // A script has no entry: it goes by the name it was run under.
+        let found_at = realm.module_urls.borrow().get(base).cloned();
+        source
+            .resolve(found_at.as_deref().unwrap_or(base), name)
             .map_err(|e| Exception::throw_type(ctx, &e))
     }
 }
@@ -1910,12 +1940,29 @@ impl Loader for SourceLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        let text = module_source(&self.0, ctx)?
+        let (realm, source) = importing(&self.0, ctx)?;
+        let ModuleText { source, url } = source
             .load(name)
             .map_err(|e| Exception::throw_type(ctx, &e))?;
-        let module = Module::declare(ctx.clone(), name, text)?;
+        // Before the module is declared, which loads what it imports.
+        let urls = &realm.module_urls;
+        urls.borrow_mut().insert(name.to_owned(), url.clone());
+        let outermost = realm.declaring.borrow().is_empty();
+        realm.declaring.borrow_mut().push(name.to_owned());
+        let module = Module::declare(ctx.clone(), name, source).inspect_err(|_| {
+            urls.borrow_mut().remove(name);
+        });
+        if outermost {
+            // Two that import each other are declared one within the other, and
+            // the inner one is not whole if the outer one fails.
+            let declared = realm.declaring.take();
+            if module.is_ok() {
+                realm.whole_modules.borrow_mut().extend(declared);
+            }
+        }
+        let module = module?;
         if let Ok(meta) = module.meta() {
-            let _ = meta.set("url", name);
+            let _ = meta.set("url", url);
         }
         Ok(module)
     }

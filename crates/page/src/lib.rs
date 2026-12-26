@@ -52,7 +52,8 @@ use oxidepage_bindings::{
 };
 use oxidepage_dom::{DomTree, ParseOptions, ParseSignal, Parser, StyleUpdate};
 use oxidepage_js::{
-    JsEngine, JsError, JsRealm, JsValue, ModuleSource, QuickJsEngine, QuickJsRealm, RealmOptions,
+    JsEngine, JsError, JsRealm, JsValue, ModuleSource, ModuleText, QuickJsEngine, QuickJsRealm,
+    RealmOptions,
 };
 use oxidepage_layout::LayoutEngine;
 use oxidepage_net::{
@@ -952,6 +953,7 @@ struct LoopHooks {
     errors: RefCell<VecDeque<ScriptError>>,
     /// The page's own, which knows whether a script that failed was stopped.
     script_budget: Rc<ScriptBudget>,
+    entry_module: EntryModule,
     /// The embedder's answer for `alert`/`confirm`/`prompt`; `None`
     /// auto-dismisses.
     dialog_handler: RefCell<Option<DialogHandler>>,
@@ -1005,6 +1007,7 @@ impl Default for LoopHooks {
             console: RefCell::new(VecDeque::new()),
             errors: RefCell::new(VecDeque::new()),
             script_budget: Rc::new(ScriptBudget::new(Duration::MAX)),
+            entry_module: EntryModule::default(),
             dialog_handler: RefCell::new(None),
             open_window_handler: RefCell::new(None),
             local_storage: RefCell::new(Arc::new(Mutex::new(HashMap::new()))),
@@ -1408,34 +1411,59 @@ impl HostHooks for LoopHooks {
 enum Deferred {
     /// External classic script with `defer`.
     ClassicExternal { node: NodeId, url: String },
-    /// Inline module (modules are always deferred).
-    ModuleInline { source: String, url: String },
-    /// External module.
-    ModuleExternal { url: String },
+    /// A module (they are always deferred), for the document it was found in.
+    Module {
+        node: NodeId,
+        document: NodeId,
+        module: ModuleScript,
+    },
 }
 
-/// An in-flight `async` external script, accumulating its body.
+/// The module of a `<script type=module>`.
+enum ModuleScript {
+    /// Its own text, and the base URL it runs under.
+    Inline { source: String, url: String },
+    /// The address of one the window knows modules by.
+    External { url: String },
+}
+
+/// An external script on its way, accumulating its body.
 struct AsyncScript {
-    node: NodeId,
+    /// The elements that wait for it, each with its place among the scripts
+    /// inserted with `async` set false. Only a module can have several.
+    waiting: Vec<(NodeId, Option<u64>)>,
+    /// The document whose module this is; `None` for a classic script.
+    module_of: Option<NodeId>,
     url: String,
     content_type: Option<String>,
     status: u16,
     /// [`ScriptSource::muted`].
     muted: bool,
+    /// Where the body comes from, after redirects.
+    final_url: String,
     buffer: Vec<u8>,
-    /// Dynamic scripts fire element `load`/`error`; parser async scripts use
-    /// the parser lifecycle and currently retain their existing behavior.
-    dispatch_events: bool,
-    /// Insertion sequence for dynamic scripts whose `async` was set false.
-    ordered: Option<u64>,
 }
 
-/// A completed ordered dynamic script waiting for every earlier inserted
-/// ordered script to finish fetching.
-struct CompletedDynamicScript {
+/// A script that can run, or never will, as the `<script>` that asked for it
+/// is to be told.
+struct CompletedScript {
     node: NodeId,
-    url: String,
-    result: Result<ScriptSource, String>,
+    /// The document whose module it is; `None` for a classic script.
+    module_of: Option<NodeId>,
+    script: Result<LoadedScript, String>,
+}
+
+/// What there is to run for a `<script>`.
+enum LoadedScript {
+    Classic {
+        source: ScriptSource,
+        url: String,
+    },
+    /// An external one comes with its text, unless the window had it already.
+    Module {
+        module: ModuleScript,
+        text: Option<ModuleText>,
+    },
 }
 
 /// The text of a classic script, and whose it is.
@@ -1552,7 +1580,7 @@ fn with_awaited_blob(net: &NetService, mut request: NetRequest) -> NetRequest {
 }
 
 /// Fetches one module for `frame`, blocking the page thread (tokio workers
-/// deliver the bytes). Returns its source and the URL it finally came from.
+/// deliver the bytes).
 ///
 /// The frame's document is the initiator and referrer, so a cross-origin module
 /// is detected as one (CORS-checked, no wrong SameSite cookies) rather than
@@ -1561,7 +1589,7 @@ fn fetch_module(
     net: &NetService,
     frame: &oxidepage_bindings::FrameShared,
     url: &str,
-) -> Result<(String, String), String> {
+) -> Result<ModuleText, String> {
     // Tagged with the context (ADR-0044): an untagged fetch would count as the
     // top-level document's.
     let request = with_awaited_blob(
@@ -1575,8 +1603,10 @@ fn fetch_module(
         return Err(format!("module `{url}`: HTTP {}", out.head.status));
     }
     let ct = header_content_type(&out.head.headers);
-    let source = decode_charset(&out.body, ct.as_deref());
-    Ok((source, out.head.final_url))
+    Ok(ModuleText {
+        source: decode_charset(&out.body, ct.as_deref()),
+        url: out.head.final_url,
+    })
 }
 
 /// The address `specifier` names in the script at `referrer`.
@@ -1607,6 +1637,25 @@ fn unloaded_module(url: &str) -> String {
     format!("module `{url}`: could not be loaded")
 }
 
+/// Between the page, which runs the module of a `<script>`, and the
+/// [`ModuleLoader`] that the engine asks for it and for all it imports.
+#[derive(Default)]
+struct EntryModule {
+    /// The text the page has fetched, under the URL it is asked for with.
+    text: RefCell<Option<(String, ModuleText)>>,
+    /// Whether a module could not be loaded. To script that is an exception
+    /// like any other, but a `<script>` is told of it with `error`.
+    failed_to_load: Cell<bool>,
+}
+
+impl EntryModule {
+    fn take_text_of(&self, url: &str) -> Option<ModuleText> {
+        let mut text = self.text.borrow_mut();
+        text.take_if(|(known_by, _)| known_by == url)
+            .map(|(_, text)| text)
+    }
+}
+
 /// The ES module loader of one realm: resolves specifiers and loads the text of
 /// what a module imports.
 struct ModuleLoader {
@@ -1624,13 +1673,16 @@ impl ModuleSource for ModuleLoader {
         })
     }
 
-    fn load(&self, url: &str) -> Result<String, String> {
-        fetch_module(&self.net, &self.frame, url)
-            .map(|(source, _)| source)
-            .map_err(|reason| {
-                self.hooks.report_resource_error(reason);
-                unloaded_module(url)
-            })
+    fn load(&self, url: &str) -> Result<ModuleText, String> {
+        let entry = &self.hooks.entry_module;
+        if let Some(text) = entry.take_text_of(url) {
+            return Ok(text);
+        }
+        fetch_module(&self.net, &self.frame, url).map_err(|reason| {
+            entry.failed_to_load.set(true);
+            self.hooks.report_resource_error(reason);
+            unloaded_module(url)
+        })
     }
 }
 
@@ -1692,7 +1744,10 @@ pub struct Page {
     embedder_navigation_was_download: Cell<bool>,
     in_flight: Cell<usize>,
     pending_async: RefCell<HashMap<RequestId, AsyncScript>>,
-    ordered_dynamic_ready: RefCell<BTreeMap<u64, CompletedDynamicScript>>,
+    ordered_dynamic_ready: RefCell<BTreeMap<u64, CompletedScript>>,
+    /// Inserted modules that had nothing to wait for. They run as tasks, and
+    /// not where they were inserted.
+    ready_scripts: RefCell<VecDeque<CompletedScript>>,
     next_dynamic_order: Cell<u64>,
     next_dynamic_to_run: Cell<u64>,
     /// In-flight external stylesheets, keyed by request id.
@@ -2117,6 +2172,7 @@ impl Page {
             in_flight: Cell::new(0),
             pending_async: RefCell::new(HashMap::new()),
             ordered_dynamic_ready: RefCell::new(BTreeMap::new()),
+            ready_scripts: RefCell::new(VecDeque::new()),
             next_dynamic_order: Cell::new(0),
             next_dynamic_to_run: Cell::new(0),
             pending_sheets: RefCell::new(HashMap::new()),
@@ -3652,6 +3708,7 @@ impl Page {
         self.shared.global.clear_net_worlds();
         self.deferred.borrow_mut().clear();
         self.ordered_dynamic_ready.borrow_mut().clear();
+        self.ready_scripts.borrow_mut().clear();
         self.next_dynamic_order.set(0);
         self.next_dynamic_to_run.set(0);
         self.in_flight.set(0);
@@ -3859,6 +3916,7 @@ impl Page {
             return false;
         }
         let delayed = self.in_flight.get() != 0
+            || !self.ready_scripts.borrow().is_empty()
             || self.frames.has_loading_child(self.frames.top().id())
             || self.shared.dom.borrow().has_pending_resource_updates();
         if delayed && Instant::now() < owed.due_by {
@@ -3970,7 +4028,7 @@ impl Page {
         };
 
         if script_type.as_deref() == Some("module") {
-            let module = self.prepare_module(node, src, source);
+            let module = self.defer_module(node, src, source);
             self.deferred.borrow_mut().extend(module);
             return;
         }
@@ -3990,12 +4048,10 @@ impl Page {
             return;
         };
         let Some(url) = self.script_url(node, &src) else {
-            self.hooks
-                .report_resource_error(format!("cannot resolve script src `{src}`"));
             return;
         };
         if is_async {
-            self.start_async_script(node, url);
+            self.start_external_script(node, None, url, None);
         } else if defer {
             self.deferred
                 .borrow_mut()
@@ -4009,59 +4065,74 @@ impl Page {
     }
 
     /// The deferred entry of a parser-inserted `<script type="module">`, or
-    /// `None` — reported — when its `src` names nothing.
+    /// `None` when its `src` names nothing.
+    fn defer_module(&self, node: NodeId, src: Option<String>, source: String) -> Option<Deferred> {
+        Some(Deferred::Module {
+            node,
+            document: self.document_of(node),
+            module: self.prepare_module(node, src, source)?,
+        })
+    }
+
+    /// The module of the `<script type="module">` `node`, or `None` when its
+    /// `src` names nothing.
     fn prepare_module(
         &self,
         node: NodeId,
         src: Option<String>,
         source: String,
-    ) -> Option<Deferred> {
+    ) -> Option<ModuleScript> {
         let Some(src) = src else {
             // What its imports resolve against and `import.meta.url` answers:
             // the document's *base* URL.
-            let dom = self.shared.dom.borrow();
-            let document = dom
-                .containing_document(node)
-                .unwrap_or_else(|| dom.document());
-            let url = dom.base_url_of(document);
-            return Some(Deferred::ModuleInline { source, url });
+            let url = self.shared.dom.borrow().base_url_of(self.document_of(node));
+            return Some(ModuleScript::Inline { source, url });
         };
-        let url = self.resolve_url_for(node, &src);
-        if url.is_none() {
-            self.hooks
-                .report_resource_error(format!("cannot resolve module src `{src}`"));
-        }
-        url.map(|url| Deferred::ModuleExternal { url })
+        let url = self.script_url(node, &src)?;
+        Some(ModuleScript::External { url })
     }
 
-    /// Starts an `async` external script fetch, tracked until its body
-    /// arrives (executed on arrival during the event loop).
-    fn start_async_script(&self, node: NodeId, url: String) {
-        self.start_external_classic(node, url, false, None);
-    }
-
-    /// Starts one external classic-script fetch. Dynamic scripts optionally
-    /// carry an insertion-order token and dispatch completion events.
-    fn start_external_classic(
+    /// Starts to fetch the external script of `node`, which runs when it has
+    /// arrived: a classic one, or a module of the document `module_of`.
+    /// `ordered` is its place among those that run in the order of insertion.
+    fn start_external_script(
         &self,
         node: NodeId,
+        module_of: Option<NodeId>,
         url: String,
-        dispatch_events: bool,
         ordered: Option<u64>,
     ) {
-        let id = self.net.start_resource(self.classic_request(&url, node));
+        // Released by `finish_queued_script`.
+        self.shared.dom.borrow_mut().pin(node);
+        let waiting = (node, ordered);
+        // The document asks for a module once, however many want it.
+        if module_of.is_some()
+            && let Some(same) = self
+                .pending_async
+                .borrow_mut()
+                .values_mut()
+                .find(|script| script.module_of == module_of && script.url == url)
+        {
+            same.waiting.push(waiting);
+            return;
+        }
+        let request = match module_of {
+            Some(_) => self.tag_frame(NetRequest::module(&*url, &self.initiator_for(node)), node),
+            None => self.classic_request(&url, node),
+        };
+        let id = self.net.start_resource(request);
         self.in_flight.set(self.in_flight.get() + 1);
         self.pending_async.borrow_mut().insert(
             id,
             AsyncScript {
-                node,
+                waiting: vec![waiting],
+                module_of,
+                final_url: url.clone(),
                 url,
                 content_type: None,
                 status: 0,
                 muted: false,
                 buffer: Vec::new(),
-                dispatch_events,
-                ordered,
             },
         );
     }
@@ -4074,29 +4145,60 @@ impl Page {
         for script in deferred {
             // One of them may have added a sheet the next must see.
             self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-            self.run_deferred_script(&self.shared, script);
+            self.run_deferred_script(script);
         }
     }
 
     /// Runs one deferred script in its document's own context.
-    fn run_deferred_script(&self, frame: &Rc<oxidepage_bindings::FrameShared>, script: Deferred) {
-        match script {
-            Deferred::ClassicExternal { node, url } => self.fetch_and_eval_classic(&url, node),
-            Deferred::ModuleInline { source, url } => self.eval_module(frame, &source, &url),
-            Deferred::ModuleExternal { url } => match fetch_module(&self.net, frame, &url) {
-                Ok((source, final_url)) => self.eval_module(frame, &source, &final_url),
-                Err(message) => self.hooks.report_resource_error(message),
-            },
-        }
+    fn run_deferred_script(&self, script: Deferred) {
+        let (node, document, module) = match script {
+            Deferred::ClassicExternal { node, url } => {
+                self.fetch_and_eval_classic(&url, node);
+                return;
+            }
+            Deferred::Module {
+                node,
+                document,
+                module,
+            } => (node, document, module),
+        };
+        // Fetched ahead of the engine's asking, which would be on the time that
+        // script has.
+        let text = match (&module, self.frames.of_document(document)) {
+            (ModuleScript::External { url }, Some(frame)) if !self.has_module(&frame, url) => {
+                fetch_module(&self.net, frame.shared(), url).map(Some)
+            }
+            _ => Ok(None),
+        };
+        self.finish_script(CompletedScript {
+            node,
+            module_of: Some(document),
+            script: text.map(|text| LoadedScript::Module { module, text }),
+        });
+    }
+
+    /// Whether the window of `frame` has the module that is known by `url`.
+    fn has_module(&self, frame: &frame::Frame, url: &str) -> bool {
+        self.worlds
+            .get(frame.shared().default_world())
+            .is_some_and(|world| world.realm().has_module(url))
     }
 
     /// The address of the external script of `node`. An empty `src` names none,
-    /// and not the document, which it would resolve to.
+    /// and not the document, which it would resolve to. Then the element and
+    /// the embedder have been told so.
     fn script_url(&self, node: NodeId, src: &str) -> Option<String> {
-        if src.trim_ascii().is_empty() {
-            return None;
+        let url = (!src.trim_ascii().is_empty())
+            .then(|| self.resolve_url_for(node, src))
+            .flatten();
+        if url.is_none() {
+            self.finish_script(CompletedScript {
+                node,
+                module_of: None,
+                script: Err(format!("cannot resolve script src `{src}`")),
+            });
         }
-        self.resolve_url_for(node, src)
+        url
     }
 
     /// The request for the external classic script of `node`.
@@ -4134,23 +4236,26 @@ impl Page {
     /// Fetches the classic script of `node` synchronously (blocking the parse)
     /// and evaluates it. The caller has waited for the sheets it must see.
     fn fetch_and_eval_classic(&self, url: &str, node: NodeId) {
-        match self.net.fetch_blocking(self.classic_request(url, node)) {
+        let script = match self.net.fetch_blocking(self.classic_request(url, node)) {
             Ok(out) if out.head.wire_status() < 400 => {
                 let ct = header_content_type(out.head.wire_headers());
-                let source = ScriptSource {
-                    text: decode_charset(&out.body, ct.as_deref()),
-                    muted: out.head.response_type == ResponseType::Opaque,
-                };
-                let _ = self.eval_classic_for(node, &source, url);
+                Ok(LoadedScript::Classic {
+                    source: ScriptSource {
+                        text: decode_charset(&out.body, ct.as_deref()),
+                        muted: out.head.response_type == ResponseType::Opaque,
+                    },
+                    url: url.to_owned(),
+                })
             }
             // An error page is not a script.
-            Ok(out) => self
-                .hooks
-                .report_resource_error(format!("script `{url}`: HTTP {}", out.head.wire_status())),
-            Err(e) => self
-                .hooks
-                .report_resource_error(format!("script `{url}`: {e}")),
-        }
+            Ok(out) => Err(format!("script `{url}`: HTTP {}", out.head.wire_status())),
+            Err(e) => Err(format!("script `{url}`: {e}")),
+        };
+        self.finish_script(CompletedScript {
+            node,
+            module_of: None,
+            script,
+        });
     }
 
     /// Evaluates a classic script **in the browsing context its element belongs
@@ -4219,22 +4324,49 @@ impl Page {
         });
     }
 
-    /// Evaluates a module in the default world of `frame`.
-    fn eval_module(&self, frame: &oxidepage_bindings::FrameShared, source: &str, url: &str) {
+    /// Evaluates a module in the default world of `frame`. An external one is
+    /// the window's if it has it, and `text` otherwise.
+    ///
+    /// `Some(false)` when the module itself or one it imports could not be
+    /// loaded. The page is not told that by an exception, unlike all else that
+    /// can be wrong with a module. `None` when the window could not be entered.
+    fn eval_module(
+        &self,
+        frame: &oxidepage_bindings::FrameShared,
+        module: &ModuleScript,
+        text: Option<ModuleText>,
+    ) -> Option<bool> {
+        let entry = &self.hooks.entry_module;
         self.with_cx_in(frame.default_world(), |cx| {
-            // A module that throws rejects its promise; one that gives no
-            // promise did not load, or not parse.
-            let evaluated = cx.scope.eval_module(source, url);
-            match evaluated {
-                Ok(promise) => {
-                    if let Err(throw) = cx.report_rejection_of(&promise) {
-                        report_throw(&self.hooks, throw);
-                    }
+            entry.failed_to_load.set(false);
+            // A module that throws rejects its promise.
+            let (evaluated, url) = match module {
+                ModuleScript::Inline { source, url } => (cx.scope.eval_module(source, url), url),
+                ModuleScript::External { url } => {
+                    let text = text.map(|text| (url.clone(), text));
+                    entry.text.replace(text);
+                    (cx.scope.import_module(url), url)
                 }
-                Err(error) => report_own_script(cx, &error, url),
+            };
+            entry.text.take();
+            // Before a microtask runs, which can import something else.
+            let loaded = !entry.failed_to_load.get();
+            let handled = match &evaluated {
+                Ok(promise) if loaded => cx.report_rejection_of(promise),
+                Ok(promise) => cx.handle_rejection_of(promise),
+                Err(error) => {
+                    if loaded {
+                        report_own_script(cx, error, url);
+                    }
+                    Ok(())
+                }
+            };
+            if let Err(throw) = handled {
+                report_throw(&self.hooks, throw);
             }
             oxidepage_bindings::microtask_checkpoint(cx);
-        });
+            loaded
+        })
     }
 
     /// The rendered document `node` belongs to, falling back to the page's own.
@@ -4360,11 +4492,19 @@ impl Page {
         }
         for node in updates {
             self.prepare_dynamic_script(node);
+            self.release_load_pin(node);
         }
         true
     }
 
+    /// Prepares a `<script>` that script has inserted. It may be out of the
+    /// document again by now, which changes nothing.
     fn prepare_dynamic_script(&self, node: NodeId) {
+        // No rendered context runs nothing: the element has moved to an inert
+        // document, or its frame has gone.
+        if self.frame_of(node).is_none() {
+            return;
+        }
         let prepared = {
             let dom = self.shared.dom.borrow();
             let Some(dom_node) = dom.get(node) else {
@@ -4373,8 +4513,7 @@ impl Page {
             let Some(el) = dom_node.as_element() else {
                 return;
             };
-            if !dom_node.is_connected()
-                || !el.is_html_element()
+            if !el.is_html_element()
                 || &*el.name.local != "script"
                 || dom.script_already_started(node)
             {
@@ -4400,6 +4539,12 @@ impl Page {
             )
         };
 
+        let (src, script_type, is_async, no_module, source) = prepared;
+        // Not a script yet. It may get its text later.
+        if src.is_none() && source.is_empty() {
+            return;
+        }
+
         // Claim before anything that can evaluate JS or begin asynchronous
         // work. Duplicate queue entries and later mutations become no-ops.
         if !self
@@ -4411,35 +4556,91 @@ impl Page {
             return;
         }
 
-        let (src, script_type, is_async, no_module, source) = prepared;
-        let is_classic = is_classic_script_type(script_type.as_deref());
-        // Dynamic modules/import maps and data blocks remain outside this
-        // practical layer. With module support present, nomodule classics are
-        // intentionally skipped.
-        if !is_classic || no_module {
+        let ordered = || {
+            (!is_async).then(|| {
+                let order = self.next_dynamic_order.get();
+                self.next_dynamic_order.set(order + 1);
+                order
+            })
+        };
+        if script_type.as_deref() == Some("module") {
+            self.prepare_dynamic_module(node, src, source, ordered);
+            return;
+        }
+        // Import maps and data blocks remain outside this practical layer. With
+        // module support present, nomodule classics are intentionally skipped.
+        if !is_classic_script_type(script_type.as_deref()) || no_module {
             return;
         }
 
         let Some(src) = src else {
-            if !source.is_empty() {
-                let url = self.document_url_for(node);
-                let _ = self.eval_classic_for(node, &ScriptSource::own(source), &url);
-            }
+            let url = self.document_url_for(node);
+            let _ = self.eval_classic_for(node, &ScriptSource::own(source), &url);
             return;
         };
+        if let Some(url) = self.script_url(node, &src) {
+            self.start_external_script(node, None, url, ordered());
+        }
+    }
 
-        let Some(url) = self.script_url(node, &src) else {
-            self.hooks
-                .report_resource_error(format!("cannot resolve dynamic script src `{src}`"));
-            self.fire_element_event(node, "error");
+    /// Prepares a `<script type="module">` that script has inserted. It runs as
+    /// a task once it is there, and `load` of its document waits for that.
+    fn prepare_dynamic_module(
+        &self,
+        node: NodeId,
+        src: Option<String>,
+        source: String,
+        ordered: impl FnOnce() -> Option<u64>,
+    ) {
+        let document = self.document_of(node);
+        // Asked here and not when it runs: nothing is to be fetched for a
+        // document that runs no script.
+        let Some(frame) = self.frames.of_document(document) else {
             return;
         };
-        let ordered = (!is_async).then(|| {
-            let order = self.next_dynamic_order.get();
-            self.next_dynamic_order.set(order + 1);
-            order
-        });
-        self.start_external_classic(node, url, true, ordered);
+        if !self.may_run_script(&frame) {
+            return;
+        }
+        let Some(module) = self.prepare_module(node, src, source) else {
+            return;
+        };
+        let ordered = ordered();
+        let module = match module {
+            ModuleScript::External { url } if !self.has_module(&frame, &url) => {
+                self.start_external_script(node, Some(document), url, ordered);
+                return;
+            }
+            ready => ready,
+        };
+        self.shared.dom.borrow_mut().pin(node);
+        let completed = CompletedScript {
+            node,
+            module_of: Some(document),
+            script: Ok(LoadedScript::Module { module, text: None }),
+        };
+        match ordered {
+            Some(order) => {
+                self.ordered_dynamic_ready
+                    .borrow_mut()
+                    .insert(order, completed);
+            }
+            None => self.ready_scripts.borrow_mut().push_back(completed),
+        }
+    }
+
+    /// Task source: the inserted modules that had nothing to wait for but their
+    /// turn.
+    fn drain_ready_scripts(&self) -> bool {
+        // One of them can insert another. That is for the next turn, or this
+        // one might never end.
+        let count = self.ready_scripts.borrow().len();
+        for _ in 0..count {
+            let Some(completed) = self.ready_scripts.borrow_mut().pop_front() else {
+                break;
+            };
+            self.finish_queued_script(completed);
+        }
+        self.drain_ordered_dynamic_scripts() || count > 0
     }
 
     /// Fires a simple, non-bubbling event at an element — the `load`/`error` a
@@ -4479,32 +4680,69 @@ impl Page {
             .map_or(MAIN_WORLD, |frame| frame.shared().default_world())
     }
 
-    fn finish_dynamic_script(&self, completed: CompletedDynamicScript) {
-        match completed.result {
-            // A script that throws has been loaded all the same.
-            Ok(source) => {
-                if self.eval_classic_for(completed.node, &source, &completed.url) {
-                    self.fire_element_event(completed.node, "load");
-                } else {
-                    self.fire_element_event(completed.node, "error");
-                }
-            }
-            Err(message) => {
-                self.hooks.report_resource_error(message);
-                self.fire_element_event(completed.node, "error");
-            }
-        }
+    /// [`Self::finish_script`] for one that its element has waited for. Until
+    /// then the element was pinned: it is routinely taken out of the document
+    /// as soon as it was inserted, and is owed its event all the same.
+    fn finish_queued_script(&self, completed: CompletedScript) {
+        let node = completed.node;
+        self.finish_script(completed);
+        self.release_load_pin(node);
     }
 
-    fn drain_ordered_dynamic_scripts(&self) {
+    /// Runs an external script or an inline module, and tells its element how
+    /// it was loaded. A script that throws has been loaded all the same.
+    fn finish_script(&self, completed: CompletedScript) {
+        let CompletedScript {
+            node,
+            module_of,
+            script,
+        } = completed;
+        // A module goes with the document it was prepared for, and is dropped
+        // when its element is in another by now. A classic script goes with its
+        // element.
+        let is_in = self.shared.dom.borrow().containing_document(node);
+        if module_of.is_some() && is_in.is_some() && is_in != module_of {
+            return;
+        }
+        let window = module_of.or(is_in);
+        let Some(frame) = window.and_then(|document| self.frames.of_document(document)) else {
+            // That window is gone.
+            return;
+        };
+        let event = match script {
+            Err(message) => {
+                self.hooks.report_resource_error(message);
+                "error"
+            }
+            Ok(LoadedScript::Classic { source, url }) => {
+                if self.eval_classic_for(node, &source, &url) {
+                    "load"
+                } else {
+                    "error"
+                }
+            }
+            Ok(LoadedScript::Module { module, text }) => {
+                match self.eval_module(frame.shared(), &module, text) {
+                    Some(true) if matches!(module, ModuleScript::External { .. }) => "load",
+                    Some(false) => "error",
+                    _ => return,
+                }
+            }
+        };
+        self.fire_element_event(node, event);
+    }
+
+    fn drain_ordered_dynamic_scripts(&self) -> bool {
+        let mut ran = false;
         loop {
             let next = self.next_dynamic_to_run.get();
             let completed = self.ordered_dynamic_ready.borrow_mut().remove(&next);
             let Some(completed) = completed else {
-                break;
+                return ran;
             };
+            ran = true;
             self.next_dynamic_to_run.set(next + 1);
-            self.finish_dynamic_script(completed);
+            self.finish_queued_script(completed);
         }
     }
 
@@ -5025,6 +5263,7 @@ impl Page {
         !self.hooks.timers.has_live()
             && !self.hooks.has_pending_raf()
             && self.in_flight.get() == 0
+            && self.ready_scripts.borrow().is_empty()
             && !self.script_net_pending()
             && !self.worlds.any(has_rejections)
             && self.hooks.workers.is_idle()
@@ -5293,6 +5532,8 @@ impl Page {
             // what makes an injected `MutationObserver` work at all — which is
             // what a driver's waiting is built on.
             progressed |= self.deliver_mutation_records();
+            // Modules that script has inserted with all that they need.
+            progressed |= self.drain_ready_scripts();
             // `postMessage` payloads queued by another frame's script. A task
             // source, not a synchronous hop: a listener that answers with a
             // `postMessage` back would otherwise ride the native stack
@@ -6014,7 +6255,7 @@ impl Page {
             if !self.has_container(frame) {
                 return true;
             }
-            self.run_deferred_script(frame.shared(), script);
+            self.run_deferred_script(script);
         }
         if !self.has_container(frame) {
             return true;
@@ -6117,11 +6358,12 @@ impl Page {
                 .pending_async
                 .borrow()
                 .values()
-                .any(|script| ours(script.node))
+                .any(|script| script.waiting.iter().any(|&(node, _)| ours(node)))
             || self
                 .ordered_dynamic_ready
                 .borrow()
                 .values()
+                .chain(&*self.ready_scripts.borrow())
                 .any(|script| ours(script.node))
             || self.pending_images.borrow().values().any(|image| {
                 image.frame == Some(frame.id())
@@ -6205,7 +6447,7 @@ impl Page {
             )
         };
         if script_type.as_deref() == Some("module") {
-            return self.prepare_module(node, src, source);
+            return self.defer_module(node, src, source);
         }
         if !is_classic_script_type(script_type.as_deref()) || no_module {
             return None;
@@ -6216,11 +6458,7 @@ impl Page {
             self.eval_classic_in(frame.shared(), world, &source, doc_url, Some(node));
             return None;
         };
-        let Some(url) = self.resolve_url_for(node, src.trim()) else {
-            self.hooks
-                .report_resource_error(format!("cannot resolve script src `{src}`"));
-            return None;
-        };
+        let url = self.script_url(node, &src)?;
         if defer {
             return Some(Deferred::ClassicExternal { node, url });
         }
@@ -6327,7 +6565,7 @@ impl Page {
             // The queue's pin (`push_frame_update`), released only after the
             // transition is done — the disconnect path reaches the element to
             // find which context to discard.
-            self.release_image_pin(update.node());
+            self.release_load_pin(update.node());
         }
         progressed
     }
@@ -6673,15 +6911,16 @@ impl Page {
             if started.insert(node) {
                 self.start_image_load(node);
             }
-            self.release_image_pin(node);
+            self.release_load_pin(node);
         }
     }
 
-    /// Releases one image-related pin and retries the collection the wrapper
-    /// finalizer may already have been refused. Without the retry a node whose
-    /// wrapper was GC'd while a load was queued or in flight would never be
-    /// freed at all — this pin is the last one, and nothing else comes back.
-    fn release_image_pin(&self, node: NodeId) {
+    /// Releases the pin of an image's or a script's load and retries the
+    /// collection the wrapper finalizer may already have been refused. Without
+    /// the retry a node whose wrapper was GC'd while a load was queued or in
+    /// flight would never be freed at all — this pin is the last one, and
+    /// nothing else comes back.
+    fn release_load_pin(&self, node: NodeId) {
         let mut dom = self.shared.dom.borrow_mut();
         dom.unpin(node);
         if !self.shared.parsing() && !dom.observers().has_pending_records() {
@@ -6806,7 +7045,7 @@ impl Page {
     /// counting `load`s must not see two.
     fn register_image_waiter(&self, node: NodeId, url: &str) {
         // Pin before releasing the old wait, so the node is never momentarily
-        // unpinned — `release_image_pin` collects.
+        // unpinned — `release_load_pin` collects.
         self.shared.dom.borrow_mut().pin(node);
         self.unregister_image_waiter(node);
         self.image_waiters
@@ -6832,7 +7071,7 @@ impl Page {
             dropped
         };
         for _ in 0..dropped {
-            self.release_image_pin(node);
+            self.release_load_pin(node);
         }
     }
 
@@ -7283,7 +7522,7 @@ impl Page {
             }
             // The other end of the pin `start_image_load` took, released after
             // dispatch.
-            self.release_image_pin(node);
+            self.release_load_pin(node);
         }
     }
 
@@ -7526,12 +7765,14 @@ impl Page {
                 headers,
                 internal,
                 response_type,
+                final_url,
                 ..
             } => {
                 if let Some(script) = self.pending_async.borrow_mut().get_mut(&id) {
                     let (status, headers) = wire_head(status, &headers, internal.as_deref());
                     script.status = status;
                     script.muted = response_type == ResponseType::Opaque;
+                    script.final_url = final_url;
                     script.content_type = header_content_type(headers);
                 }
             }
@@ -7541,72 +7782,68 @@ impl Page {
                 }
             }
             NetEvent::Done { .. } => {
-                let script = self.pending_async.borrow_mut().remove(&id);
-                if let Some(script) = script {
-                    self.decr_in_flight();
-                    self.net.finish(id);
-                    let result = if script.status >= 400 {
-                        Err(format!("script `{}`: HTTP {}", script.url, script.status))
-                    } else {
-                        Ok(ScriptSource {
-                            text: decode_charset(&script.buffer, script.content_type.as_deref()),
-                            muted: script.muted,
-                        })
-                    };
-                    if script.dispatch_events {
-                        let completed = CompletedDynamicScript {
-                            node: script.node,
-                            url: script.url,
-                            result,
-                        };
-                        if let Some(order) = script.ordered {
-                            self.ordered_dynamic_ready
-                                .borrow_mut()
-                                .insert(order, completed);
-                            self.drain_ordered_dynamic_scripts();
-                        } else {
-                            self.finish_dynamic_script(completed);
-                        }
-                    } else {
-                        match result {
-                            Ok(source) => {
-                                let _ = self.eval_classic_for(script.node, &source, &script.url);
-                            }
-                            Err(message) => self.hooks.report_resource_error(message),
-                        }
-                    }
-                }
+                self.complete_async_script(id, None);
             }
             NetEvent::Error { error, .. } => {
-                let script = self.pending_async.borrow_mut().remove(&id);
-                if let Some(script) = script {
-                    self.decr_in_flight();
-                    self.net.finish(id);
-                    let completed = CompletedDynamicScript {
-                        node: script.node,
-                        url: script.url.clone(),
-                        result: Err(format!("script `{}`: {error}", script.url)),
-                    };
-                    if script.dispatch_events {
-                        if let Some(order) = script.ordered {
-                            self.ordered_dynamic_ready
-                                .borrow_mut()
-                                .insert(order, completed);
-                            self.drain_ordered_dynamic_scripts();
-                        } else {
-                            self.finish_dynamic_script(completed);
-                        }
-                    } else {
-                        self.hooks.report_resource_error(match completed.result {
-                            Ok(_) => unreachable!(),
-                            Err(message) => message,
-                        });
-                    }
-                }
+                self.complete_async_script(id, Some(error.to_string()));
             }
             // Consumed by the net service before routing (ADR-0032 D8), so
             // this is unreachable rather than merely unhandled.
             NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
+        }
+    }
+
+    /// The request of an external script is over: runs the script for each of
+    /// the elements that waited for it, or has it wait for those before it.
+    fn complete_async_script(&self, id: RequestId, error: Option<String>) {
+        let Some(script) = self.pending_async.borrow_mut().remove(&id) else {
+            return;
+        };
+        self.decr_in_flight();
+        self.net.finish(id);
+        let kind = script.module_of.map_or("script", |_| "module");
+        let failure = error.or_else(|| {
+            // An error page is not a script.
+            (script.status >= 400).then(|| format!("HTTP {}", script.status))
+        });
+        let loaded = match failure {
+            Some(reason) => Err(format!("{kind} `{}`: {reason}", script.url)),
+            None => Ok(decode_charset(
+                &script.buffer,
+                script.content_type.as_deref(),
+            )),
+        };
+        for (node, ordered) in script.waiting {
+            let url = script.url.clone();
+            let completed = CompletedScript {
+                node,
+                module_of: script.module_of,
+                script: loaded.clone().map(|text| match script.module_of {
+                    None => LoadedScript::Classic {
+                        source: ScriptSource {
+                            text,
+                            muted: script.muted,
+                        },
+                        url,
+                    },
+                    Some(_) => LoadedScript::Module {
+                        module: ModuleScript::External { url },
+                        text: Some(ModuleText {
+                            source: text,
+                            url: script.final_url.clone(),
+                        }),
+                    },
+                }),
+            };
+            match ordered {
+                Some(order) => {
+                    self.ordered_dynamic_ready
+                        .borrow_mut()
+                        .insert(order, completed);
+                    self.drain_ordered_dynamic_scripts();
+                }
+                None => self.finish_queued_script(completed),
+            }
         }
     }
 

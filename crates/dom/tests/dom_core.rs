@@ -94,6 +94,21 @@ fn connected_scripts_are_queued_and_already_started_is_sticky() {
     assert!(tree.script_already_started(script));
 }
 
+/// It may be out of the document, with nobody holding it, before the page looks.
+#[test]
+fn a_queued_script_outlives_its_removal() {
+    let (mut tree, _html, body) = tree_with_body();
+    let script = tree.create_element(html_name(local_name!("script")), vec![]);
+    tree.append_child(body, script).unwrap();
+    tree.remove_child(body, script).unwrap();
+    tree.free_detached_tree_if_unpinned(script);
+    assert_eq!(tree.take_script_updates(), vec![script]);
+    assert!(tree.get(script).is_some());
+    tree.unpin(script);
+    tree.free_detached_tree_if_unpinned(script);
+    assert!(tree.get(script).is_none());
+}
+
 #[test]
 fn fragment_insertion_moves_all_children() {
     let (mut tree, _html, body) = tree_with_body();

@@ -191,6 +191,8 @@ fn answer(mut sock: TcpStream, requests: &Mutex<Vec<String>>) {
             "Access-Control-Allow-Origin: *\r\n".to_owned(),
             "export const c = 'c';",
         ),
+        // What it imports is beside `b.js`, and not beside this one.
+        "/b.js" => ("302 Found", js, "Location: /lib/b.js\r\n".to_owned(), ""),
         "/throws.js" => ("200 OK", js, String::new(), "throw new Error('secret')"),
         "/moved.js" => (
             "302 Found",
@@ -434,7 +436,7 @@ fn scripts_come_from_http_data_and_module_urls() {
                      const late = await import('{}');
                      postMessage([b, c, late.c, typeof importScripts, this === undefined]);
                  `), {{ type: 'module' }}))",
-                server.url("/lib/b.js"),
+                server.url("/b.js"),
                 server.other("/lib/c.js"),
             ),
         ),

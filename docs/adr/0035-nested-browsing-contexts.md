@@ -338,6 +338,9 @@ for.**
   stays on the frame and a task source (`drain_frame_deferred_scripts`) asks
   again each turn; the frame's `load` waits for it. Navigating the frame drops
   the list.
+- *Modules that script inserts* were ignored here as in the page. Since ADR-0058
+  (2026-12-26) they run, in the window of the document they were inserted into,
+  and `load` of the frame waits for them.
 - *`await_pending_stylesheets` counts the page's own sheets only*, as decided
   above. It had kept one page-wide counter.
 - *A message from a frame to the page waits for the page's parse*, as `load` on

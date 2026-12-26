@@ -380,6 +380,27 @@ try {
     assertEqual(text, 'Other page', 'frameLocator resolved through the <iframe>');
   });
 
+  // It waits for the element's `load`, and a module that is not there has to
+  // reject instead of leaving the driver waiting.
+  await check('addScriptTag runs a module once and says when it is missing', async () => {
+    const target = requirePage();
+    await target.goto(`${base}/index.html`);
+    const add = (path) =>
+      within(10_000, path, target.addScriptTag({ url: `${base}/${path}`, type: 'module' }));
+    await add('value.mjs');
+    await add('value.mjs');
+    const seen = await target.evaluate(async (url) => {
+      const { value } = await import(url);
+      return `${value} ${globalThis.moduleRuns}`;
+    }, `${base}/value.mjs`);
+    assertEqual(seen, 'from the module 1', 'one module');
+    const missing = await add('missing.mjs').then(
+      () => 'loaded',
+      () => 'rejected',
+    );
+    assertEqual(missing, 'rejected', 'a missing module');
+  });
+
 } finally {
   // `close`, not a teardown of the endpoint: the runner owns the server and
   // stops it when this process exits.
