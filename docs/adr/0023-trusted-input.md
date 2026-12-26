@@ -151,7 +151,9 @@ sequence can remove the element under the pointer or navigate, and a stale
 `Page::dispatch_mouse` is **not** a new task source: it is an embedder call on
 the page thread, the same position `Page::eval` occupies. A listener that
 navigates queues on `pending_navigation` and the following `run_until_stalled`
-performs it — Stage 1's existing contract.
+performs it — Stage 1's existing contract. (**Amended by ADR-0056:** on behalf
+of a driver the call performs the navigation and leaves the page's other tasks to
+the loop.)
 
 ### `javascript:` URLs
 

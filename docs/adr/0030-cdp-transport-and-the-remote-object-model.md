@@ -128,6 +128,9 @@ reported `loadingFinished`. `NetService` therefore tracks the open set itself an
 closes it through one gate, rather than inferring liveness from whether headers
 happened to have been seen.
 
+(**Amended by ADR-0055:** a redirect is reported between the two, as a second
+`requestWillBeSent` under the same id.)
+
 ### D6 — Commands run on lane threads, one per session
 
 `PageHandle::with` blocks, and an ordinary job is deferred while the page is

@@ -24,7 +24,7 @@ use std::collections::{HashMap, VecDeque};
 use bytes::Bytes;
 use oxidepage_base::RequestId;
 
-use crate::fetch::ResourceType;
+use crate::fetch::{Redirect, ResourceType};
 use crate::intercept::AuthChallenge;
 
 /// Most response bodies retained per page.
@@ -57,6 +57,14 @@ pub enum NetworkEvent {
         /// (ADR-0032 D6).
         resource_type: ResourceType,
         timestamp: f64,
+    },
+    /// The request was redirected and goes on, under the same id, as the one
+    /// `redirect` describes. Between `Requested` and `Responded`, once per
+    /// redirect of the chain.
+    Redirected {
+        id: RequestId,
+        redirect: Box<Redirect>,
+        resource_type: ResourceType,
     },
     /// Response headers arrived.
     ///
@@ -177,8 +185,9 @@ impl NetworkEvent {
     /// both halves are droppable or neither is; a full bus must not be able to
     /// deliver an opening without its closing.
     ///
-    /// `Responded` stays droppable on purpose: it is a *milestone*, not a
-    /// bracket. Losing it costs `response()` metadata and wedges nothing.
+    /// `Responded` and `Redirected` stay droppable on purpose: they are
+    /// *milestones*, not brackets. Losing one costs `response()` metadata or a
+    /// link of the redirect chain, and wedges nothing.
     #[must_use]
     pub fn is_load_bearing(&self) -> bool {
         matches!(
@@ -195,6 +204,7 @@ impl NetworkEvent {
     pub fn request_id(&self) -> RequestId {
         match self {
             NetworkEvent::Requested { id, .. }
+            | NetworkEvent::Redirected { id, .. }
             | NetworkEvent::Responded { id, .. }
             | NetworkEvent::Finished { id, .. }
             | NetworkEvent::Failed { id, .. }

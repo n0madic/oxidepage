@@ -254,6 +254,19 @@ fn behavioural(method: &str, path: &str, head: &str, body: &[u8]) -> Response {
                 body: b"<title>401</title>".to_vec(),
             },
         },
+        // Two redirects before the document below.
+        "/-/redirect" | "/-/redirect-on" => Response {
+            status: String::from("302 Found"),
+            headers: vec![(
+                String::from("Location"),
+                String::from(if path == "/-/redirect" {
+                    "/-/redirect-on"
+                } else {
+                    "/-/hello"
+                }),
+            )],
+            body: Vec::new(),
+        },
         // A plain document, for interception checks that need something real to
         // continue to.
         "/-/hello" => Response {

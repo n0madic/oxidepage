@@ -23,6 +23,7 @@ use tokio::net::TcpListener;
 /// * `/auth` — 401 `WWW-Authenticate: Basic` until an `Authorization` header
 ///   arrives, then 200 with the credentials it saw.
 /// * `/echo` — 200 whose body names the method and the path.
+/// * `/to?<url>` — 302 to `<url>`.
 /// * anything else — 200 `hello`.
 fn spawn_server() -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -57,7 +58,17 @@ fn spawn_server() -> u16 {
                         })
                         .map(|line| line["proxy-authorization:".len()..].trim().to_owned());
 
-                    let response = if head.contains("/always-401") {
+                    let redirect = head
+                        .split(' ')
+                        .nth(1)
+                        .and_then(|target| target.strip_prefix("/to?"));
+                    let response = if let Some(location) = redirect {
+                        format!(
+                            "HTTP/1.1 302 Found\r\nLocation: {location}\r\n\
+                             Set-Cookie: hop=1\r\nContent-Type: text/html; charset=x\r\n\
+                             Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    } else if head.contains("/always-401") {
                         // Never accepts, whatever it is sent — the shape that
                         // makes an unbounded retry visible.
                         String::from(
@@ -108,6 +119,11 @@ fn spawn_server() -> u16 {
     rx.recv().expect("server failed to start")
 }
 
+/// `url` from its path on, so a record reads the same whatever the port.
+fn path_of(url: &str) -> &str {
+    url.splitn(4, '/').nth(3).unwrap_or(url)
+}
+
 fn ok_response(body: &str) -> String {
     format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
@@ -136,6 +152,33 @@ impl Harness {
             events,
             log,
         }
+    }
+
+    /// The record so far, one line per event of interest here.
+    fn story(&self) -> Vec<String> {
+        self.log
+            .borrow()
+            .iter()
+            .map(|event| match event {
+                NetworkEvent::Requested { url, method, .. } => {
+                    format!("{method} {}", path_of(url))
+                }
+                NetworkEvent::Redirected { redirect, .. } => format!(
+                    "{} {} -> {} {}",
+                    path_of(&redirect.from),
+                    redirect.response.status,
+                    redirect.method,
+                    path_of(&redirect.url),
+                ),
+                NetworkEvent::Responded {
+                    status, final_url, ..
+                } => format!("{} {status}", path_of(final_url)),
+                NetworkEvent::Finished { .. } => String::from("finished"),
+                NetworkEvent::Failed { .. } => String::from("failed"),
+                NetworkEvent::Paused { .. } => String::from("paused"),
+                NetworkEvent::AuthRequired { url, .. } => format!("{} auth", path_of(url)),
+            })
+            .collect()
     }
 
     /// The id of the one request announced as paused, if any.
@@ -1152,5 +1195,190 @@ fn a_continued_request_still_fails_while_offline() {
     assert!(
         harness.failed(id),
         "a continued request must still be refused while offline"
+    );
+}
+
+// === redirects in the record (ADR-0055) ===
+
+/// Every redirect of a chain is announced between the request and the response,
+/// under one id, whichever of the two paths the request took.
+#[test]
+fn a_followed_redirect_is_in_the_record() {
+    let port = spawn_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let expected = [
+        "GET to?/to?/a",
+        "to?/to?/a 302 -> GET to?/a",
+        "to?/a 302 -> GET a",
+        "a 200",
+        "finished",
+    ];
+
+    let harness = Harness::new();
+    let id = harness.service.start_resource(NetRequest::subresource(
+        format!("{base}/to?/to?/a"),
+        &Initiator::new(format!("{base}/")),
+    ));
+    harness.pump(|h| h.terminal_count() == 1);
+    assert_eq!(harness.story(), expected);
+    let log = harness.log.borrow();
+    assert!(log.iter().all(|event| event.request_id() == id), "{log:?}");
+
+    let blocking = Harness::new();
+    blocking
+        .service
+        .fetch_blocking(NetRequest::navigation(format!("{base}/to?/to?/a")))
+        .unwrap();
+    assert_eq!(blocking.story(), expected);
+
+    // The answer that sent it on is the wire's, and is stamped with its time.
+    let log = blocking.log.borrow();
+    let (
+        Some(NetworkEvent::Requested { timestamp, .. }),
+        Some(NetworkEvent::Redirected { redirect, .. }),
+    ) = (log.first(), log.get(1))
+    else {
+        panic!("{log:?}");
+    };
+    assert_eq!(redirect.mime_type(), "text/html");
+    assert!(
+        redirect
+            .response
+            .headers
+            .contains(&(String::from("set-cookie"), String::from("hop=1"))),
+        "{redirect:?}"
+    );
+    assert!(redirect.timestamp >= *timestamp, "{log:?}");
+}
+
+/// A chain that comes to nothing still says how far it got.
+#[test]
+fn a_redirect_that_fails_is_in_the_record() {
+    let port = spawn_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let harness = Harness::new();
+    // `file:` is refused after a redirect, whatever the policy says of it.
+    harness.service.start_resource(NetRequest::subresource(
+        format!("{base}/to?file:///nowhere"),
+        &Initiator::new(format!("{base}/")),
+    ));
+    harness.pump(|h| h.terminal_count() == 1);
+    assert_eq!(
+        harness.story(),
+        [
+            "GET to?file:///nowhere",
+            "to?file:///nowhere 302 -> GET nowhere",
+            "failed"
+        ]
+    );
+}
+
+/// The hops are the operator's: whoever waits for the response gets the
+/// response and nothing before it (ADR-0046).
+#[test]
+fn whoever_waits_for_the_response_is_not_told_of_the_redirect() {
+    let port = spawn_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let harness = Harness::new();
+    harness.service.start_resource(NetRequest::subresource(
+        format!("{base}/to?/a"),
+        &Initiator::new(format!("{base}/")),
+    ));
+    let mut routed = Vec::new();
+    loop {
+        let event = harness
+            .events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the request ends");
+        let last = event.is_terminal();
+        if harness.service.note_event(&event) {
+            routed.push(event);
+        }
+        if last {
+            break;
+        }
+    }
+    assert!(
+        matches!(
+            &routed[..],
+            [
+                NetEvent::Headers { .. },
+                NetEvent::Chunk { .. },
+                NetEvent::Done { .. }
+            ]
+        ),
+        "{routed:?}"
+    );
+}
+
+/// A redirect the driver makes up is one like any other.
+#[test]
+fn a_stubbed_redirect_is_in_the_record() {
+    let port = spawn_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let harness = Harness::new();
+    enable_all(&harness);
+    let id = harness.service.start_resource(NetRequest {
+        method: String::from("POST"),
+        body: Some(b"x".to_vec()),
+        ..NetRequest::subresource(format!("{base}/stub"), &Initiator::new(format!("{base}/")))
+    });
+    harness.service.intercept().send(InterceptCommand::Fulfill {
+        id,
+        response: Box::new(FulfilledResponse {
+            status: 303,
+            status_text: String::from("See Other"),
+            headers: vec![(String::from("location"), String::from("/a"))],
+            body: Vec::new(),
+        }),
+    });
+    harness.pump(|h| h.terminal_count() == 1);
+    assert_eq!(
+        harness.story(),
+        [
+            "POST stub",
+            "paused",
+            "stub 303 -> GET a",
+            "a 200",
+            "finished"
+        ]
+    );
+}
+
+/// Credentials are asked for by where the chain ended, and the request that
+/// carries them starts there: the chain is told once.
+#[test]
+fn an_auth_retry_does_not_repeat_the_redirect() {
+    let port = spawn_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let harness = Harness::new();
+    harness.service.intercept().enable(0, "s", Vec::new(), true);
+    let id = harness.service.start_resource(NetRequest::subresource(
+        format!("{base}/to?/auth"),
+        &Initiator::new(format!("{base}/")),
+    ));
+    harness
+        .service
+        .intercept()
+        .send(InterceptCommand::release(id));
+    harness.pump(|h| h.story().iter().any(|line| line.ends_with(" auth")));
+    harness.service.intercept().send(InterceptCommand::Auth {
+        id,
+        response: AuthResponse::Provide {
+            username: String::from("alice"),
+            password: String::from("secret"),
+        },
+    });
+    harness.pump(|h| h.terminal_count() == 1);
+    assert_eq!(
+        harness.story(),
+        [
+            "GET to?/auth",
+            "paused",
+            "to?/auth 302 -> GET auth",
+            "auth auth",
+            "auth 200",
+            "finished"
+        ]
     );
 }

@@ -251,6 +251,14 @@ impl MutationObserverRegistry {
         self.observers.values().any(|s| !s.queue.is_empty())
     }
 
+    /// True if `observer` has queued records.
+    #[must_use]
+    pub fn has_records_for(&self, observer: MutationObserverId) -> bool {
+        self.observers
+            .get(&observer)
+            .is_some_and(|s| !s.queue.is_empty())
+    }
+
     /// Spec `remove` step: for each inclusive ancestor of the removed node's
     /// parent with a `subtree` registration, register a transient observer
     /// on the removed node itself.

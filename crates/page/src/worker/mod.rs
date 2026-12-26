@@ -88,7 +88,8 @@ impl ScriptLoad {
             NetEvent::Chunk { data, .. } => self.body.extend_from_slice(&data),
             NetEvent::Error { error, .. } => return Err(error.to_string()),
             // The service consumes `AuthRequired` itself.
-            NetEvent::Done { .. } | NetEvent::AuthRequired { .. } => {}
+            NetEvent::Done { .. } | NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {
+            }
         }
         Ok(())
     }

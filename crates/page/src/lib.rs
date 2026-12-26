@@ -161,8 +161,8 @@ pub use oxidepage_layout::{BoxQuads, disable_system_fonts};
 pub use oxidepage_net::{
     AuthChallenge, AuthResponse, AuthSource, CachePartition, CookieJar, CookieSource, CookieView,
     DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse, Initiator, InterceptCommand, InterceptControl,
-    NetPool, NetworkEvent, RequestOverrides, RequestPattern, ResourcePolicy, ResourceType,
-    SharedNetConfig,
+    NetPool, NetworkEvent, Redirect, RequestOverrides, RequestPattern, ResourcePolicy,
+    ResourceType, SharedNetConfig,
 };
 pub use oxidepage_paint::{DisplayList, PaintOptions};
 pub use oxidepage_raster_skia::{RasterImage, RasterOptions};
@@ -179,6 +179,16 @@ const MAX_GONE_WINDOWS: usize = 16;
 /// Wall-clock cap on waiting for subresources (async scripts, etc.) before
 /// firing `load` regardless.
 const SUBRESOURCE_BUDGET: Duration = Duration::from_secs(30);
+
+/// How far the loop goes on once what its caller waits for is there: for this
+/// many turns, and for this long if they are over sooner. Counted in turns, so
+/// that a slow machine gets as much done as a fast one.
+const EXTRA_TURNS: u32 = 16;
+const EXTRA_TIME: Duration = Duration::from_millis(100);
+
+/// How long what a command's script did at once may go on doing things at once:
+/// an inserted script that inserts the next one. The loop does the rest.
+const COMMAND_TAIL_BUDGET: Duration = Duration::from_secs(1);
 
 /// How many ` (n)` suffixes a download filename may try before giving up.
 ///
@@ -284,6 +294,18 @@ impl LoadKind {
     fn is_plain(&self) -> bool {
         self.body.is_none() && !self.reload && self.download.is_none()
     }
+}
+
+/// What `document.write` leaves behind: the markup, for the document it was
+/// called on.
+fn is_document_written(navigation: &PendingNavigation) -> bool {
+    matches!(
+        navigation,
+        PendingNavigation::ReplaceDocument {
+            preserve_contexts: true,
+            ..
+        }
+    )
 }
 
 /// The fragment of a URL, `None` when it has none or does not parse. Comparing
@@ -2572,9 +2594,8 @@ impl Page {
     /// link, submitting a form — on the resulting `click`.
     ///
     /// Layout is flushed first, because hit testing needs boxes. The whole
-    /// sequence runs inside one JS entry, then the event loop is drained: a
-    /// listener that navigates queues the navigation and the drain performs it,
-    /// which is the same contract [`Page::eval`] has.
+    /// sequence runs inside one JS entry, and a navigation it queued is
+    /// performed before this returns ([`Page::finish_input`]).
     ///
     /// This is the shape CDP's `Input.dispatchMouseEvent` maps onto one-to-one.
     pub fn dispatch_mouse(&self, input: oxidepage_bindings::MouseInput) {
@@ -2606,7 +2627,7 @@ impl Page {
         if let Err(throw) = result {
             report_throw(&self.hooks, throw);
         }
-        self.run_until_stalled();
+        self.finish_input();
     }
 
     /// Synthesizes one trusted key event at the focused element (or the body).
@@ -2637,7 +2658,7 @@ impl Page {
         if let Err(throw) = result {
             report_throw(&self.hooks, throw);
         }
-        self.run_until_stalled();
+        self.finish_input();
     }
 
     /// Inserts text at the caret as a single edit, with no key events — a paste
@@ -2656,7 +2677,7 @@ impl Page {
         if let Err(throw) = result {
             report_throw(&self.hooks, throw);
         }
-        self.run_until_stalled();
+        self.finish_input();
     }
 
     /// Synthesizes a wheel tick at viewport CSS coordinates `(x, y)`.
@@ -2696,7 +2717,7 @@ impl Page {
         if let Err(throw) = result {
             report_throw(&self.hooks, throw);
         }
-        self.run_until_stalled();
+        self.finish_input();
     }
 
     /// Drains the navigation milestone stream (see [`NavigationEvent`]).
@@ -3815,7 +3836,11 @@ impl Page {
         self.shared
             .mark_timing(TimingMilestone::DomContentLoadedEnd);
         self.record_document_milestone(NavigationEventKind::DomContentLoaded);
-        self.run_until_stalled();
+        // With a driver on the port the loop above has the rest, commands
+        // included: here they would wait for a page that never rests.
+        if wait_until == WaitUntil::Load || self.cmd_rx.borrow().is_none() {
+            self.run_until_stalled();
+        }
 
         // What is left is waiting for async scripts and subresources, and then
         // `load` on the window.
@@ -4500,6 +4525,81 @@ impl Page {
         self.run_until_stalled_until(Instant::now() + SUBRESOURCE_BUDGET);
     }
 
+    /// The end of an evaluation: runs what the script started and its caller
+    /// may count on.
+    ///
+    /// Without a loop above, that is everything that is ready to run. In a job
+    /// there is one, and it gets to the page's tasks as soon as the job is over
+    /// — while a driver is waiting for the answer, and a page that always has a
+    /// task ready would keep it waiting until the command timed out (ADR-0056).
+    /// So a job does only what a browser has done by the time the script
+    /// returns: microtasks, inserted scripts and custom elements, a document
+    /// written or a fragment changed. What script told the driver goes out too,
+    /// ahead of the answer.
+    pub(crate) fn finish_command(&self) {
+        if !self.in_job.get() {
+            self.run_until_stalled();
+            return;
+        }
+        let deadline = Instant::now() + COMMAND_TAIL_BUDGET;
+        loop {
+            let mut ran = false;
+            if !self.suspended.get() {
+                self.flush_unclosed_script_parser();
+                let done_at_once = self
+                    .shared
+                    .take_pending_navigation_if(|next| self.is_synchronous(next));
+                if let Some(navigation) = done_at_once {
+                    self.run_queued_navigation(navigation, WaitUntil::DomContentLoaded);
+                    ran = true;
+                }
+                ran |= self.drain_frame_navigations_if(is_document_written);
+                self.drain_style_updates();
+                ran |= self.drain_script_updates();
+                ran |= self.drain_custom_element_reactions();
+                // Those were followed by the microtasks of everything above,
+                // which may have inserted a script themselves.
+                ran |= self.drain_script_updates();
+            }
+            ran |= self.pump_non_main_jobs();
+            ran |= self.deliver_mutation_records();
+            ran |= self.drain_binding_events();
+            if !ran || self.closing.get() || Instant::now() >= deadline {
+                return;
+            }
+        }
+    }
+
+    /// The end of an input event: [`Page::finish_command`], and then the
+    /// navigation the event has started, up to `DOMContentLoaded`.
+    ///
+    /// A browser answers before that and announces the navigation first, which
+    /// is what makes a driver's `click()` wait for it. That announcement is not
+    /// made here, so the answer waits instead.
+    fn finish_input(&self) {
+        self.finish_command();
+        if self.in_job.get()
+            && !self.stop_waiting()
+            && let Some(navigation) = self.shared.take_pending_navigation()
+        {
+            self.run_queued_navigation(navigation, WaitUntil::DomContentLoaded);
+        }
+    }
+
+    /// Whether script finds `navigation` done as soon as it has asked for it.
+    fn is_synchronous(&self, navigation: &PendingNavigation) -> bool {
+        match navigation {
+            PendingNavigation::Load {
+                url,
+                body: None,
+                reload: false,
+                download: None,
+                ..
+            } => self.is_same_document(url),
+            other => is_document_written(other),
+        }
+    }
+
     // === The embedder command port (ADR-0027 D2–D5) ===
 
     /// The one blocking wait: park until a net event arrives, a command
@@ -4740,9 +4840,20 @@ impl Page {
     /// three rules — give up on close/suspend, fold in every deadline, stop
     /// when the command port disconnects — by construction.
     fn wait_until(&self, budget: Duration, done: impl Fn(&Self) -> bool) {
+        self.wait_until_or(budget, done, |_| false);
+    }
+
+    /// [`Self::wait_until`] for a caller that has no use for what the page does
+    /// after `enough`: see [`Self::run_until_stalled_or`].
+    fn wait_until_or(
+        &self,
+        budget: Duration,
+        done: impl Fn(&Self) -> bool,
+        enough: impl Fn(&Self) -> bool,
+    ) {
         let end = Instant::now() + budget;
         loop {
-            self.run_until_stalled_until(end);
+            self.run_until_stalled_or(end, &enough);
             if done(self) || self.stop_waiting() {
                 return;
             }
@@ -5010,6 +5121,35 @@ impl Page {
     /// spinning; this deadline is a hard backstop so no now-runnable workload
     /// (timers, floods of net events) can keep the loop from returning.
     fn run_until_stalled_until(&self, deadline: Instant) {
+        self.run_until_stalled_or(deadline, |_| false);
+    }
+
+    /// [`Self::run_until_stalled_until`] for a caller that waits for one thing:
+    /// once `done` says it is there, the loop goes on for [`EXTRA_TURNS`].
+    ///
+    /// Not zero, because what is ready then has always had its turn, and markup
+    /// relies on it: the script after an `<iframe>` finds the frame loaded. Not
+    /// until nothing is left either. A page that always has a task ready would
+    /// hold the parser at every script for as long as the wait may take.
+    fn run_until_stalled_or(&self, deadline: Instant, done: impl Fn(&Self) -> bool) {
+        let mut extra: Option<(u32, Instant)> = None;
+        let mut enough = || {
+            let now = Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            if !done(self) {
+                extra = None;
+                return false;
+            }
+            let (turns, since) = extra.get_or_insert((0, now));
+            *turns += 1;
+            *turns > EXTRA_TURNS && now.duration_since(*since) >= EXTRA_TIME
+        };
+        // The driver and the page take turns. A command leaves the tasks of its
+        // script to the page's turn, so without one a driver that always has
+        // the next command ready would keep the page from ever running them.
+        let mut drivers_turn = true;
         loop {
             let mut stats = self.stats.get();
             stats.turns += 1;
@@ -5093,7 +5233,7 @@ impl Page {
                 // branch runs. Two documents whose `load` handlers navigate to
                 // each other would otherwise loop forever, and `settle(budget)`
                 // would never return however small the budget.
-                if Instant::now() >= deadline {
+                if enough() {
                     break;
                 }
                 // The document is gone; restart the drain order against the
@@ -5104,10 +5244,11 @@ impl Page {
             // queued navigation invalidates every node id a job might be
             // holding; before the page's own sources, because a job is the
             // driver's turn and must not be starved by page work.
-            if self.drain_commands() {
-                if self.closing.get() || Instant::now() >= deadline {
+            if drivers_turn && self.drain_commands() {
+                if self.closing.get() || enough() {
                     break;
                 }
+                drivers_turn = false;
                 // A job may have navigated or run script; restart the drain
                 // order rather than finishing this pass against a stale view.
                 continue;
@@ -5116,7 +5257,9 @@ impl Page {
             // its browsing context *before* anything routes work at it: a
             // style update or an image in the child document needs that
             // frame's engines to already exist.
-            let mut progressed = self.drain_frame_updates();
+            // Commands that were not looked for count as work that is left.
+            let mut progressed = !std::mem::replace(&mut drivers_turn, true);
+            progressed |= self.drain_frame_updates();
             // A nested context navigating *itself* — its own script, a link
             // with no `target`, a form submission. Immediately after the frame
             // updates, and for the same reason the page's own navigation drain
@@ -5225,7 +5368,7 @@ impl Page {
                     .set(Instant::now() + Duration::from_millis(16));
                 progressed = true;
             }
-            if !progressed || self.closing.get() || Instant::now() >= deadline {
+            if !progressed || self.closing.get() || enough() {
                 break;
             }
         }
@@ -5244,9 +5387,9 @@ impl Page {
     pub fn settle(&self, budget: Duration) {
         self.wait_until(budget, Self::is_idle);
         // Idle reached rather than the budget running out — the distinction a
-        // `NetworkIdle` milestone is there to record. Once per document: every
-        // `eval`/`dispatch_*` ends in a settle that reaches idle, and one
-        // milestone per call is noise the stream would never stop growing by.
+        // `NetworkIdle` milestone is there to record. Once per document: an
+        // embedder settles after every step it takes, and one milestone per
+        // call is noise the stream would never stop growing by.
         if self.is_idle() && !self.network_idle_recorded.replace(true) {
             self.record_document_milestone(NavigationEventKind::NetworkIdle);
         }
@@ -5265,9 +5408,10 @@ impl Page {
         // This is the one point every asynchronous response passes through;
         // the synchronous path records itself inside `fetch_blocking`.
         if !self.net.note_event(&event) {
-            // An auth challenge the driver said it would answer: the service
-            // re-parks the request under the same id and nothing downstream
-            // ever learns the response arrived (ADR-0032 D8).
+            // A redirect, which is in the record now and nobody else's
+            // business; or an auth challenge the driver said it would answer:
+            // the service re-parks the request under the same id and nothing
+            // downstream ever learns the response arrived (ADR-0032 D8).
             self.net.begin_auth_pause(event);
             return;
         }
@@ -5575,6 +5719,12 @@ impl Page {
     /// frame's queue alone, so every such navigation was silently dropped
     /// (ADR-0035 D5).
     fn drain_frame_navigations(&self) -> bool {
+        self.drain_frame_navigations_if(|_| true)
+    }
+
+    /// [`Self::drain_frame_navigations`], for the contexts whose next one is
+    /// `wanted`.
+    fn drain_frame_navigations_if(&self, wanted: fn(&PendingNavigation) -> bool) -> bool {
         let mut progressed = false;
         for frame in self.frames.pre_order() {
             // The list is a snapshot, and a navigation performed inside this
@@ -5593,7 +5743,7 @@ impl Page {
             let Some(owner) = frame.owner() else {
                 continue; // the top-level frame has its own drain
             };
-            let Some(navigation) = frame.shared().take_pending_navigation() else {
+            let Some(navigation) = frame.shared().take_pending_navigation_if(wanted) else {
                 continue;
             };
             progressed = true;
@@ -7047,7 +7197,7 @@ impl Page {
             }
             // Consumed by the net service before routing (ADR-0032 D8), so
             // this is unreachable rather than merely unhandled.
-            NetEvent::AuthRequired { .. } => {}
+            NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
         }
     }
 
@@ -7301,7 +7451,7 @@ impl Page {
             }
             // Consumed by the net service before routing (ADR-0032 D8), so
             // this is unreachable rather than merely unhandled.
-            NetEvent::AuthRequired { .. } => {}
+            NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
         }
     }
 
@@ -7441,7 +7591,7 @@ impl Page {
             }
             // Consumed by the net service before routing (ADR-0032 D8), so
             // this is unreachable rather than merely unhandled.
-            NetEvent::AuthRequired { .. } => {}
+            NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
         }
     }
 
@@ -7910,7 +8060,7 @@ impl Page {
             }
             // Consumed by the net service before routing (ADR-0032 D8), so
             // this is unreachable rather than merely unhandled.
-            NetEvent::AuthRequired { .. } => {}
+            NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
         }
     }
 
@@ -7970,9 +8120,8 @@ impl Page {
     /// frame run its scripts, and post what they had to say, before the
     /// `<script>` after the `<iframe>` had put up a listener.
     fn await_pending_stylesheets(&self, budget: Duration) {
-        self.wait_until(budget, |page| {
-            !page.has_pending_sheet(oxidepage_base::MAIN_FRAME)
-        });
+        let loaded = |page: &Self| !page.has_pending_sheet(oxidepage_base::MAIN_FRAME);
+        self.wait_until_or(budget, loaded, loaded);
     }
 
     fn fire_timer(&self, timer: Timer) {

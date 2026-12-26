@@ -94,7 +94,7 @@ impl RealmGroup {
             .find(|member| member.custom_wrappers.borrow().contains_key(&node))
     }
 
-    fn any(&self, test: impl Fn(&WorldState) -> bool) -> bool {
+    pub(crate) fn any(&self, test: impl Fn(&WorldState) -> bool) -> bool {
         let members = self.members.borrow();
         members
             .iter()

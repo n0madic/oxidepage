@@ -46,7 +46,7 @@ use crate::client::HttpClient;
 use crate::cookies::CookieJar;
 use crate::error::{NetError, NetResult};
 use crate::fetch::{
-    FetchEngine, FetchOutcome, InternalHead, NetRequest, RequestDefaults, ResourceType,
+    FetchEngine, FetchOutcome, InternalHead, NetRequest, Redirect, RequestDefaults, ResourceType,
     ResponseHead, ResponseType, SharedFetchParts, basic_auth_header, parse_auth_challenge,
 };
 use crate::intercept::{
@@ -80,6 +80,14 @@ pub enum NetEvent {
     Done { id: RequestId },
     /// The request failed.
     Error { id: RequestId, error: NetError },
+    /// **Internal.** A spawned fetch was redirected and goes on. For the
+    /// record only: [`NetService::note_event`] consumes it, because whoever
+    /// waits for the response is script's side and must not learn of the hops
+    /// (ADR-0055).
+    Redirected {
+        id: RequestId,
+        redirect: Box<Redirect>,
+    },
     /// **Internal.** A spawned fetch met an auth challenge the driver said it
     /// would answer (ADR-0032 D8). Carries the response *unstated* so
     /// `Default`/`CancelAuth` can deliver it unchanged, and the request so
@@ -104,6 +112,7 @@ impl NetEvent {
             | NetEvent::Chunk { id, .. }
             | NetEvent::Done { id, .. }
             | NetEvent::Error { id, .. }
+            | NetEvent::Redirected { id, .. }
             | NetEvent::AuthRequired { id, .. } => *id,
         }
     }
@@ -117,6 +126,7 @@ impl NetEvent {
             | NetEvent::Chunk { id, .. }
             | NetEvent::Done { id, .. }
             | NetEvent::Error { id, .. }
+            | NetEvent::Redirected { id, .. }
             | NetEvent::AuthRequired { id, .. } => *id = new,
         }
         self
@@ -631,6 +641,19 @@ impl NetService {
         });
     }
 
+    /// Announces that `id` was redirected and goes on.
+    fn note_redirect(&self, id: RequestId, redirect: Redirect) {
+        // Only while it is open: an aborted request has reported its outcome.
+        let resource_type = self.open.borrow().get(&id).map(|open| open.resource_type);
+        if let Some(resource_type) = resource_type {
+            self.notify(NetworkEvent::Redirected {
+                id,
+                redirect: Box::new(redirect),
+                resource_type,
+            });
+        }
+    }
+
     /// Records and announces a completed synchronous fetch.
     ///
     /// The blocking path produces **no** `NetEvent`, so without this the main
@@ -687,8 +710,10 @@ impl NetService {
     /// and observer belong to the page thread.
     ///
     /// Reports `false` when the service consumed the event itself, which the
-    /// caller must take as "do not route this any further". Only the internal
-    /// [`NetEvent::AuthRequired`] answers that way.
+    /// caller must take as "do not route this any further". The internal ones
+    /// answer that way: [`NetEvent::Redirected`], which is a matter of record
+    /// only, and [`NetEvent::AuthRequired`], which the caller hands to
+    /// [`NetService::begin_auth_pause`].
     pub fn note_event(&self, event: &NetEvent) -> bool {
         match event {
             NetEvent::Headers {
@@ -771,6 +796,10 @@ impl NetService {
                         timestamp: epoch_ms(),
                     });
                 }
+            }
+            NetEvent::Redirected { id, redirect } => {
+                self.note_redirect(*id, (**redirect).clone());
+                return false;
             }
             // Not a milestone but a *second pause* under the same id (ADR-0032
             // D8), reusing the same map, the same release paths and the same
@@ -879,13 +908,7 @@ impl NetService {
             let hops = self.fulfilled_hops.borrow().get(&id).copied().unwrap_or(0);
             if hops < MAX_FULFILLED_REDIRECTS {
                 self.fulfilled_hops.borrow_mut().insert(id, hops + 1);
-                request.url = target;
-                // A stubbed redirect changes the method exactly as a real one
-                // does, or a stubbed `303` would re-POST to the target.
-                if matches!(response.status, 301..=303) && request.method != "HEAD" {
-                    request.method = String::from("GET");
-                    request.body = None;
-                }
+                self.follow_fulfilled(id, &mut request, target, response);
                 self.spawn_fetch_with(id, request);
                 return;
             }
@@ -899,6 +922,39 @@ impl NetService {
             return;
         }
         emit_outcome(&self.tx, id, fulfilled_outcome(&request.url, response));
+    }
+
+    /// Turns `request` into the one a driver's stubbed redirect asks for, and
+    /// announces it like a redirect from the network.
+    fn follow_fulfilled(
+        &self,
+        id: RequestId,
+        request: &mut NetRequest,
+        target: String,
+        response: FulfilledResponse,
+    ) {
+        // A stubbed redirect changes the method exactly as a real one does, or
+        // a stubbed `303` would re-POST to the target.
+        if matches!(response.status, 301..=303) && request.method != "HEAD" {
+            request.method = String::from("GET");
+            request.body = None;
+        }
+        let from = std::mem::replace(&mut request.url, target);
+        self.note_redirect(
+            id,
+            Redirect {
+                from,
+                response: InternalHead {
+                    status: response.status,
+                    status_text: response.status_text,
+                    headers: response.headers,
+                },
+                url: request.url.clone(),
+                method: request.method.clone(),
+                headers: request.headers.clone(),
+                timestamp: epoch_ms(),
+            },
+        );
     }
 
     fn spawn_fetch_with(&self, id: RequestId, request: NetRequest) {
@@ -952,7 +1008,17 @@ impl NetService {
             // above is narrow — it duplicates the body, and a large POST is
             // exactly the request a driver is least likely to be intercepting.
             let retry = handle_auth.then(|| request.clone());
-            match engine.fetch(request).await {
+            let outcome = engine
+                .fetch_reporting(request, |redirect| {
+                    if !cancel.load(Ordering::Relaxed) {
+                        let _ = tx.send(NetEvent::Redirected {
+                            id,
+                            redirect: Box::new(redirect),
+                        });
+                    }
+                })
+                .await;
+            match outcome {
                 Ok(out) if !cancel.load(Ordering::Relaxed) => {
                     if let Some(mut retry) = retry
                         && let Some(challenge) = parse_auth_challenge(
@@ -1397,11 +1463,7 @@ impl NetService {
                     // document path, where a bodyless 302 is a blank page.
                     match fulfilled_redirect_target(&request.url, &response) {
                         Some(target) => {
-                            if matches!(response.status, 301..=303) && request.method != "HEAD" {
-                                request.method = String::from("GET");
-                                request.body = None;
-                            }
-                            request.url = target;
+                            self.follow_fulfilled(id, &mut request, target, *response);
                         }
                         None => return Ok(fulfilled_outcome(&request.url, *response)),
                     }
@@ -1422,7 +1484,7 @@ impl NetService {
         if self.is_offline_for(&request) {
             return Err(offline_error());
         }
-        let mut outcome = self.block_on_fetch(&request)?;
+        let mut outcome = self.block_on_fetch(id, &request)?;
         // The retry is a *second pause* under the same id, not a new mechanism.
         if intercepted && self.intercept.config().handle_auth {
             let challenge = parse_auth_challenge(
@@ -1443,7 +1505,7 @@ impl NetService {
                     // no. The second 401 is what the page then sees.
                     retarget_to_challenger(&mut request, &outcome.head.final_url);
                     apply_basic_auth(&mut request, challenge.source, &username, &password);
-                    outcome = self.block_on_fetch(&request)?;
+                    outcome = self.block_on_fetch(id, &request)?;
                 }
                 // `Default`, `CancelAuth` and the timeout all leave the stashed
                 // 401/407 standing, which is what the page then sees.
@@ -1454,16 +1516,26 @@ impl NetService {
 
     /// One `block_on`, with emulated latency charged outside the request's own
     /// timeout (ADR-0032 D9).
-    fn block_on_fetch(&self, request: &NetRequest) -> NetResult<FetchOutcome> {
+    ///
+    /// The redirects are announced after it, with the times they happened at:
+    /// an observer runs on this thread, and may not run inside `block_on`.
+    fn block_on_fetch(&self, id: RequestId, request: &NetRequest) -> NetResult<FetchOutcome> {
         let latency = self.intercept.config().latency;
         let engine = self.engine.clone();
         let request = request.clone();
-        self.pool.handle().block_on(async move {
+        let mut redirects = Vec::new();
+        let outcome = self.pool.handle().block_on(async {
             if !latency.is_zero() {
                 tokio::time::sleep(latency).await;
             }
-            engine.fetch(request).await
-        })
+            engine
+                .fetch_reporting(request, |redirect| redirects.push(redirect))
+                .await
+        });
+        for redirect in redirects {
+            self.note_redirect(id, redirect);
+        }
+        outcome
     }
 }
 
@@ -1631,7 +1703,7 @@ fn offline_error() -> NetError {
 /// Wall clock rather than monotonic because a driver correlates these with the
 /// page's own `Date.now()`-based records — console lines, navigation
 /// milestones — which are all epoch-based.
-fn epoch_ms() -> f64 {
+pub(crate) fn epoch_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |since| since.as_secs_f64() * 1000.0)

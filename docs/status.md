@@ -361,6 +361,17 @@ v1 limits.
   been replaced. After `DOMContentLoaded` the event loop finishes the load and
   serves the driver's commands between its tasks. `waitUntil: 'networkidle0'`
   works. The parse itself still holds the page's thread.
+- **Requests say what they are (ADR-0055)**: done. `Accept` follows what the
+  request is for, `Sec-Fetch-*` go to every trustworthy URL, and a same-origin
+  `GET` by `fetch()` no longer names its `Origin`. A driver is told of every
+  redirect (`redirectChain()`, `redirectedFrom()`), except under interception.
+- **Commands answer while the page works (ADR-0056)**: done. `evaluate`, clicks
+  and keys answer once the script has returned and what a browser does at once
+  is done. They used to wait until no task was ready, up to 30 seconds. The tasks
+  that the script started run after the answer, a navigation among them: a script
+  has to wait for it, as with Chrome. A click still waits for the navigation it
+  started. A page whose DOM only a driver watches no longer freezes
+  for ten seconds when it changes it (Puppeteer's `waitForSelector`).
 - **A window ends with its document (ADR-0053)**: done. Every navigation of the
   page to a new document gets a new global object, as a frame's always did, so
   no script, listener or patched built-in of one site reaches the next.
@@ -1050,7 +1061,11 @@ would report a throttle that is not there. Auth is **Basic** only; Digest, NTLM
 and Negotiate are refused rather than downgraded, and there is no credential
 cache. No HAR recording, no WebSocket interception (there is no `WebSocket` in
 the engine), no service workers. A response is reported as the server sent it,
-including a cross-origin one that is opaque to script (ADR-0046). Response
+including a cross-origin one that is opaque to script (ADR-0046). A request
+pauses once, at its first URL, and its redirects are followed without asking; a
+driver that intercepts is not shown them (ADR-0055). Fonts are fetched without
+CORS, which their `Sec-Fetch-Mode` admits, and there is no CORS preflight.
+Response
 timing phases are absent, and `requestWillBeSent` carries
 `initiator: { type: "other" }`.
 

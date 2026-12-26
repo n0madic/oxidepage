@@ -51,6 +51,8 @@ the blocking wait allows. This is how a frame's `load` already worked.
 The guard that keeps commands out of a load (`navigating`, `parsing`) holds until
 `DOMContentLoaded` and no longer, because nothing of the parser is on the stack
 after it. So a driver's commands run between the tasks of the rest of the load.
+(**Amended by ADR-0056:** the navigation used to run the loop to rest once more
+before it returned, which on a busy page kept them out for 30 seconds.)
 
 A navigation that comes in the meantime replaces the document, whether the driver
 or the document asked for it, and the `load` that was owed is owed no more. One

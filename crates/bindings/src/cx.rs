@@ -611,8 +611,23 @@ impl BindCx<'_> {
         if self.state.group.mutation_microtask_queued.get() {
             return Ok(());
         }
-        if !self.state.dom.borrow().observers().has_pending_records() {
-            return Ok(());
+        {
+            let dom = self.state.dom.borrow();
+            let records = dom.observers();
+            // The microtask delivers to the observers of this runtime. Those of
+            // another one get theirs from the event loop, and a microtask
+            // queued for them would find nothing to do and be queued again as
+            // it returns, for as long as a script may run.
+            if !records.has_pending_records()
+                || !self.state.group.any(|world| {
+                    let observers = world.observers.borrow();
+                    observers
+                        .iter()
+                        .any(|entry| records.has_records_for(entry.id))
+                })
+            {
+                return Ok(());
+            }
         }
         let (enqueue, notify) =
             self.with_js(|js| (js.enqueue_microtask.clone(), js.mutation_notify.clone()))?;

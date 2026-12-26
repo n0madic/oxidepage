@@ -32,6 +32,7 @@ use crate::data;
 use crate::error::{NetError, NetResult};
 use crate::file;
 use crate::intercept::{AuthChallenge, AuthSource};
+use crate::metadata::{Destination, FetchSite, fetch_metadata};
 use crate::policy::ResourcePolicy;
 
 /// Cookie/credentials mode (Fetch `credentials`).
@@ -508,6 +509,37 @@ pub struct InternalHead {
     pub headers: Vec<(String, String)>,
 }
 
+/// One redirect of a chain, followed: who sent it, and the request that goes
+/// out instead (ADR-0055).
+///
+/// For whoever drives the page and nobody else. Where another origin's redirect
+/// led, and what it answered, is not for script to learn (ADR-0046).
+#[derive(Clone, Debug)]
+pub struct Redirect {
+    /// The URL that answered with the redirect.
+    pub from: String,
+    /// Its head, as it was on the wire.
+    pub response: InternalHead,
+    pub url: String,
+    pub method: String,
+    /// The headers its maker gave the request, less the credentials that do not
+    /// follow it to another origin.
+    pub headers: Vec<(String, String)>,
+    /// Unix-epoch milliseconds.
+    pub timestamp: f64,
+}
+
+impl Redirect {
+    /// The MIME type the redirect itself claims, empty when it names none.
+    #[must_use]
+    pub fn mime_type(&self) -> String {
+        crate::service::mime_of(&crate::service::header_value(
+            &self.response.headers,
+            "content-type",
+        ))
+    }
+}
+
 /// The head of a completed response.
 ///
 /// `status`, `status_text` and `headers` are what **script** may observe. The
@@ -794,8 +826,19 @@ impl FetchEngine {
     /// by [`ResourcePolicy::request_timeout`]; exceeding it yields
     /// [`NetErrorKind::Timeout`] instead of hanging on a slow or silent server.
     pub async fn fetch(&self, request: NetRequest) -> NetResult<FetchOutcome> {
+        self.fetch_reporting(request, |_| {}).await
+    }
+
+    /// [`FetchEngine::fetch`], telling `on_redirect` of each redirect as it is
+    /// followed. Told of a chain that fails later, too: that is when it matters
+    /// most how far it got.
+    pub async fn fetch_reporting(
+        &self,
+        request: NetRequest,
+        on_redirect: impl FnMut(Redirect) + Send,
+    ) -> NetResult<FetchOutcome> {
         let overall = self.policy.request_timeout;
-        match tokio::time::timeout(overall, self.fetch_inner(request)).await {
+        match tokio::time::timeout(overall, self.fetch_inner(request, on_redirect)).await {
             Ok(result) => result,
             Err(_elapsed) => Err(NetError::new(
                 NetErrorKind::Timeout,
@@ -804,7 +847,11 @@ impl FetchEngine {
         }
     }
 
-    async fn fetch_inner(&self, request: NetRequest) -> NetResult<FetchOutcome> {
+    async fn fetch_inner(
+        &self,
+        request: NetRequest,
+        mut on_redirect: impl FnMut(Redirect) + Send,
+    ) -> NetResult<FetchOutcome> {
         let now = SystemTime::now();
         let mut url = Url::parse(&request.url)
             .map_err(|e| NetError::invalid_url(format!("{}: {e}", request.url)))?;
@@ -861,6 +908,8 @@ impl FetchEngine {
         // across origins continues with an opaque origin, so later hops carry
         // `Origin: null` instead of naming the initiator.
         let mut origin_opaque = false;
+        // The same for `Sec-Fetch-Site`, which counts every URL of the chain.
+        let mut fetch_site: Option<FetchSite> = None;
 
         // HTTP cache (RFC 9111): only a plain same-origin GET with no body is
         // cacheable, or one that takes the whole page there from its own site.
@@ -901,6 +950,7 @@ impl FetchEngine {
 
             let cross_origin = is_cross_origin(initiator, &url);
             cross_origin_taint |= cross_origin;
+            fetch_site = fetch_site.max(initiator.map(|origin| FetchSite::of(origin, &url)));
             if cross_origin {
                 match request.mode {
                     RequestMode::SameOrigin => {
@@ -923,21 +973,26 @@ impl FetchEngine {
                 Credentials::SameOrigin => !cross_origin,
             };
 
-            let origin = request_origin(&method, request.mode, initiator, origin_opaque);
+            let origin = request_origin(
+                &method,
+                request.mode == RequestMode::Cors && cross_origin_taint,
+                initiator,
+                origin_opaque,
+            );
             let hreq = self.build_request(
+                &request,
                 &method,
                 &url,
                 &body,
                 &headers,
-                request.header_overrides.as_ref(),
                 // Dropped the moment a redirect crosses origin, exactly as the
                 // credential-bearing script headers above are: credentials
                 // answered to one origin's challenge must not follow a redirect
                 // to another.
                 auth.as_ref(),
-                request.mode,
                 referrer_source.as_ref(),
                 origin.as_deref(),
+                fetch_site,
                 send_cookies,
                 same_site_context(&method, request.top_level, initiator, &url),
                 now,
@@ -983,7 +1038,15 @@ impl FetchEngine {
                     }
                 }
                 downgrade_method(status, &mut method, &mut body);
-                url = next;
+                let from = std::mem::replace(&mut url, next);
+                on_redirect(Redirect {
+                    from: from.to_string(),
+                    response: wire_head(&parts),
+                    url: url.to_string(),
+                    method: method.to_string(),
+                    headers: headers.clone(),
+                    timestamp: crate::service::epoch_ms(),
+                });
                 hops += 1;
                 redirected = true;
                 // Drop the redirect's body and loop (per-hop SSRF re-check).
@@ -1064,11 +1127,7 @@ impl FetchEngine {
             // response exposes only its CORS-visible headers.
             // The unfiltered head travels beside it for the engine's own
             // readers (ADR-0046).
-            let wire = InternalHead {
-                status: status.as_u16(),
-                status_text: status.canonical_reason().unwrap_or("").to_owned(),
-                headers: header_pairs(&parts.headers),
-            };
+            let wire = wire_head(&parts);
             let (visible, internal) = match response_type {
                 ResponseType::Basic => (wire, None),
                 ResponseType::Cors => (
@@ -1147,18 +1206,20 @@ impl FetchEngine {
         })
     }
 
+    /// Builds one hop of `request`. What a redirect may have changed is passed
+    /// beside it.
     #[allow(clippy::too_many_arguments)]
     fn build_request(
         &self,
+        request: &NetRequest,
         method: &Method,
         url: &Url,
         body: &[u8],
         user_headers: &[(String, String)],
-        header_overrides: Option<&Vec<(String, String)>>,
         auth: Option<&(String, String)>,
-        mode: RequestMode,
         referrer_source: Option<&Url>,
         origin: Option<&str>,
+        fetch_site: Option<FetchSite>,
         send_cookies: bool,
         same_site: SameSiteContext,
         now: SystemTime,
@@ -1175,8 +1236,8 @@ impl FetchEngine {
         // In `no-cors` mode a request may carry only CORS-safelisted headers;
         // dropping the rest keeps `Authorization` and other sensitive script
         // headers off cross-origin no-cors loads (the Fetch no-cors safelist).
-        let no_cors = mode == RequestMode::NoCors;
-        match header_overrides {
+        let no_cors = request.mode == RequestMode::NoCors;
+        match &request.header_overrides {
             // A driver's `continueRequest` headers **replace** the script ones,
             // as they do in Chrome, and skip the CORS safelist — that rule
             // governs what a page may put on a no-cors load, and this is not a
@@ -1219,7 +1280,13 @@ impl FetchEngine {
             HeaderValue::from_static("gzip, br, zstd, deflate"),
         );
         if !headers.contains_key(ACCEPT) {
-            headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+            let accept = Destination::of(request).accept();
+            headers.insert(ACCEPT, HeaderValue::from_static(accept));
+        }
+        // `Sec-*` names are forbidden to script, so only a driver's override
+        // can be here already.
+        for (name, value) in fetch_metadata(request, url, fetch_site) {
+            headers.entry(name).or_insert(value);
         }
         // A driver override wins over the engine's own identity; script never
         // could (`user-agent` is a forbidden request header), so this is
@@ -1500,7 +1567,7 @@ fn downgrade_method(status: StatusCode, method: &mut Method, body: &mut Vec<u8>)
 
 /// Origin comparison (scheme + host + port). No initiator ⇒ same-origin; an
 /// opaque one is same-origin with no target.
-fn is_cross_origin(initiator: Option<&Origin>, target: &Url) -> bool {
+pub(crate) fn is_cross_origin(initiator: Option<&Origin>, target: &Url) -> bool {
     initiator.is_some_and(|origin| *origin != target.origin())
 }
 
@@ -1521,19 +1588,21 @@ fn lock_recovering<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// require one.
 ///
 /// Fetch appends `Origin` to every request whose method is not `GET`/`HEAD`, and
-/// to every cors-mode request. Omitting it (as this engine used to) leaves a
-/// third-party server unable to see that a cross-origin `POST` was cross-origin
-/// at all, defeating `Origin`-based CSRF checks, and breaks any CORS server that
-/// requires the header. A request with no initiator (a top-level navigation)
-/// has no origin to name.
+/// to every one with CORS tainting: a cors-mode request that is, or has been,
+/// at another origin (`cors_tainted`). Omitting it (as this engine used to)
+/// leaves a third-party server unable to see that a cross-origin `POST` was
+/// cross-origin at all, defeating `Origin`-based CSRF checks, and breaks any
+/// CORS server that requires the header. A cors-mode `GET` of the document's own
+/// origin names nobody. Neither does a request with no initiator (a top-level
+/// navigation).
 fn request_origin(
     method: &Method,
-    mode: RequestMode,
+    cors_tainted: bool,
     initiator: Option<&Origin>,
     opaque: bool,
 ) -> Option<String> {
-    let needs_origin = !matches!(*method, Method::GET | Method::HEAD) || mode == RequestMode::Cors;
-    if !needs_origin {
+    let safe = matches!(*method, Method::GET | Method::HEAD);
+    if safe && !cors_tainted {
         return None;
     }
     if opaque {
@@ -1563,7 +1632,7 @@ fn same_site_context(
 /// Schemeful same-site: same registrable domain and same scheme. No
 /// initiator (top-level navigation) ⇒ same-site; an opaque one is same-site
 /// with no target.
-fn is_same_site(initiator: Option<&Origin>, target: &Url) -> bool {
+pub(crate) fn is_same_site(initiator: Option<&Origin>, target: &Url) -> bool {
     let (scheme, host) = match initiator {
         None => return true,
         Some(Origin::Opaque(_)) => return false,
@@ -1726,6 +1795,15 @@ fn strip_cross_origin_credentials(headers: &mut Vec<(String, String)>) {
         let n = name.to_ascii_lowercase();
         n != "authorization" && n != "proxy-authorization"
     });
+}
+
+/// A response's head, unfiltered.
+fn wire_head(parts: &http::response::Parts) -> InternalHead {
+    InternalHead {
+        status: parts.status.as_u16(),
+        status_text: parts.status.canonical_reason().unwrap_or("").to_owned(),
+        headers: header_pairs(&parts.headers),
+    }
 }
 
 fn header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
@@ -2318,7 +2396,7 @@ mod tests {
             assert!(is_cross_origin(origin, &target), "{}", document.url);
             assert!(!is_same_site(origin, &target), "{}", document.url);
             assert_eq!(
-                request_origin(&Method::GET, RequestMode::Cors, origin, false).as_deref(),
+                request_origin(&Method::GET, true, origin, false).as_deref(),
                 Some("null")
             );
             assert_eq!(document.referrer(), None, "{}", document.url);
@@ -2564,30 +2642,24 @@ mod tests {
     fn origin_header_follows_the_fetch_rules() {
         let doc = o("https://example.com/page");
 
-        // Same-origin GET in no-cors mode: no Origin.
-        assert_eq!(
-            request_origin(&Method::GET, RequestMode::NoCors, Some(&doc), false),
-            None
-        );
+        // A GET without CORS tainting: no Origin.
+        assert_eq!(request_origin(&Method::GET, false, Some(&doc), false), None);
         // Any non-GET/HEAD request names its origin.
         assert_eq!(
-            request_origin(&Method::POST, RequestMode::NoCors, Some(&doc), false),
+            request_origin(&Method::POST, false, Some(&doc), false),
             Some("https://example.com".to_owned())
         );
-        // Every cors-mode request names its origin, even a GET.
+        // A cors-mode request at another origin names its own, even a GET.
         assert_eq!(
-            request_origin(&Method::GET, RequestMode::Cors, Some(&doc), false),
+            request_origin(&Method::GET, true, Some(&doc), false),
             Some("https://example.com".to_owned())
         );
         // After a cross-origin redirect a cors request continues opaquely.
         assert_eq!(
-            request_origin(&Method::GET, RequestMode::Cors, Some(&doc), true),
+            request_origin(&Method::GET, true, Some(&doc), true),
             Some("null".to_owned())
         );
         // A top-level navigation has no initiator to name.
-        assert_eq!(
-            request_origin(&Method::POST, RequestMode::Navigate, None, false),
-            None
-        );
+        assert_eq!(request_origin(&Method::POST, false, None, false), None);
     }
 }

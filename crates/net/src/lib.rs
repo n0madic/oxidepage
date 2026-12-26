@@ -12,6 +12,8 @@
 //!   and an RFC 9111 in-memory cache, partitioned per context.
 //! - [`fetch`]: the hand-rolled redirect/cookie/referrer pipeline (re-enters
 //!   per hop, so SSRF is re-validated on every redirect).
+//! - [`metadata`]: what a request says about itself — `Accept` by destination
+//!   and `Sec-Fetch-*` (ADR-0055).
 //! - [`file`]: opt-in, jailed `file://` loading.
 //! - [`data`]: `data:` URL decoding, handled beside `file://` above the scheme
 //!   gate so every consumer of the pipeline gets it without a special case.
@@ -32,6 +34,7 @@ pub mod fetch;
 pub mod file;
 pub mod intercept;
 pub mod ip_filter;
+pub mod metadata;
 pub mod policy;
 pub mod record;
 pub mod service;
@@ -45,7 +48,7 @@ pub use data::DataBody;
 pub use error::{NetError, NetResult};
 pub use fetch::{
     ContentDisposition, Credentials, FetchEngine, FetchOutcome, Initiator, InternalHead,
-    NetRequest, RequestDefaults, RequestMode, ResourceType, ResponseHead, ResponseType,
+    NetRequest, Redirect, RequestDefaults, RequestMode, ResourceType, ResponseHead, ResponseType,
     SharedFetchParts, basic_auth_header, charset_from_content_type, decode_charset,
     decode_with_charset, is_forbidden_request_header, parse_auth_challenge,
     parse_content_disposition, sanitize_filename, timing_allow_origin_of,
@@ -55,6 +58,7 @@ pub use intercept::{
     InterceptCommand, InterceptConfig, InterceptControl, RequestOverrides, RequestPattern,
 };
 pub use ip_filter::ip_allowed;
+pub use metadata::is_potentially_trustworthy;
 pub use policy::ResourcePolicy;
 pub use record::{ExposedHead, NetworkEvent, RequestLog};
 pub use service::{NetEvent, NetPool, NetPoolOptions, NetService, SharedNetConfig, TimingSink};

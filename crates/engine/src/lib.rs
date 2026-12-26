@@ -77,10 +77,10 @@ pub mod page_api {
         LoopStats, MAIN_FRAME, Margins, Modifiers, MouseEventKind, MouseInput, NavigationEvent,
         NavigationEventKind, NavigationHistory, NavigatorProfile, NetworkEvent, NodeDescription,
         NodeId, NodeRef, Page, PaintOptions, PaperSize, PdfOptions, Point, PropertyDescriptor,
-        Rect, RemoteError, RemoteObject, RemoteSubtype, RemoteType, RequestId, RequestOverrides,
-        RequestPattern, ResourcePolicy, ResourceType, ScreenProfile, ScreenshotOptions,
-        ScriptError, ScriptErrorKind, Size, StackFrame, ValuePreview, Viewport, WaitUntil,
-        WheelInput, key_for_code, render_preview_top,
+        Rect, Redirect, RemoteError, RemoteObject, RemoteSubtype, RemoteType, RequestId,
+        RequestOverrides, RequestPattern, ResourcePolicy, ResourceType, ScreenProfile,
+        ScreenshotOptions, ScriptError, ScriptErrorKind, Size, StackFrame, ValuePreview, Viewport,
+        WaitUntil, WheelInput, key_for_code, render_preview_top,
     };
 }
 

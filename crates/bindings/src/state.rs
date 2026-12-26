@@ -2084,33 +2084,6 @@ pub struct WorldState {
     pub(crate) pending_conn: RefCell<HashMap<NodeId, JsValue>>,
 }
 
-/// Secure Contexts' "is `url` potentially trustworthy?". A `blob:` URL is what
-/// its creator's origin is.
-fn is_potentially_trustworthy(url: &str) -> bool {
-    let Ok(url) = url::Url::parse(url) else {
-        return false;
-    };
-    match url.scheme() {
-        "about" => matches!(url.path(), "blank" | "srcdoc"),
-        "data" | "https" | "wss" | "file" => true,
-        "blob" => match url.origin() {
-            origin @ url::Origin::Tuple(..) => {
-                is_potentially_trustworthy(&origin.ascii_serialization())
-            }
-            url::Origin::Opaque(_) => false,
-        },
-        _ => match url.host() {
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            Some(url::Host::Domain(name)) => {
-                let name = name.strip_suffix('.').unwrap_or(name);
-                name == "localhost" || name.ends_with(".localhost")
-            }
-            None => false,
-        },
-    }
-}
-
 impl FrameShared {
     /// Builds the page-level half, including the engines every world shares.
     #[must_use]
@@ -2449,7 +2422,8 @@ impl FrameShared {
     /// changed them.
     #[must_use]
     pub fn is_secure_context(&self) -> bool {
-        is_potentially_trustworthy(&self.document_url())
+        url::Url::parse(&self.document_url())
+            .is_ok_and(|url| oxidepage_net::is_potentially_trustworthy(&url))
             && self
                 .parent_frame
                 .and_then(|id| self.global.frame_state(id))
@@ -2551,7 +2525,20 @@ impl FrameShared {
     /// same-named method reaches this through the realm's own frame.
     #[must_use]
     pub fn take_pending_navigation(&self) -> Option<PendingNavigation> {
-        self.pending_navigation.borrow_mut().pop_front()
+        self.take_pending_navigation_if(|_| true)
+    }
+
+    /// [`Self::take_pending_navigation`], if the next one is `wanted`.
+    #[must_use]
+    pub fn take_pending_navigation_if(
+        &self,
+        wanted: impl FnOnce(&PendingNavigation) -> bool,
+    ) -> Option<PendingNavigation> {
+        let mut queue = self.pending_navigation.borrow_mut();
+        if !queue.front().is_some_and(wanted) {
+            return None;
+        }
+        queue.pop_front()
     }
 
     /// Whether this context has a load of `url` queued, fragments aside.

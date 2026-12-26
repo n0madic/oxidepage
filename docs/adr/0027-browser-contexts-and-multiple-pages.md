@@ -113,6 +113,9 @@ safe to run at any wait point, which is what makes a page interruptible while it
 is blocked on a slow document load. Anything that does not meet that bar is an
 ordinary job.
 
+(**Amended by ADR-0056:** a job no longer ends by running the loop until nothing
+is ready, and the loop gives the page a turn between two batches of jobs.)
+
 ### D4. One blocking wait, preserved literally
 
 The three `Receiver::recv_deadline` sites in `crates/page/src/lib.rs` —

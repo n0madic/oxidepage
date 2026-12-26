@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use oxidepage_engine::page_api::{CookieView, NetworkEvent, RequestId};
+use oxidepage_engine::page_api::{CookieView, NetworkEvent, RequestId, ResourceType};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -124,24 +124,44 @@ pub fn network_event(
             ..
         } => crate::message::Event::browser(
             "Network.requestWillBeSent",
-            json!({
-                "requestId": id,
-                "loaderId": loader_id,
-                "type": resource_type.as_str(),
-                "documentURL": url,
-                "request": {
-                    "url": url,
-                    "method": method,
-                    "headers": header_map(headers),
-                    "initialPriority": "Medium",
-                    "referrerPolicy": "strict-origin-when-cross-origin",
-                },
-                "timestamp": seconds(*timestamp),
-                "wallTime": *timestamp / 1000.0,
-                "initiator": { "type": "other" },
-                "frameId": frame_id,
-            }),
+            request_json(
+                &id,
+                loader_id,
+                frame_id,
+                *resource_type,
+                url,
+                method,
+                headers,
+                *timestamp,
+            ),
         ),
+        // Chrome has no event for a redirect: the request is announced again
+        // under its id, with the response that sent it on.
+        NetworkEvent::Redirected {
+            redirect,
+            resource_type,
+            ..
+        } => {
+            let mut params = request_json(
+                &id,
+                loader_id,
+                frame_id,
+                *resource_type,
+                &redirect.url,
+                &redirect.method,
+                &redirect.headers,
+                redirect.timestamp,
+            );
+            params["redirectHasExtraInfo"] = json!(false);
+            params["redirectResponse"] = response_json(
+                &redirect.from,
+                redirect.response.status,
+                &redirect.response.status_text,
+                &redirect.response.headers,
+                &redirect.mime_type(),
+            );
+            crate::message::Event::browser("Network.requestWillBeSent", params)
+        }
         NetworkEvent::Responded {
             status,
             status_text,
@@ -158,22 +178,7 @@ pub fn network_event(
                 "loaderId": loader_id,
                 "timestamp": seconds(*timestamp),
                 "type": resource_type.as_str(),
-                "response": {
-                    "url": final_url,
-                    "status": status,
-                    "statusText": status_text,
-                    "headers": header_map(headers),
-                    "mimeType": mime_type,
-                    // No timing breakdown is recorded: the stack measures no
-                    // DNS/connect/TLS phases, and inventing zeros would look
-                    // like a page that loaded instantly.
-                    "connectionReused": false,
-                    "connectionId": 0,
-                    "fromDiskCache": false,
-                    "fromServiceWorker": false,
-                    "encodedDataLength": -1,
-                    "securityState": if final_url.starts_with("https:") { "secure" } else { "insecure" },
-                },
+                "response": response_json(final_url, *status, status_text, headers, mime_type),
                 "frameId": frame_id,
             }),
         ),
@@ -207,6 +212,63 @@ pub fn network_event(
         NetworkEvent::Paused { .. } | NetworkEvent::AuthRequired { .. } => return None,
     };
     Some(event)
+}
+
+/// The parameters of `Network.requestWillBeSent`.
+#[allow(clippy::too_many_arguments)]
+fn request_json(
+    id: &str,
+    loader_id: &str,
+    frame_id: &str,
+    resource_type: ResourceType,
+    url: &str,
+    method: &str,
+    headers: &[(String, String)],
+    timestamp: f64,
+) -> Value {
+    json!({
+        "requestId": id,
+        "loaderId": loader_id,
+        "type": resource_type.as_str(),
+        "documentURL": url,
+        "request": {
+            "url": url,
+            "method": method,
+            "headers": header_map(headers),
+            "initialPriority": "Medium",
+            "referrerPolicy": "strict-origin-when-cross-origin",
+        },
+        "timestamp": seconds(timestamp),
+        "wallTime": timestamp / 1000.0,
+        "initiator": { "type": "other" },
+        "frameId": frame_id,
+    })
+}
+
+/// A `Network.Response`.
+fn response_json(
+    url: &str,
+    status: u16,
+    status_text: &str,
+    headers: &[(String, String)],
+    mime_type: &str,
+) -> Value {
+    json!({
+        "url": url,
+        "status": status,
+        "statusText": status_text,
+        "headers": header_map(headers),
+        "mimeType": mime_type,
+        // No timing breakdown is recorded: the stack measures no
+        // DNS/connect/TLS phases, and inventing zeros would look
+        // like a page that loaded instantly.
+        "connectionReused": false,
+        "connectionId": 0,
+        "fromDiskCache": false,
+        "fromServiceWorker": false,
+        "encodedDataLength": -1,
+        "securityState": if url.starts_with("https:") { "secure" } else { "insecure" },
+    })
 }
 
 fn seconds(epoch_ms: f64) -> f64 {

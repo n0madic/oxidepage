@@ -180,6 +180,48 @@ try {
     assert(element, 'waitForSelector returned null');
   });
 
+  await check('page.waitForSelector for an element to come', async () => {
+    await page.evaluate(() => {
+      setTimeout(() => {
+        const late = document.createElement('div');
+        late.id = 'late';
+        document.body.append(late);
+      }, 20);
+    });
+    // Well inside the 10 s after which a promise that is still pending is
+    // answered with nothing.
+    const element = await within(8_000, 'waitForSelector', page.waitForSelector('#late'));
+    assert(element, 'waitForSelector returned null');
+    await element.evaluate((late) => late.remove());
+  });
+
+  // No call may wait for the page to have nothing left to do (ADR-0056).
+  await check('a page that never rests is driven', async () => {
+    const busy = await browser.newPage();
+    try {
+      await busy.goto(`${base}/index.html`);
+      // Three intervals of 5 ms with 20 ms of work each: a task is always ready.
+      await busy.evaluate(() => {
+        for (let i = 0; i < 3; i++) {
+          setInterval(() => {
+            const end = performance.now() + 20;
+            while (performance.now() < end);
+          }, 5);
+        }
+      });
+      await within(20_000, 'the calls', (async () => {
+        assertEqual(await busy.evaluate(() => 1 + 1), 2, 'evaluate');
+        await busy.type('#field', 'x');
+        assert((await busy.$eval('#field', (field) => field.value)).includes('x'), 'typed text');
+        assert((await busy.screenshot()).length > 0, 'empty screenshot');
+        await busy.click('#link');
+        await busy.waitForFunction(() => location.pathname === '/other.html');
+      })());
+    } finally {
+      await busy.close();
+    }
+  });
+
   await check('page.content', async () => {
     const html = await page.content();
     assert(html.includes('<h1 id="heading">'), 'content did not include the heading');
@@ -407,6 +449,45 @@ try {
       });
       await intercepted.goto(`${base}/-/redirected`);
       assertEqual(await intercepted.title(), 'hello', 'the override reached the wire');
+    } finally {
+      await intercepted.close();
+    }
+  });
+
+  await check('a redirect chain is reported', async () => {
+    const chained = await browser.newPage();
+    try {
+      const response = await chained.goto(`${base}/-/redirect`);
+      assertEqual(response.url(), `${base}/-/hello`, 'where the chain ended');
+      assertEqual(response.status(), 200, 'the last response');
+      const chain = response.request().redirectChain();
+      assertEqual(
+        chain.map((request) => `${request.url()} ${request.response().status()}`).join(),
+        [`${base}/-/redirect 302`, `${base}/-/redirect-on 302`].join(),
+        'the chain',
+      );
+      // And for a request the page makes.
+      const [fetched] = await Promise.all([
+        chained.waitForResponse((candidate) => candidate.status() === 200),
+        chained.evaluate((url) => fetch(url).then((r) => r.text()), `${base}/-/redirect`),
+      ]);
+      assertEqual(fetched.request().redirectChain().length, 2, 'the chain of a fetch');
+    } finally {
+      await chained.close();
+    }
+  });
+
+  // One pause per request: the engine asks at the first URL only, so the later
+  // hops are neither held nor shown. What matters is that nothing waits for
+  // them.
+  await check('a redirect under interception goes through', async () => {
+    const intercepted = await browser.newPage();
+    try {
+      await intercepted.setRequestInterception(true);
+      intercepted.on('request', (request) => request.continue());
+      const response = await intercepted.goto(`${base}/-/redirect`, { waitUntil: 'networkidle0' });
+      assertEqual(response.status(), 200, 'the last response');
+      assertEqual(await intercepted.title(), 'hello', 'the document');
     } finally {
       await intercepted.close();
     }

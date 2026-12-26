@@ -3414,7 +3414,7 @@ pub fn deliver_net_event(cx: &BindCx<'_>, event: NetEvent) {
         // Never routed here: `Page::dispatch_net_event` hands this back to the
         // net service, which re-parks the request (ADR-0032 D8). The arm exists
         // because the compiler demands it, and it is the honest no-op.
-        NetEvent::AuthRequired { .. } => {}
+        NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
     }
     microtask_checkpoint(cx);
 }

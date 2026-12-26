@@ -233,6 +233,31 @@ try {
     await target.unroute('**/-/hello');
   });
 
+  await check('a redirect chain is reported', async () => {
+    const response = await requirePage().goto(`${base}/-/redirect`);
+    assertEqual(response.url(), `${base}/-/hello`, 'where the chain ended');
+    const seen = [];
+    for (let from = response.request().redirectedFrom(); from; from = from.redirectedFrom()) {
+      seen.unshift(`${from.url()} ${(await from.response()).status()}`);
+    }
+    assertEqual(
+      seen.join(),
+      [`${base}/-/redirect 302`, `${base}/-/redirect-on 302`].join(),
+      'the chain',
+    );
+  });
+
+  // One pause per request: the later hops of a routed one are not shown, and
+  // nothing waits for them.
+  await check('a redirect under page.route goes through', async () => {
+    const target = requirePage();
+    await target.route('**/*', (route) => route.continue());
+    const response = await target.goto(`${base}/-/redirect`, { waitUntil: 'networkidle' });
+    assertEqual(response.status(), 200, 'the last response');
+    assertEqual(await target.textContent('#p'), 'from the server', 'the document');
+    await target.unroute('**/*');
+  });
+
   await check('page.route aborts', async () => {
     const target = requirePage();
     await target.goto(`${base}/index.html`);
@@ -251,6 +276,32 @@ try {
     const shot = await requirePage().screenshot();
     assert(shot.length > 0, 'screenshot produced no bytes');
     assertEqual(shot[0], 0x89, 'not a PNG');
+  });
+
+  // No call may wait for the page to have nothing left to do (ADR-0056).
+  await check('a page that never rests is driven', async () => {
+    const busy = await requirePage().context().newPage();
+    try {
+      await busy.goto(`${base}/index.html`);
+      // Three intervals of 5 ms with 20 ms of work each: a task is always ready.
+      await busy.evaluate(() => {
+        for (let i = 0; i < 3; i++) {
+          setInterval(() => {
+            const end = performance.now() + 20;
+            while (performance.now() < end);
+          }, 5);
+        }
+      });
+      await within(20000, 'the calls', (async () => {
+        assertEqual(await busy.evaluate(() => 1 + 1), 2, 'evaluate');
+        await busy.fill('#field', 'typed');
+        assertEqual(await busy.inputValue('#field'), 'typed', 'inputValue');
+        assert((await busy.screenshot()).length > 0, 'screenshot produced no bytes');
+        await busy.click('#heading');
+      })());
+    } finally {
+      await busy.close();
+    }
   });
 
   await check('console message', async () => {

@@ -256,9 +256,7 @@ impl Page {
                 exception: Some(*exception),
             })),
         };
-        // Same contract as `Page::eval`: microtasks and any task the script
-        // queued run before the caller sees the answer.
-        self.run_until_stalled();
+        self.finish_command();
         result
     }
 
@@ -303,7 +301,7 @@ impl Page {
             (Some(world), _) | (None, Some(world)) => world,
             (None, None) => oxidepage_bindings::MAIN_WORLD,
         };
-        // Scoped, not held to the end of the function: `run_until_stalled`
+        // Scoped, not held to the end of the function: `finish_command`
         // below can commit a navigation, which ends every window of this page,
         // and a value of one still on this stack would keep all its memory.
         let this_value = match object_id {
@@ -368,7 +366,7 @@ impl Page {
                 exception: Some(exception),
             })),
         };
-        self.run_until_stalled();
+        self.finish_command();
         Ok(result)
     }
 

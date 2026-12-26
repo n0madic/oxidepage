@@ -80,6 +80,17 @@ impl Fixtures {
                     {
                         std::thread::sleep(Duration::from_millis(ms));
                     }
+                    // `/to/<path>` redirects to `/<path>`.
+                    if let Some(target) = path.strip_prefix("/to/") {
+                        let _ = stream.write_all(
+                            format!(
+                                "HTTP/1.1 302 Found\r\nLocation: /{target}\r\n\
+                                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            .as_bytes(),
+                        );
+                        return;
+                    }
                     let (status, body) = match routes.iter().find(|(route, _)| *route == path) {
                         Some((_, body)) => ("200 OK", body.clone()),
                         None => ("404 Not Found", String::from("<title>404</title>")),

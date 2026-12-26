@@ -640,6 +640,34 @@ fn mutation_observers_in_both_worlds_both_deliver() {
     assert_eq!(eval_in(&page, Some(utility), "String(__records)"), "1");
 }
 
+/// The page's own microtask has nothing to deliver to the other world's
+/// observer, and must not go on asking: it did for as long as a script may run.
+#[test]
+fn a_mutation_only_another_world_observes_does_not_hold_the_page() {
+    let (page, utility) = page_with_utility();
+    eval_in(
+        &page,
+        Some(utility),
+        "globalThis.__records = 0;
+         globalThis.__observer = new MutationObserver((rs) => { __records += rs.length; });
+         __observer.observe(document.body, { childList: true });",
+    );
+    let started = std::time::Instant::now();
+    eval_in(
+        &page,
+        None,
+        "const add = () => document.body.append(document.createElement('i'));
+         add(); Promise.resolve().then(add); setTimeout(add, 0);",
+    );
+    page.settle(std::time::Duration::from_secs(20));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(eval_in(&page, Some(utility), "String(__records)"), "3");
+}
+
 /// `localStorage` is a different object per world over the *same* area.
 #[test]
 fn local_storage_is_a_distinct_object_per_world_over_one_area() {

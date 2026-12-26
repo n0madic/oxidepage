@@ -154,7 +154,11 @@ impl TimingRecorder {
                 self.open.remove(id);
                 None
             }
-            NetworkEvent::Paused { .. } | NetworkEvent::AuthRequired { .. } => None,
+            // Nothing for script to read off a chain: an entry carries the URL
+            // that was asked for (ADR-0046).
+            NetworkEvent::Redirected { .. }
+            | NetworkEvent::Paused { .. }
+            | NetworkEvent::AuthRequired { .. } => None,
         }
     }
 }

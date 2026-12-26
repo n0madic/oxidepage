@@ -56,7 +56,8 @@ Fetch models this as a *filtered response* that keeps its *internal response*.
    answered. `fetch()` rejects with "Failed to fetch" and `import()` names the
    module it was asked for, and no more. The reason is reported as a resource
    error, on the page as in a worker. `importScripts` follows the same rule
-   (ADR-0049).
+   (ADR-0049). So do the redirects that were followed: the record has them, and
+   neither script nor Resource Timing does (ADR-0055).
 
 ## Consequences
 

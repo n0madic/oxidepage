@@ -525,3 +525,74 @@ fn a_failed_request_is_reported_as_such() {
             .is_empty()
     );
 }
+
+/// A redirect is the request announced again under its id, with the response
+/// that sent it on — for the document and for what script asks for alike
+/// (ADR-0055).
+#[test]
+fn a_redirected_request_is_announced_again_with_the_response_that_sent_it() {
+    let fixtures = Fixtures::start(vec![("/a", "<!doctype html><title>A</title>")]);
+    let harness = Harness::start();
+    let (mut client, session, _) = harness.attached();
+    client.call_on(&session, "Network.enable", json!({}));
+
+    let chain = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|event| event["method"] == "Network.requestWillBeSent")
+            .map(|event| {
+                let params = &event["params"];
+                json!([
+                    params["request"]["url"],
+                    params["redirectResponse"]["url"],
+                    params["redirectResponse"]["status"],
+                ])
+            })
+            .collect()
+    };
+    let expected = [
+        json!([fixtures.url("/to/to/a"), null, null]),
+        json!([fixtures.url("/to/a"), fixtures.url("/to/to/a"), 302]),
+        json!([fixtures.url("/a"), fixtures.url("/to/a"), 302]),
+    ];
+
+    client.load(&session, &fixtures.url("/to/to/a"));
+    let events = client.drain_events(Duration::from_millis(600));
+    assert_eq!(chain(&events), expected);
+
+    // One id for the chain, and for a document it is the loader's (ADR-0032
+    // D6a): a driver tells the navigation's request by that.
+    let network: Vec<&Value> = events
+        .iter()
+        .filter(|event| {
+            event["method"]
+                .as_str()
+                .is_some_and(|method| method.starts_with("Network."))
+        })
+        .collect();
+    let id = &network[0]["params"]["requestId"];
+    assert!(
+        network
+            .iter()
+            .all(|event| event["params"]["requestId"] == *id),
+        "{network:?}"
+    );
+    assert!(
+        network
+            .iter()
+            .filter(|event| event["method"] == "Network.requestWillBeSent")
+            .all(|event| event["params"]["loaderId"] == *id),
+        "{network:?}"
+    );
+
+    client.call_on(
+        &session,
+        "Runtime.evaluate",
+        json!({
+            "expression": format!("fetch('{}').then(r => r.text())", fixtures.url("/to/to/a")),
+            "awaitPromise": true,
+        }),
+    );
+    let events = client.drain_events(Duration::from_millis(600));
+    assert_eq!(chain(&events), expected);
+}
