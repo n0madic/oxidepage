@@ -28,8 +28,8 @@ evaluation and one outcome, and no second map in `page` to keep in step.
 
 - The page still fetches the module of an element itself, before it enters
   script. Asked for by the engine, the fetch would be on the time limit that
-  script has. The text is handed over through the `ModuleSource`, for that one
-  import, and `JsRealm::has_module` says when there is no need to fetch. It says
+  script has. The text is handed over through the `ModuleSource`
+  (**amended by ADR-0060:** and so are those of all that it imports), and `JsRealm::has_module` says when there is no need to fetch. It says
   so of a module that has got all it imports: of two that import each other the
   inner one goes again when the outer one fails.
 - An inline module is not in the map, and is compiled for its element each time.
@@ -56,17 +56,36 @@ URL before, unlike the module of an element.
   an event. A document that runs no script (a sandbox without `allow-scripts`,
   one with no window) fetches nothing for it either.
 
-### D4 — An element is a script from the moment it is inserted
+### D4 — A script is prepared once, in one place
 
-Loaders take the element out again in the next statement, and jQuery inserts
-every module that way. The page prepares external scripts and modules only when
-the task is over, found the element disconnected, and did nothing. A queued
-element is now pinned, as an image is (ADR-0028), and prepared wherever it is by
-then; and it stays pinned until its event has fired. This holds for classic
-scripts too.
+`bindings::prepare_script` is HTML's "prepare the script element", for the parser
+of the page, that of a frame and an insertion alike. There were four copies of
+parts of it, and they disagreed.
 
-An element with neither `src` nor text is not a script yet, and becomes one when
-it gets either.
+It answers with a `PreparedScript`: what kind it is, its text or address, the
+document it is for, and what its attributes said. That is all that anyone goes by
+afterwards. The element may be changed, moved or taken out in the next statement,
+as loaders do and jQuery with every module, and it makes no difference, except
+that a script whose element is in another document when its turn comes is dropped.
+The element is pinned until its event has fired, as an image is (ADR-0028).
+
+An insertion prepares the element in the statement that makes it. Of several that
+are inserted together each is prepared when the one before it has run, so one that
+an earlier one takes out is no script. An inline classic one runs there and then;
+the others wait in a queue of the page (`PageGlobal`), whichever world or window
+inserted them.
+
+- An element without `src` and text, or of a type that does not run, is not used
+  up. It can still become a script, by being inserted anew or by getting a `src`
+  or text, and that holds for one of the markup too. Another attribute has no such
+  effect, and nor has taking `src` away.
+- A copy of a script that has run does not run. Neither `cloneNode` nor
+  `importNode` makes a new one of it. A script in a `<template>` has not run, and
+  so every copy of it does.
+- The type is that of the `type` attribute, without the spaces around it, or of
+  `language` if there is no `type`. With `for` and `event` it has to be `window`
+  and `onload`. Parameters make it a data block: `text/javascript; charset=utf-8`
+  is no script in any browser.
 
 ### D5 — `error` is for what could not be loaded
 
@@ -86,23 +105,56 @@ Whether something could not be loaded is a flag that the module loader sets. The
 exception that the engine makes of it looks like any other to the page, and the
 page could make one like it.
 
+### D6 — A bare name is not an address
+
+`import "react"` names nothing without an import map, and is a `TypeError` as in a
+browser. It was taken for a relative URL and asked for. Relative ones begin with
+`/`, `./` or `../`. The same goes for workers.
+
+### D7 — What is wrong with a module is remembered
+
+A module that does not parse, or names an import that names nothing, never will
+work. The realm keeps the exception by the module's URL and throws the same one at
+every import of it, without asking for the text again.
+
+One that imports such a module has nothing wrong with itself. Its text is kept
+instead, and it is declared anew each time, because the error to be reported is the
+first that is met on the way from the module that is asked for. Two that import
+each other have a different one each.
+
+### D8 — `import()` in a string is relative to the script that has made it
+
+The engine names code from `eval` and `new Function` `<input>`, whoever compiled
+it. `import()` in it now goes by the base URL of the script that is running as a
+whole, with its microtasks (`PageGlobal::enter_script`), and by that of the
+document when none is. Code given to a timer runs under the name of the script that
+set the timer, which the engine can tell at that moment. Code of an event handler
+attribute goes by the document, as HTML has it.
+
+The engine has a hook that would tell the exact script, called for every promise
+that is made. It costs a sixth of the time a promise takes, on every page, and
+fires for `async` functions that a string has defined as well. It is not used.
+
 ## Consequences
 
-- `ModuleSource::load` has another return type, and `JsScope` and `JsRealm` a
-  method more each. No new `unsafe`.
+- `ModuleSource::load` has another return type, `JsScope` two methods more and
+  `JsRealm` one. `bindings` exports `prepare_script` and `is_javascript_mime_type`
+  in place of `is_classic_script_type`. No new `unsafe`.
 - `load` handlers in markup that never ran do now.
 - The modules that an inserted one imports are fetched by the engine's loader,
   one by one, and that blocks the page, as it does for `import()`.
+  (**Amended by ADR-0060:** only `import()` does.)
 - A failed fetch is not remembered. The next element or `import` that names the
   module asks for it again, where HTML remembers the failure.
+  (**Amended by ADR-0060:** it is.)
 - The engine finds an inline module under its document's base URL. A module that
   imports that very URL gets the inline one.
-- The element's attributes, its text and its document are read when the task that
-  inserted it is over, and not in the statement that did. One that is moved to
-  another document in the same task is that document's. One that was inserted
-  empty and taken out again, and gets its `src` or text later in the same task,
-  runs, where HTML would have it wait to be inserted again.
+- An error in code that was given to a timer names the script that set the timer,
+  and no longer `oxidepage:timer`.
+- `eval` in a callback, when no script is running as a whole, has its `import()`
+  relative to the document.
+- An inline script that is inserted through a method of another window than that of
+  its document runs when the task is over.
 
-Left as it was: the MIME type of a module is not checked; `async` on a module in
-the markup has no effect, and it runs with the deferred ones; `crossorigin` on a
-module is ignored, as are import attributes; there are no import maps.
+Left as it was: import attributes are ignored, and there are no import maps. The MIME
+type of a module, and `async` and `crossorigin` on one, came with ADR-0060.

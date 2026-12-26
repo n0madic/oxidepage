@@ -14,6 +14,7 @@ bool_reflector!(defer, set_defer, "defer");
 bool_reflector!(no_module, set_no_module, "nomodule");
 url_reflector!(src, set_src, "src");
 nullable_string_reflector!(cross_origin, set_cross_origin, "crossorigin");
+string_reflector!(integrity, set_integrity, "integrity");
 
 pub(crate) fn r#async(cx: &BindCx<'_>, this: NodeId) -> Result<bool, JsThrow> {
     Ok(cx.state.dom.borrow().script_force_async(this) || reflect_bool(cx, this, "async"))

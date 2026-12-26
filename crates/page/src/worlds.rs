@@ -27,6 +27,8 @@ use oxidepage_base::FrameId;
 use oxidepage_bindings::{BindCx, WorldEnter, WorldId, WorldState};
 use oxidepage_js::{JsRealm, QuickJsRealm};
 
+use crate::modules::ModuleMap;
+
 /// Most worlds one page may hold, main world included.
 ///
 /// Creating a world runs `bootstrap.js`, seeds the CSS property map and
@@ -64,6 +66,8 @@ pub(crate) struct World {
     /// Taken, and emptied of this world's values, by [`WorldTable::destroy`].
     /// Any that is left keeps the whole runtime (ADR-0053 D4).
     state: RefCell<Option<Rc<WorldState>>>,
+    /// The modules that the realm has not got yet (ADR-0060).
+    pub(crate) modules: Rc<ModuleMap>,
     realm: QuickJsRealm,
 }
 
@@ -116,6 +120,7 @@ impl WorldTable {
         frame: FrameId,
         name: &str,
         realm: QuickJsRealm,
+        modules: Rc<ModuleMap>,
         state: Rc<WorldState>,
     ) {
         self.slots.borrow_mut().push(Rc::new(World {
@@ -124,6 +129,7 @@ impl WorldTable {
             name: RefCell::new(name.to_owned()),
             entered: Cell::new(0),
             state: RefCell::new(Some(state)),
+            modules,
             realm,
         }));
     }

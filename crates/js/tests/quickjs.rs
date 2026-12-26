@@ -990,6 +990,53 @@ impl oxidepage_js::ModuleSource for MemModules {
     }
 }
 
+#[test]
+fn the_imports_of_a_module_are_found_without_running_it() {
+    let imports = |source: &str| {
+        let limits = RealmOptions {
+            memory_limit: Some(4 << 20),
+            ..RealmOptions::default()
+        };
+        oxidepage_js::module_imports(source, limits).join(" ")
+    };
+    for (source, expected) in [
+        ("export const a = 1", ""),
+        (
+            "import a, { b as c } from './a.js'; import * as d from 'd'; import './e.js';
+             export * from '/f.js'; export { g } from \"https://g.test/\"; a(c, d)",
+            "./a.js d ./e.js /f.js https://g.test/",
+        ),
+        // Only what cannot be done without.
+        (
+            "import('./a.js'); const s = 'import \"./b.js\"' // import './c.js'",
+            "",
+        ),
+        ("throw 1; import './a.js'", "./a.js"),
+        // Literals that the parser has the help of another part of the engine for.
+        ("import './a.js'; /[/'\"]import/gu.test('')", "./a.js"),
+        (
+            "import './a.js'; 10n ** 2n; `${1}`; class A { #b = 1 }",
+            "./a.js",
+        ),
+        (
+            "import './a.js'; await 1; for await (const a of []);",
+            "./a.js",
+        ),
+        ("import './a.js'; )", ""),
+        ("import", ""),
+        ("", ""),
+        ("import './\u{1f600}.js'", "./\u{1f600}.js"),
+    ] {
+        assert_eq!(imports(source), expected, "{source}");
+    }
+    // One that is too much for the engine is nobody's downfall.
+    assert_eq!(imports(&format!("import 'a'; {}", "[".repeat(1 << 20))), "");
+    assert_eq!(
+        imports(&format!("import 'a'; '{}'", "x".repeat(8 << 20))),
+        ""
+    );
+}
+
 /// `import_module` goes by the realm's own list of modules, as `import` does.
 #[test]
 fn a_module_is_loaded_and_evaluated_once() {
@@ -1009,7 +1056,6 @@ fn a_module_is_loaded_and_evaluated_once() {
             "log.push('throws'); throw new Error('own')",
         ),
         file("app/uses-missing.js", "import './missing.js'"),
-        file("app/broken.js", ")"),
     ]);
     realm.set_module_loader(Rc::new(MemModules { files }));
     realm.with_scope(|s| {
@@ -1039,11 +1085,131 @@ fn a_module_is_loaded_and_evaluated_once() {
         assert_eq!(import("app/throws.js"), ("throws".to_owned(), own.clone()));
         assert_eq!(import("app/throws.js"), (String::new(), own));
         assert!(realm.has_module("app/throws.js"));
-        for url in ["app/missing.js", "app/uses-missing.js", "app/broken.js"] {
+        for url in ["app/missing.js", "app/uses-missing.js"] {
             assert!(import(url).1.is_some(), "{url}");
             assert!(!realm.has_module(url), "{url}");
         }
     });
+}
+
+/// A module that can never be declared is found out once. Every import of it
+/// fails with the same exception, and one of a module that imports it with the
+/// first that there is on the way from there.
+#[test]
+fn what_is_wrong_with_a_module_is_remembered() {
+    use oxidepage_js::ModuleSource;
+
+    /// Loads from memory, and says what it was asked for.
+    struct Counted {
+        files: MemModules,
+        asked: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+    impl ModuleSource for Counted {
+        fn resolve(&self, referrer: &str, specifier: &str) -> Result<String, String> {
+            if specifier == "bare" {
+                return Err("names nothing".to_owned());
+            }
+            self.files.resolve(referrer, specifier)
+        }
+        fn load(&self, url: &str) -> Result<oxidepage_js::ModuleText, String> {
+            self.asked.borrow_mut().push(url.to_owned());
+            self.files.load(url)
+        }
+    }
+    let realm = realm();
+    let file = |url: &str, text: &str| (url.to_owned(), text.to_owned());
+    let files = std::collections::HashMap::from([
+        file("app/broken.js", ")"),
+        file("app/worse.js", "%"),
+        file("app/bare.js", "import 'bare'; import './broken.js'"),
+        file("app/uses-broken.js", "import './broken.js'"),
+        // Each finds the error of the other's first.
+        file("app/one.js", "import './two.js'; import './broken.js'"),
+        file("app/two.js", "import './one.js'; import './worse.js'"),
+        file("app/uses-missing.js", "import './missing.js'"),
+        file(
+            "app/dynamic.js",
+            "import('bare').catch((e) => errors.push(e))",
+        ),
+    ]);
+    let asked = Rc::default();
+    realm.set_module_loader(Rc::new(Counted {
+        files: MemModules { files },
+        asked: Rc::clone(&asked),
+    }));
+    realm.with_scope(|s| {
+        // The numbers of the exceptions, in the order they were first seen in.
+        s.eval(
+            "globalThis.errors = []; globalThis.seen = [];
+             globalThis.number = () => errors.splice(0).map((e) => {
+                 if (!seen.includes(e)) seen.push(e);
+                 return e.name + seen.indexOf(e);
+             }).join()",
+            "t",
+        )
+        .unwrap();
+        let import = |url: &str| {
+            s.eval(
+                &format!("import('./{url}').catch((e) => errors.push(e)); 0"),
+                "app/t.js",
+            )
+            .unwrap();
+            assert!(s.pump_jobs().is_empty());
+            let JsValue::String(errors) = s.eval("number()", "t").unwrap() else {
+                panic!("no string");
+            };
+            (errors.to_string(), asked.take().join(" "))
+        };
+        let gives = |error: &str, asked: &str| (error.to_owned(), asked.to_owned());
+        assert_eq!(import("broken.js"), gives("SyntaxError0", "app/broken.js"));
+        assert_eq!(import("broken.js"), gives("SyntaxError0", ""));
+        assert!(realm.has_module("app/broken.js"));
+        for asked in ["app/uses-broken.js", ""] {
+            assert_eq!(import("uses-broken.js"), gives("SyntaxError0", asked));
+        }
+        for asked in ["app/bare.js", ""] {
+            assert_eq!(import("bare.js"), gives("TypeError1", asked));
+        }
+        let all = "app/one.js app/two.js app/worse.js";
+        assert_eq!(import("one.js"), gives("SyntaxError2", all));
+        assert_eq!(import("two.js"), gives("SyntaxError0", ""));
+        assert_eq!(import("one.js"), gives("SyntaxError2", ""));
+
+        // It may be there the next time.
+        let both = "app/uses-missing.js app/missing.js";
+        assert_eq!(import("uses-missing.js"), gives("TypeError3", both));
+        assert_eq!(import("uses-missing.js"), gives("TypeError4", both));
+        // Not the fault of the module that calls `import()`.
+        assert_eq!(import("dynamic.js"), gives("TypeError5", "app/dynamic.js"));
+        assert_eq!(import("dynamic.js"), gives("", ""));
+    });
+}
+
+#[test]
+fn the_scripts_on_the_stack_are_known_by_name() {
+    let realm = realm();
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let ours = Rc::clone(&seen);
+    realm.with_scope(|s| {
+        let look = s
+            .new_function(
+                "look",
+                0,
+                Rc::new(move |s, _| {
+                    ours.replace(s.scripts_on_stack());
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        s.set(&s.global(), "look", &JsValue::Object(look)).unwrap();
+        s.eval("function inner() { eval('look()') }", "inner.js")
+            .unwrap();
+        s.eval("[1].forEach(() => inner())", "outer.js").unwrap();
+    });
+    let seen = seen.take();
+    let named: Vec<_> = seen.iter().filter(|name| !name.starts_with('<')).collect();
+    assert_eq!(named[..2], ["inner.js", "outer.js"], "{seen:?}");
+    assert!(seen[0].starts_with('<'), "{seen:?}");
 }
 
 #[test]

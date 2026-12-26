@@ -1647,6 +1647,7 @@ dependencies = [
  "oxidepage-base",
  "percent-encoding",
  "psl",
+ "ring",
  "rustls",
  "same-file",
  "thiserror",

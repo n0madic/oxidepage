@@ -72,7 +72,7 @@ v1 limits.
   crossbeam channel unified with the timer loop via `recv_deadline`. Real HTTP
   documents load and run their scripts headlessly with correct
   inline/external/`defer`/`async`/module timing; ES modules resolve static
-  imports and `import.meta.url` through a synchronous loader. Bindings:
+  imports and `import.meta.url`, loaded ahead of the engine (ADR-0060). Bindings:
   `URL`/`URLSearchParams`, `Headers`/`Request`/`Response`, `fetch()`,
   `XMLHttpRequest`, and `document.cookie`. XHR is conformant: the full event
   sequence over `ProgressEvent`, `xhr.upload`, `timeout`, `overrideMimeType`,
@@ -375,13 +375,27 @@ v1 limits.
   `<canvas>` has a size, 300×150 by default, and media queries report a mouse. Not
   there yet: document-relative lines for inline scripts, and handlers in the order
   they were set (`onclick` runs after every listener).
+- **Scripts are loaded side by side (ADR-0060)**: done. A script with `defer`, a
+  module and all that it imports are asked for as soon as they are known, and the
+  page goes on while they come in; they run in the order of the document. `async`
+  counts on a module in the markup, `crossorigin` on any module, a module has to have
+  the MIME type of a script, and one that failed to load is not asked for again. Not
+  there: `import()` still fetches with the page standing still, and a classic script
+  without `defer` or `async` is fetched when the parser gets to it.
+- **`integrity` (ADR-0059)**: done, for scripts, style sheets and `fetch()`. A
+  response with another hash than the one named is a network error. `crossorigin` on
+  a style sheet has it fetched with CORS. Not there: `integrity` on preloads and in
+  import maps, the `Integrity-Policy` header and signatures.
 - **Module scripts and what a script element is told (ADR-0058)**: done. A
   `<script type=module>` that script inserts runs. A module runs once per window,
   whichever elements and imports name it. `load` and `error` fire at every external
   script, those of the markup included, and at one that is taken out of the
-  document while it loads. Not there: `async` on a module in the markup, the check
-  of a module's MIME type, `crossorigin` on a module, import maps and import
-  attributes. What a module imports is still fetched with the page standing still.
+  document while it loads. An element is prepared as HTML has it, in the statement
+  that inserts it: foreign types and `language`s do not run, a copy of a script that
+  has run does not either, and one that was empty can still become a script. A bare
+  `import "react"` is a `TypeError`, a module that cannot work is found out once, and
+  `import()` in a string is relative to the script it came from. Not there: import
+  maps and import attributes.
 - **Commands answer while the page works (ADR-0056)**: done. `evaluate`, clicks
   and keys answer once the script has returned and what a browser does at once
   is done. They used to wait until no task was ready, up to 30 seconds. The tasks
@@ -1057,8 +1071,8 @@ embedder reports the `<iframe>`). A download started inside a frame is
 reported and refused. `allow` (Permissions Policy) and `loading="lazy"` are not
 implemented on `<iframe>`. Inside a frame, modules and `defer` scripts run after
 the parse, in document order and before `DOMContentLoaded`, once the frame's own
-stylesheets are in; an `async` script runs where it appears, and no other script
-waits for the stylesheets before it. A `display: none` `<iframe>` still
+stylesheets are in; an `async` script runs when it has come in, and one that the
+parser waits for does not wait for the stylesheets before it. A `display: none` `<iframe>` still
 gets a browsing context that loads and lays out, so `getComputedStyle` inside
 one answers with a box where a browser reports none — the context is right
 (HTML creates it either way), the *rendering* of it is what should be

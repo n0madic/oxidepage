@@ -29,7 +29,7 @@ use oxidepage_net::{
 use url::Origin;
 
 use super::link::{FromWorker, PageLink, ToWorker};
-use super::{Script, ScriptLoad};
+use crate::script_load::{Script, ScriptLoad};
 use crate::timers::{Timer, TimerQueue};
 
 /// A worker thread's native stack beyond what its script may use: the engine's
@@ -557,12 +557,11 @@ struct Modules {
 
 impl ModuleSource for Modules {
     fn resolve(&self, referrer: &str, specifier: &str) -> Result<String, String> {
-        crate::resolve_module(referrer, specifier, || {
-            self.hooks
-                .initiator()
-                .map(|worker| worker.url.clone())
-                .unwrap_or_default()
-        })
+        if crate::is_address(referrer) {
+            return crate::resolve_module(referrer, specifier);
+        }
+        // Code without an address goes by the worker's.
+        crate::resolve_module(&self.hooks.initiator()?.url, specifier)
     }
 
     fn load(&self, url: &str) -> Result<ModuleText, String> {

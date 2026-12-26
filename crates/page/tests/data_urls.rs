@@ -327,3 +327,26 @@ fn top_level_navigation_to_a_data_url_commits_but_cannot_be_a_base() {
         "unresolvable"
     );
 }
+
+/// The answer to such a request is in its URL, so several come in as they were
+/// asked for. Nothing else decides about the order of `async` scripts.
+#[test]
+fn async_scripts_that_have_their_text_with_them_run_in_order() {
+    let page = load(
+        "<!doctype html><script>
+             var ran = [];
+             for (let i = 0; i < 200; i++) {
+                 const s = document.createElement('script');
+                 s.src = i % 2
+                     ? `data:text/javascript,ran.push(${i})`
+                     : URL.createObjectURL(new Blob([`ran.push(${i})`]));
+                 document.head.append(s);
+             }
+         </script>",
+    );
+    assert_no_errors(&page);
+    assert_eq!(
+        eval_string(&page, "ran.length + ' ' + ran.every((n, i) => n === i)"),
+        "200 true"
+    );
+}

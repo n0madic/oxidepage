@@ -67,6 +67,17 @@ fn file(path: &str) -> Reply {
         "uses-broken.js" => js("import './broken.js'"),
         "uses-missing.js" => js("import './missing.js'; top.log.push('uses-missing.js')"),
         "bare.js" => js("import 'http://'; top.log.push('bare.js')"),
+        "uses-bare.js" => js("import './bare.js'"),
+        "react.js" => js("import React from 'react'; top.log.push('react.js')"),
+        "one-way.js" => js("import './other-way.js'; import './broken.js'"),
+        "other-way.js" => js("import './one-way.js'; import './bare.js'"),
+        "strings.js" => js(
+            "const code = (how) => `import('./part.js').then(() => top.log.push('${how}'))`;
+             eval(code('eval')); (0, eval)(code('indirect eval')); new Function(code('Function'))();
+             setTimeout(code('setTimeout'));
+             const b = document.createElement('b');
+             b.setAttribute('onclick', code('onclick')); b.click();",
+        ),
         "moved.js" => to("/sub/target.js"),
         "target.js" => js("import part from './part.js';
              top.log.push('target ' + part + ' ' + import.meta.url.replace(/.*:\\d+/, ''));
@@ -227,14 +238,7 @@ fn a_module_runs_once_however_it_is_asked_for() {
             },
             "{html}: {log}"
         );
-        let asked = server.asked();
-        // One that a script on its way imports is asked for a second time, and
-        // run once all the same.
-        let most = if html.contains("inline(") { 2 } else { 1 };
-        assert!(
-            (1..=most).contains(&asked.matches("/value.js").count()),
-            "{html}: {asked}"
-        );
+        assert_eq!(server.asked(), "/value.js", "{html}");
     }
 }
 
@@ -550,25 +554,139 @@ fn a_module_that_fails_says_how() {
             None => "inline error".to_owned(),
         };
         assert_eq!(log(&page), expected, "import of {src}");
-        // Only what the page does not hear of is the embedder's, once each.
+        // Only what the page does not hear of is the embedder's, and once: what
+        // has not loaded is not asked for again.
         let told = reported(&page);
-        let missing = expected == "inline error";
-        assert_eq!(told.len(), if missing { 2 } else { 0 }, "{src}: {told:?}");
+        let asks = usize::from(src == "/missing.js");
+        assert_eq!(told.len(), asks, "{src}: {told:?}");
         assert!(
             told.iter()
                 .all(|(kind, why)| *kind == ScriptErrorKind::Resource && why.contains("404")),
             "{told:?}"
         );
     }
-    // An address that is none is found out before anything is asked for.
-    server.asked();
-    run(&page, "add('module', '/bare.js')");
-    let log = log(&page);
-    assert!(
-        log.starts_with("window: Uncaught TypeError: ") && log.ends_with(" | /bare.js load"),
-        "{log}"
+    // An address that is none is found out before anything is asked for. A
+    // bare name is none, and no file next to the module.
+    for name in ["/bare.js", "/react.js"] {
+        server.asked();
+        run(&page, &format!("add('module', '{name}')"));
+        let log = log(&page);
+        assert!(
+            log.starts_with("window: Uncaught TypeError: ")
+                && log.ends_with(&format!(" | {name} load")),
+            "{log}"
+        );
+        assert_eq!(server.asked(), name);
+    }
+    run(
+        &page,
+        "import('react').catch((e) => log.push(e.name, /`react`/.test(e.message)))",
     );
-    assert_eq!(server.asked(), "/bare.js");
+    assert_eq!(log(&page), "TypeError | true");
+    assert_eq!(server.asked(), "");
+}
+
+/// A module that cannot work is found out once, and all who want it are told
+/// of the same exception. Which it is depends on where they start.
+#[test]
+fn what_is_wrong_with_a_module_is_remembered() {
+    let server = serve();
+    let page = server.load(
+        "<script>var seen = [];
+             addEventListener('error', (e) => {
+                 if (!seen.includes(e.error)) seen.push(e.error);
+                 log.push(e.error.name + seen.indexOf(e.error));
+             });
+         </script>",
+    );
+    server.asked();
+    for (src, expected, asked) in [
+        ("/broken.js", "SyntaxError0", "/broken.js"),
+        ("/broken.js", "SyntaxError0", ""),
+        ("/uses-broken.js", "SyntaxError0", "/uses-broken.js"),
+        ("/uses-broken.js", "SyntaxError0", ""),
+        ("/uses-bare.js", "TypeError1", "/uses-bare.js /bare.js"),
+        ("/bare.js", "TypeError1", ""),
+        ("/one-way.js", "TypeError1", "/one-way.js /other-way.js"),
+        ("/other-way.js", "SyntaxError0", ""),
+    ] {
+        run(&page, &format!("add('module', '{src}')"));
+        // Without the line of the listener that every page here has.
+        let log = log(&page);
+        let log: Vec<_> = log
+            .split(" | ")
+            .filter(|s| !s.starts_with("window"))
+            .collect();
+        assert_eq!(log, [expected, &format!("{src} load")], "{src}");
+        assert_eq!(server.asked(), asked, "{src}");
+    }
+    run(
+        &page,
+        "import('/uses-broken.js').catch((e) => log.push(e === seen[0]))",
+    );
+    assert_eq!(log(&page), "true");
+}
+
+/// `import()` in code that is made of a string goes by the script that has made
+/// it. That of an attribute belongs to the document.
+#[test]
+fn import_in_a_string_is_relative_to_the_script_it_is_in() {
+    let server = serve();
+    let expected = "eval | indirect eval | Function | setTimeout | onclick";
+    for (tag, asked) in [
+        (
+            "<script src=/sub/strings.js></script>",
+            "/sub/part.js /base/part.js",
+        ),
+        (
+            "<script type=module src=/sub/strings.js></script>",
+            "/sub/part.js /base/part.js",
+        ),
+        (
+            "<script>add('', '/sub/strings.js')</script>",
+            "/sub/part.js /base/part.js",
+        ),
+    ] {
+        server.asked();
+        let page = server.load(&format!("<base href=/base/>{tag}"));
+        let log = log(&page);
+        let mut done: Vec<_> = log.split(" | ").filter(|s| !s.contains("load")).collect();
+        done.sort_by_key(|how| expected.find(how));
+        assert_eq!(done.join(" | "), expected, "{tag}: {log}");
+        assert_eq!(server.asked(), format!("/sub/strings.js {asked}"), "{tag}");
+    }
+
+    // An inline one goes by the base URL, whether it asks itself or not.
+    let page = server.load("<base href=/base/>");
+    server.asked();
+    run(
+        &page,
+        "inline(`import('./one.js'); eval(\"import('./two.js')\"); setTimeout(\"import('./three.js')\")`)",
+    );
+    assert_eq!(server.asked(), "/base/one.js /base/two.js /base/three.js");
+}
+
+/// An inline module keeps the base URL that it was found with.
+#[test]
+fn a_later_base_url_is_not_for_the_modules_before_it() {
+    let server = serve();
+    let module = "<script type=module>import './one.js'; import('./two.js')</script>";
+    let change = "<script>document.querySelector('base').href = '/later/'</script>";
+    for (html, asked) in [
+        (
+            format!("<base href=/base/>{module}"),
+            "/base/one.js /base/two.js",
+        ),
+        (format!("{module}<base href=/later/>"), "/one.js /two.js"),
+        (
+            format!("<base href=/base/>{module}{change}"),
+            "/base/one.js /base/two.js",
+        ),
+    ] {
+        server.asked();
+        server.load(&html);
+        assert_eq!(server.asked(), asked, "{html}");
+    }
 }
 
 /// The element is told when the module has started, not when it is done.
@@ -649,7 +767,7 @@ fn a_module_whose_document_has_gone_never_runs() {
     server.finish(&page);
     assert_eq!(log(&page), "");
 
-    server.start(&page, "add('module', '/held/one.js')");
+    server.start(&page, "add('module', '/held/two.js')");
     page.load_html(&format!("{START}<p>next</p>")).unwrap();
     server.finish(&page);
     assert_eq!(log(&page), "");

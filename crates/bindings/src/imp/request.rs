@@ -24,6 +24,18 @@ fn init_str(cx: &BindCx<'_>, obj: &JsObject, key: &str) -> Option<String> {
         .and_then(|v| v.as_str().map(str::to_owned))
 }
 
+/// The `integrity` of a `RequestInit`, if it has one. Unlike the rest it is a
+/// check that the page asked for, so what is no string is made one, and what
+/// goes wrong there is thrown and not passed over.
+pub(crate) fn init_integrity(cx: &BindCx<'_>, init: &JsObject) -> Result<Option<String>, JsThrow> {
+    let value = cx.scope.get(init, "integrity").map_err(JsThrow::from)?;
+    if matches!(value, JsValue::Undefined) {
+        return Ok(None);
+    }
+    let integrity = cx.scope.coerce_string(&value).map_err(JsThrow::from)?;
+    Ok(Some(integrity))
+}
+
 /// Resolves `raw` against **this realm's** document URL, mirroring `fetch`.
 ///
 /// The page's would send `new Request('/api')` from inside a frame at the
@@ -120,7 +132,7 @@ pub(crate) fn constructor(
         if let Some(v) = init_str(cx, obj, "referrerPolicy") {
             referrer_policy = v;
         }
-        if let Some(v) = init_str(cx, obj, "integrity") {
+        if let Some(v) = init_integrity(cx, obj)? {
             integrity = v;
         }
         if let Ok(JsValue::Bool(k)) = cx.scope.get(obj, "keepalive") {

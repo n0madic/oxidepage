@@ -286,6 +286,7 @@ interface HTMLScriptElement : HTMLElement {
   [CEReactions] attribute boolean defer;
   [CEReactions] attribute boolean noModule;
   [CEReactions] attribute DOMString? crossOrigin;
+  [CEReactions] attribute DOMString integrity;
   [CEReactions] attribute DOMString text;
 };
 
@@ -355,6 +356,7 @@ interface HTMLLinkElement : HTMLElement {
   [CEReactions] attribute DOMString as;
   [CEReactions] attribute boolean disabled;
   [CEReactions] attribute DOMString? crossOrigin;
+  [CEReactions] attribute DOMString integrity;
   [CEReactions] attribute DOMString hreflang;
 };
 

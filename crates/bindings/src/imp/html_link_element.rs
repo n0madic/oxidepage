@@ -16,6 +16,7 @@ string_reflector!(rel, set_rel, "rel");
 string_reflector!(media, set_media, "media");
 string_reflector!(r#type, set_type, "type");
 string_reflector!(hreflang, set_hreflang, "hreflang");
+string_reflector!(integrity, set_integrity, "integrity");
 // `as` is a Rust keyword; the content attribute is spelled the same.
 string_reflector!(r#as, set_as, "as");
 nullable_string_reflector!(cross_origin, set_cross_origin, "crossorigin");

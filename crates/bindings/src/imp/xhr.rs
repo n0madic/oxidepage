@@ -351,6 +351,7 @@ pub(crate) fn send(cx: &BindCx<'_>, this: XhrRef, body: JsValue) -> Result<(), J
         header_overrides: None,
         blob: None,
         chain: RedirectChain::default(),
+        integrity: String::new(),
         method,
         url,
         headers,

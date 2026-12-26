@@ -32,6 +32,7 @@ use crate::netdata::{
     XhrData,
 };
 use crate::origin::DocumentOrigin;
+use crate::script::{PreparedScript, PreparedSource};
 use crate::storage::{SharedStorage, StorageAreaKind, StorageHandle};
 use crate::window_open::{OpenWindowRequest, OpenedWindow, WindowProxyData};
 use crate::worker::{WorkerData, WorkerEntry, WorkerHost, WorkerId, WorkerScope};
@@ -68,6 +69,9 @@ pub trait HostHooks {
     /// The world is carried because the callback is a `JsValue` of that world
     /// and can be invoked nowhere else (ADR-0033 D5). Ids stay page-global, so
     /// `clearTimeout` needs no world.
+    ///
+    /// `callback` is a function, or code to run, and then what it runs under is
+    /// the only one of `args`: the address of the script it comes from.
     fn schedule_timer(
         &self,
         world: WorldId,
@@ -1235,6 +1239,22 @@ pub struct PageGlobal {
     /// a listener that answers with a `postMessage` back would otherwise ride
     /// the native stack until `MAX_WORLD_DEPTH` caught it (ADR-0035 D4).
     messages: RefCell<VecDeque<PendingMessage>>,
+    /// See [`Self::queue_inserted_script`].
+    inserted_scripts: RefCell<Vec<(NodeId, Option<PreparedScript>)>>,
+    /// See [`Self::enter_script`].
+    script_base: RefCell<Option<Rc<str>>>,
+}
+
+/// See [`PageGlobal::enter_script`].
+pub struct RunningScript {
+    global: Rc<PageGlobal>,
+    previous: Option<Rc<str>>,
+}
+
+impl Drop for RunningScript {
+    fn drop(&mut self) {
+        self.global.script_base.replace(self.previous.take());
+    }
 }
 
 /// The `sandbox` restrictions on a browsing context (ADR-0035 D11).
@@ -1340,7 +1360,60 @@ impl PageGlobal {
             frames_by_id: RefCell::new(HashMap::new()),
             frames_version: Cell::new(0),
             messages: RefCell::new(VecDeque::new()),
+            inserted_scripts: RefCell::new(Vec::new()),
+            script_base: RefCell::new(None),
         })
+    }
+
+    /// Says that a script whose base URL is `base` runs, as a whole and not a
+    /// callback of it, until the guard goes. That is to be after its microtasks.
+    pub fn enter_script(self: &Rc<Self>, base: &str) -> RunningScript {
+        let previous = self.script_base.replace(Some(base.into()));
+        RunningScript {
+            global: Rc::clone(self),
+            previous,
+        }
+    }
+
+    /// The base URL of the script that is running as a whole, in whichever
+    /// window.
+    ///
+    /// It is what the engine cannot tell: code out of `eval` and `new Function`
+    /// has no address of its own, and `import()` in it goes by that of the
+    /// script it came from. With no script running, nobody knows which.
+    #[must_use]
+    pub fn running_script(&self) -> Option<Rc<str>> {
+        self.script_base.borrow().clone()
+    }
+
+    /// Leaves the inserted `<script>` `node` to the page: what there is still
+    /// to do for it, if anything, and the pin that the DOM's queue put on it.
+    pub fn queue_inserted_script(&self, node: NodeId, script: Option<PreparedScript>) {
+        self.inserted_scripts.borrow_mut().push((node, script));
+    }
+
+    /// They have to go before the tree that they name nodes of does.
+    pub fn take_inserted_scripts(&self) -> Vec<(NodeId, Option<PreparedScript>)> {
+        std::mem::take(&mut *self.inserted_scripts.borrow_mut())
+    }
+
+    /// Whether an inserted script has still to start loading or to run.
+    #[must_use]
+    pub fn has_inserted_scripts(&self) -> bool {
+        let scripts = self.inserted_scripts.borrow();
+        scripts.iter().any(|(_, script)| script.is_some())
+    }
+
+    /// Whether one of them is at `url`, a serialized URL without a fragment.
+    pub(crate) fn has_inserted_script_at(&self, url: &str) -> bool {
+        let scripts = self.inserted_scripts.borrow();
+        let mut sources = scripts
+            .iter()
+            .filter_map(|(_, script)| match &script.as_ref()?.source {
+                PreparedSource::External { url, .. } => url.as_deref(),
+                PreparedSource::Inline(_) => None,
+            });
+        sources.any(|source| source.split('#').next() == Some(url))
     }
 
     /// Records the browsing context rendering `document`.
@@ -1432,6 +1505,17 @@ impl PageGlobal {
             }
         }
         out
+    }
+
+    /// Takes the sheet of a `<style>` or `<link>` that was removed out of the
+    /// style engine that has it. The element does not say which: it may be in
+    /// another document by now, or freed, if script kept nothing of it.
+    pub fn remove_sheet_of(&self, node: NodeId) {
+        for frame in self.frames_by_id.borrow().values() {
+            if let Some(frame) = frame.upgrade() {
+                frame.style.borrow_mut().remove_sheet_for_node(node);
+            }
+        }
     }
 
     /// The browsing context called `name`, searched over the whole page.
@@ -2682,6 +2766,7 @@ impl FrameShared {
         // Page-level, like the arena: the log and every cursor name nodes of
         // the document being replaced.
         self.global.reset_connectivity();
+        self.global.take_inserted_scripts();
         self.dom.borrow_mut().clear_custom_elements();
         self.current_script.set(None);
         self.parser_script_active.set(false);

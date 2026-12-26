@@ -49,6 +49,34 @@ const VENDOR_DIRS: &[&str] = &[
     "css/css-flexbox",
     "css/css-flexbox/support",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/semantics/scripting-1/the-script-element",
+    "html/semantics/scripting-1/the-script-element/execution-timing",
+    "html/semantics/scripting-1/the-script-element/execution-timing/css",
+    "html/semantics/scripting-1/the-script-element/execution-timing/pages",
+    "html/semantics/scripting-1/the-script-element/execution-timing/scripts",
+    "html/semantics/scripting-1/the-script-element/execution-timing/testlib",
+    "html/semantics/scripting-1/the-script-element/fetch-src",
+    "html/semantics/scripting-1/the-script-element/fetch-src/alpha",
+    "html/semantics/scripting-1/the-script-element/fetch-src/beta",
+    "html/semantics/scripting-1/the-script-element/microtasks",
+    "html/semantics/scripting-1/the-script-element/microtasks/resources",
+    "html/semantics/scripting-1/the-script-element/module",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/beta",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/gamma",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/resources",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/scripts",
+    "html/semantics/scripting-1/the-script-element/module/import-meta",
+    "html/semantics/scripting-1/the-script-element/module/import-meta/resources",
+    "html/semantics/scripting-1/the-script-element/module/resources",
+    "html/semantics/scripting-1/the-script-element/module/top-level-await",
+    "html/semantics/scripting-1/the-script-element/moving-between-documents",
+    "html/semantics/scripting-1/the-script-element/moving-between-documents/ordering",
+    "html/semantics/scripting-1/the-script-element/moving-between-documents/resources",
+    "html/semantics/scripting-1/the-script-element/resources",
+    "html/semantics/scripting-1/the-script-element/support",
     "html/webappapis/scripting",
     "html/webappapis/scripting/events",
     "html/webappapis/scripting/events/event-handler-processing-algorithm-error",
@@ -69,6 +97,7 @@ const VENDOR_DIRS: &[&str] = &[
     "streams/piping",
     "streams/readable-streams",
     "streams/writable-streams",
+    "subresource-integrity",
     "workers",
     "workers/resources",
     "workers/support",
@@ -115,6 +144,17 @@ const RUN_DIRS: &[&str] = &[
     "css/cssom-view",
     "css/css-flexbox",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/semantics/scripting-1/the-script-element",
+    "html/semantics/scripting-1/the-script-element/execution-timing",
+    "html/semantics/scripting-1/the-script-element/fetch-src",
+    "html/semantics/scripting-1/the-script-element/microtasks",
+    "html/semantics/scripting-1/the-script-element/module",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import",
+    "html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks",
+    "html/semantics/scripting-1/the-script-element/module/import-meta",
+    "html/semantics/scripting-1/the-script-element/module/top-level-await",
+    "html/semantics/scripting-1/the-script-element/moving-between-documents",
+    "html/semantics/scripting-1/the-script-element/moving-between-documents/ordering",
     "html/webappapis/scripting",
     "html/webappapis/scripting/events",
     "html/webappapis/scripting/events/event-handler-processing-algorithm-error",
@@ -128,6 +168,7 @@ const RUN_DIRS: &[&str] = &[
     "streams/piping",
     "streams/readable-streams",
     "streams/writable-streams",
+    "subresource-integrity",
     "workers",
     "workers/constructors/Worker",
     "workers/examples",
@@ -179,20 +220,17 @@ const SKIP_SUBSTRINGS: &[&str] = &[
     "handler-count",
     "webkit-animation",
     "webkit-transition",
-    // Needs WPT's server-side `.sub.` substitution, which `TestServer` does not
-    // implement, so the file waits on a URL that never resolves.
-    //
     // `javascript-urls`, `event-global-extra` and the iframe-driven files
     // (`iframe`, `Frame`, `frameElement`, `elementsFromPoint-iframes`,
     // `scrollIntoView-container`) used to be listed here. `javascript:` URLs
     // landed with ADR-0023 and nested browsing contexts with ADR-0035, so every
     // one of them now finishes. What still fails, fails fast — mostly on what
     // a child frame's `contentWindow` deliberately does not expose (ADR-0035
-    // D4) — or waits on something no task will ever deliver, and a page with
+    // D4) — or waits on something no task will ever deliver, such as a frame
+    // from the `https:` origin that `TestServer` has not got, and a page with
     // nothing left to do settles at once, so the runner ends it in well under
     // a second instead of at the budget. Both are deterministic outcomes, and
     // those belong in the expectations, not in a list of files nobody runs.
-    "EventListener-addEventListener.sub",
     // === css/cssom-view impossibilities in Phase 5 v1 (ADR-0006) ===
     // Smooth scrolling is out of scope (ADR-0023): there is no animation
     // timeline, so these async tests wait for a scroll animation forever.

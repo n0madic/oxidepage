@@ -150,6 +150,8 @@ tower-service = "0.3"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# SHA-2 for Subresource Integrity (ADR-0059). The one that `rustls` brings anyway.
+ring = { version = "0.17", default-features = false }
 crossbeam-channel = "0.5"
 # A scoped thread-local `&Page` while the page is inside JS, so a host call can
 # reach the page to create an `<iframe>`'s browsing context synchronously

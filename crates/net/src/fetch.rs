@@ -315,6 +315,10 @@ pub struct NetRequest {
     /// [`NetService`](crate::NetService) fills it in as it accepts the request;
     /// a caller sets it when that is too late.
     pub blob: Option<crate::BlobCapture>,
+    /// What the response has to be, as the `integrity` attribute says it
+    /// (ADR-0059). Empty for anything. [`NetService`](crate::NetService) sees to
+    /// it, whoever answers; a [`FetchEngine`] used by itself does not.
+    pub integrity: String,
     /// Where the request has been already, when this one goes on with a chain.
     /// [`NetService`](crate::NetService) keeps it; a new request has none.
     pub chain: RedirectChain,
@@ -328,6 +332,7 @@ impl Default for NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            integrity: String::new(),
             chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::default(),
@@ -353,6 +358,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            integrity: String::new(),
             chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::Include,
@@ -423,6 +429,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            integrity: String::new(),
             chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::Include,
@@ -465,6 +472,7 @@ impl NetRequest {
             headers: Vec::new(),
             header_overrides: None,
             blob: None,
+            integrity: String::new(),
             chain: RedirectChain::default(),
             body: None,
             credentials: Credentials::SameOrigin,

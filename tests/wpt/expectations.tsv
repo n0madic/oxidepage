@@ -1886,6 +1886,10 @@ css/cssom/style-sheet-interfaces-001.html	__harness__	OK
 css/cssom/style-sheet-interfaces-001.html	disabled attribute getter/setter	FAIL
 css/cssom/style-sheet-interfaces-001.html	sheet_property_updates	FAIL
 css/cssom/style-sheet-interfaces-002.html	__harness__	OK
+css/cssom/stylesheet-cross-origin-redirect-quirks.sub.html	Cross-origin redirect to same-origin with wrong MIME type	FAIL
+css/cssom/stylesheet-cross-origin-redirect-quirks.sub.html	Cross-origin stylesheet with wrong MIME type	FAIL
+css/cssom/stylesheet-cross-origin-redirect-quirks.sub.html	Same-origin redirect to cross-origin redirect back to same-origin with wrong MIME type	FAIL
+css/cssom/stylesheet-cross-origin-redirect-quirks.sub.html	Same-origin redirect to cross-origin with wrong MIME type	FAIL
 css/cssom/stylesheet-cross-origin-redirect-quirks.sub.html	__harness__	OK
 css/cssom/stylesheet-same-origin.sub.html	Origin-clean check in copied cross-origin CSSOM Stylesheets	FAIL
 css/cssom/stylesheet-same-origin.sub.html	Origin-clean check in cross-origin CSSOM Stylesheets	FAIL
@@ -2695,6 +2699,8 @@ dom/events/Event-timestamp-safe-resolution.html	Event timestamp should not have 
 dom/events/Event-timestamp-safe-resolution.html	__harness__	OK
 dom/events/Event-type-empty.html	__harness__	OK
 dom/events/Event-type.html	__harness__	OK
+dom/events/EventListener-addEventListener.sub.window.js	EventListener.addEventListener doesn't throw when a cross origin object is passed in.	TIMEOUT
+dom/events/EventListener-addEventListener.sub.window.js	__harness__	TIMEOUT
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm callable revoked Proxy	FAIL
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm non-callable revoked Proxy	FAIL
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm plain object with non-callable 'handleEvent' property	FAIL
@@ -2704,10 +2710,8 @@ dom/events/EventListener-handleEvent-cross-realm.html	__harness__	OK
 dom/events/EventListener-handleEvent.html	__harness__	OK
 dom/events/EventListener-handleEvent.html	throws if `handleEvent` is falsy and not callable	FAIL
 dom/events/EventListener-handleEvent.html	throws if `handleEvent` is thruthy and not callable	FAIL
-dom/events/EventListener-incumbent-global-1.sub.html	Check the incumbent global EventListeners  are called with	TIMEOUT
-dom/events/EventListener-incumbent-global-1.sub.html	__harness__	TIMEOUT
-dom/events/EventListener-incumbent-global-2.sub.html	Check the incumbent global EventListeners  are called with	TIMEOUT
-dom/events/EventListener-incumbent-global-2.sub.html	__harness__	TIMEOUT
+dom/events/EventListener-incumbent-global-1.sub.html	__harness__	OK
+dom/events/EventListener-incumbent-global-2.sub.html	__harness__	OK
 dom/events/EventListenerOptions-capture.html	Supports capture option	FAIL
 dom/events/EventListenerOptions-capture.html	__harness__	OK
 dom/events/EventTarget-add-listener-platform-object.html	__harness__	OK
@@ -4469,7 +4473,7 @@ dom/nodes/query-target-in-load-event.html	document.querySelector(":target") must
 dom/nodes/querySelector-mixed-case.html	__harness__	OK
 dom/nodes/remove-and-adopt-thcrash.html	Check that removing a node and then adopting its parent into a different window/document doesn't crash.	FAIL
 dom/nodes/remove-and-adopt-thcrash.html	__harness__	OK
-dom/nodes/remove-next-sibling-during-replace-with.html	__harness__	ERROR
+dom/nodes/remove-next-sibling-during-replace-with.html	__harness__	OK
 dom/nodes/remove-unscopable.html	__harness__	OK
 dom/nodes/rootNode.html	__harness__	OK
 dom/nodes/svg-template-querySelector.html	__harness__	OK
@@ -4498,6 +4502,569 @@ html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-sp
 html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=true	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/async_001.htm	__harness__	OK
+html/semantics/scripting-1/the-script-element/async_002.htm	__harness__	OK
+html/semantics/scripting-1/the-script-element/async_003.htm	An async script does not block the parser while downloading	FAIL
+html/semantics/scripting-1/the-script-element/async_003.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_004.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_004.htm	async script executes as soon as possible after a download is complete	FAIL
+html/semantics/scripting-1/the-script-element/async_005.htm	A script element with both async and defer set should execute asynchronously	FAIL
+html/semantics/scripting-1/the-script-element/async_005.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_006.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_006.htm	dynamically created external script executes asynchronously	FAIL
+html/semantics/scripting-1/the-script-element/async_007.htm	Ordered async script execution when script.async == false	FAIL
+html/semantics/scripting-1/the-script-element/async_007.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_008.htm	Async script element execution delays the window's load event	FAIL
+html/semantics/scripting-1/the-script-element/async_008.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_009.htm	Document.write() silently fails from an Async script	NOTRUN
+html/semantics/scripting-1/the-script-element/async_009.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_010.htm	Removing an async script before execution	FAIL
+html/semantics/scripting-1/the-script-element/async_010.htm	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/async_011.htm	__harness__	OK
+html/semantics/scripting-1/the-script-element/change-src-attr-prepare-a-script.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/data-url.html	Test data URL and scripts errors	FAIL
+html/semantics/scripting-1/the-script-element/data-url.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/emptyish-script-elements.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/001.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/002.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/003.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/004.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/005.html	 scheduler: document.write inline in markup 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/005.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/006.html	 scheduler: document.write inline - multiple	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/006.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/007.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/008.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/009.html	 scheduler: document.write external - multiple with doc.write	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/009.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/010.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/011.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/012.html	 scheduler: document.write external and onload events 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/012.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/013.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/014.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/015.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/015a.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/016.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/017.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/018.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/019.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/020.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/021.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/022.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/023.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/024.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/025.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/026.html	 scheduler: doc write added script, .src set later	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/026.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/027.html	 scheduler: doc write added script with content, .src set later	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/027.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/028.html	 scheduler: javascript: URL	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/028.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/030.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/031.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/execution-timing/032.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/033.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/034.html	 scheduler: innerHTML adding frames with JS in	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/034.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/035.html	 scheduler: innerHTML adding frames with JS in and moving scripts	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/035.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/036.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/037.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/038.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/039.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/039.html	iframes should load asynchronously after inline script run	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/040.html	 scheduler: IFRAMEs added with DOM (innerHTML), javascript: URL	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/040.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/041.html	 scheduler: document.write scripts that write scripts	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/041.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/046.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/047.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/048.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/049.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/050.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/051.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/052.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/053.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/056.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/057.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/058.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/059.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/060.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/061.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/062.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/063.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/064.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/065.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/066.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/067.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/068.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/069.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/070.html	 scheduler: document.write into IFRAME a script that adds a SCRIPT through DOM	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/070.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/071.html	 scheduler: document.write several scripts into IFRAME 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/071.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/072.html	 scheduler: document.write into IFRAME a script that creates new inline script in parent 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/072.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/073.html	 scheduler: document.write into IFRAME a script that creates new external script in parent 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/073.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/074.html	 scheduler: document.write into IFRAME a script that creates new inline script in parent that again adds script to IFRAME 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/074.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/075.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/075.html	dispatchEvent from child frame during document.write :-o 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/076.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/077.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/078.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/079.html	 setting location to javascript URL from event handler 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/079.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/081.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/082.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/083.html	 scheduler: event listener defined by script in a document in history	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/083.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/084.html	 scheduler: event listener defined by script in a removed IFRAME	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/084.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/085.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/086.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/087.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/088.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/089.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/090.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/091.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/092.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/094.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/095.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/096.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/097.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/099.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/101.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/102.html	 scheduler: defer script after initial onload event	NOTRUN
+html/semantics/scripting-1/the-script-element/execution-timing/102.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/execution-timing/103.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/104.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/105.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-defer-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-defer-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-external-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-external-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-module-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-module-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/106-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/107-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/107-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/108.html	 scheduler: javascript URL in iframe	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/108.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/109.html	 scheduler: javascript URL in iframe, src set via DOM	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/109.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/110.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/111.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/112.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/113.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/114.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/115.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/116.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/117.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/117.html	scheduler: inline script created with createContextualFragment	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/118.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/118.html	scheduler: external script created with createContextualFragment	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/119.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/119.html	scheduler: external defer script created with createContextualFragment	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/120.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/120.html	scheduler: script created without a window 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/121.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/122.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/123.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/124.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/125.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/126.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/127.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/128.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/129.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/130.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/131.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/131.html	scheduler: inline svg script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/132.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/132.html	scheduler: external svg script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/133.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/133.html	scheduler: inline HTML script added by SVG script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/134.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/134.html	scheduler: external HTML script added by SVG script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/135.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/135.html	scheduler: external SVG script added by SVG script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/136.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/136.html	scheduler: DOM added external SVG script, force-async? 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/137.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/138.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/138.html	scheduler: SVG script nested inlines	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/139.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/139.html	scheduler: SVG script nested external in inline	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/140.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/140.html	scheduler: SVG script nested inline in external	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/141.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/141.html	scheduler: SVG inline script that document.writes inline script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/142.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/142.html	scheduler: SVG inline script that document.writes external script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/143.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/143.html	scheduler: SVG nested inline script that document.writes inline script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/144.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/144.html	scheduler: SVG inline script changing the type attribute 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/145.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/145.html	scheduler: SVG inline script adding text to empty script 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/146-href.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/146-href.html	scheduler: SVG script adding src attribute 	FAIL
+html/semantics/scripting-1/the-script-element/execution-timing/146.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/147.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/148.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/149.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/150-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/150-noimport.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/execution-timing/non-external-no-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/fetch-src/empty-with-base.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/fetch-src/empty.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/fetch-src/failure.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/historical.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 200, not parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 200, not parser-inserted, no defer, no async, no non-blocking	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 200, parser-inserted, defer, no async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 200, parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 200, parser-inserted, no defer, no async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 404, not parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 404, not parser-inserted, no defer, no async, no non-blocking	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 404, parser-inserted, defer, no async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 404, parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	src, 404, parser-inserted, no defer, no async	FAIL
+html/semantics/scripting-1/the-script-element/load-error-events-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/load-error-events-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html	Promise resolved during event handlers other than error	FAIL
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html	Promise resolved during event handlers other than error	FAIL
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror-module.html	Promise resolved during event handlers other than error	FAIL
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror.html	Promise resolved during event handlers other than error	FAIL
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/checkpoint-importScripts.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1-nothrow-importScripts.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1-throw-importScripts.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-4.html	Module script queueing a microtask then top-level await	FAIL
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-4.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/charset-01.html	Non-UTF-8 module script	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	Non-UTF-8 module script with charset in Content-Type	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	Non-UTF-8 module script with charset in attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	UTF-8 module script	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	UTF-8 module script with wrong charset in Content-Type	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	UTF-8 module script with wrong charset in attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-01.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/charset-02.html	UTF-8 module script with UTF-8 BOM	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-02.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/charset-03.html	Non-UTF-8 imported module script	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-03.html	Non-UTF-8 imported module script with charset in Content-Type	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-03.html	UTF-8 imported module script	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-03.html	UTF-8 imported module script with wrong charset in Content-Type	FAIL
+html/semantics/scripting-1/the-script-element/module/charset-03.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/choice-of-error-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/choice-of-error-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/choice-of-error-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/compilation-error-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/compilation-error-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/credentials.sub.html	Modules should be loaded with or without the credentials based on the same-origin-ness and the crossOrigin attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/credentials.sub.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/crossorigin.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/currentScript-null.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/custom-element-exception.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/duplicated-imports-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/blob-url-workers.window.js	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/blob-url.any.js	Revoking a blob URL immediately after calling import will not fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/blob-url.any.js	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/blob-url.any.worker.html	Revoking a blob URL immediately after calling import will not fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/blob-url.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-base-url.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-nonce.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html	Dynamic imports don't delay the load event.	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin not specified)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=anonymous)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin not specified)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=anonymous)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=use-credentials)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from classic script (crossOrigin not specified)	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from classic script (crossOrigin=anonymous)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from module script (crossOrigin not specified)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from module script (crossOrigin=anonymous)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	Same-origin dynamic import from setTimeout(string) from module script (crossOrigin=use-credentials)	NOTRUN
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from classic script (crossOrigin not specified)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from classic script (crossOrigin=anonymous)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from classic script (crossOrigin=use-credentials)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from module script (crossOrigin not specified)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from module script (crossOrigin=anonymous)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Cross-origin dynamic import from module script (crossOrigin=use-credentials)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from classic script (crossOrigin not specified)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from classic script (crossOrigin=anonymous)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from classic script (crossOrigin=use-credentials)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from module script (crossOrigin not specified)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from module script (crossOrigin=anonymous)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	Same-origin dynamic import from module script (crossOrigin=use-credentials)	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-script-error.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/inline-event-handler.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js	import() should drain the microtask queue when fetching a new module	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.worker.html	import() should drain the microtask queue when fetching a new module	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/css-import-in-worker.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.js	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.js	import() should not drain the microtask queue if it fails while validating the 'type' attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.worker.html	import() should not drain the microtask queue if it fails while validating the 'type' attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	eval should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	setTimeout should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	the Function constructor should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	eval should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	the Function constructor should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html	inline event handlers triggered via UA code must not inherit the nonce from the triggering script, thus fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html	reflected inline event handlers must not inherit the nonce from the triggering script, thus fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html	inline event handlers triggered via UA code must not inherit the nonce from the triggering script, thus fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html	reflected inline event handlers must not inherit the nonce from the triggering script, thus fail	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html	eval should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html	the Function constructor should successfully import	FAIL
+html/semantics/scripting-1/the-script-element/module/dynamic-import/v8-code-cache.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/error-and-slow-dependency.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/error-type-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/error-type-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/error-type-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/errorhandling.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/evaluation-error-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/evaluation-error-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/evaluation-error-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/evaluation-error-4.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html	Test for the inline module script error that reports wrong line 	FAIL
+html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/execorder.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/fetch-error-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/fetch-error-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	Testing the ToString() step of import.meta.resolve() via import maps	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	import(import.meta.resolve(x)) can be different from import(x)	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped  URL-like specifier	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped bare specifier	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	import.meta.resolve resolves URLs relative to the import.meta.url, not relative to the active script when it is called: another global's inline script	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	import.meta.resolve resolves URLs relative to the import.meta.url, not relative to the active script when it is called: another module script	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	import.meta.resolve still works if its global has been destroyed (by detaching the iframe)	FAIL
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html	import.meta.url at top-level module SharedWorker	FAIL
+html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/imports.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inactive-context-import.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inline-async-execorder.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inline-async-inserted-execorder.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inline-async-onload.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inline-defer-onload.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/inline-no-async-onload.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-3.html	Test that unresolvable cycles lead to SyntaxError events on window and load events on script	FAIL
+html/semantics/scripting-1/the-script-element/module/instantiation-error-3.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-4.html	Test that loading a graph in which a module is already errored results in an error.	FAIL
+html/semantics/scripting-1/the-script-element/module/instantiation-error-4.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-5.html	Test that loading a graph in which a module is already errored results an error.	FAIL
+html/semantics/scripting-1/the-script-element/module/instantiation-error-5.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-6.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-7.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/instantiation-error-8.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/integrity.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/late-namespace-request.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/late-star-export-request.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/load-error-events-inline.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	src, 200, not parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	src, 200, not parser-inserted, no defer, no async, no non-blocking	FAIL
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	src, 200, parser-inserted, defer, no async	FAIL
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	src, 200, parser-inserted, no defer, async	FAIL
+html/semantics/scripting-1/the-script-element/module/module-import-referrer.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/module-vs-script-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/module-vs-script-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with default referrer policy should load	FAIL
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with no-referrer policy should load	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with origin policy should load	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with same-origin policy should load	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with strict-origin policy should load	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with strict-origin-when-cross-origin policy should load	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	Cross-origin modulepreload with unsafe-url policy should load	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/modulepreload-inline-referrerpolicy.html	Inline modulepreload elements should respect the referrerpolicy attribute	FAIL
+html/semantics/scripting-1/the-script-element/module/modulepreload-inline-referrerpolicy.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrer-check.html	Modulepreload should send a referrer header	FAIL
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrer-check.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload should use default referrer policy	FAIL
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with no-referrer policy should not send referrer	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with origin policy should send origin-only referrer	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with same-origin policy should send full referrer for same-origin requests	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with strict-origin policy should send origin-only referrer	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with strict-origin-when-cross-origin policy should send full referrer for same-origin requests	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	Modulepreload with unsafe-url policy should send full referrer	NOTRUN
+html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/nested-imports.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/nested-imports.html	should load all modules successfully	FAIL
+html/semantics/scripting-1/the-script-element/module/nomodule-attribute.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/referrer-no-referrer.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-origin-when-cross-origin.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-origin.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-policy-for-descendants.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-same-origin.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-strict-policies.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/referrer-unsafe-url.sub.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/script-for-event.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/single-evaluation-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/single-evaluation-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/slow-cycle.html	__harness__	TIMEOUT
+html/semantics/scripting-1/the-script-element/module/specifier-error.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/top-level-await/sibling-imports-not-blocked.any.js	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/top-level-await/sibling-imports-not-blocked.any.worker.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/module/type.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents-during-evaluation.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-empty-src-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-empty-src-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-empty-src-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-empty-src-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-inline-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-fetch-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-fetch-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-external-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-external-module.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-inline-classic.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/delay-load-event-1.html	Script elements (parser-blocking) does not delay the load event in the new Document after move	FAIL
+html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/delay-load-event-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/delay-load-event-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/in-order.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/parser-blocking.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/muted-errors.sub.html	Errors for cross-origin scripts redirected to a same-origin url should be muted	FAIL
+html/semantics/scripting-1/the-script-element/muted-errors.sub.html	Errors for same-origin scripts redirected to a cross-origin url and redirected back to same-origin should be muted	FAIL
+html/semantics/scripting-1/the-script-element/muted-errors.sub.html	Non-synthetic errors for same-origin scripts redirected to a cross-origin URL and redirected back to same-origin should be muted	FAIL
+html/semantics/scripting-1/the-script-element/muted-errors.sub.html	Syntax error for same-origin script redirected to a cross-origin URL and redirected back to same-origin should be muted	FAIL
+html/semantics/scripting-1/the-script-element/muted-errors.sub.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-reflect.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-set-on-async-classic-script.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-set-on-external-module-script.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-classic-scripts.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/nomodule-set-on-synchronously-loaded-classic-scripts.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/promise-reject-and-remove.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/remove-src-attr-prepare-a-script.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-charset-01.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/script-charset-02.html	UTF-8 script decoded using document encoding (windows-1250)	FAIL
+html/semantics/scripting-1/the-script-element/script-charset-02.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/script-charset-02.html	assumption: document encoding is windows-1250	FAIL
+html/semantics/scripting-1/the-script-element/script-charset-02.html	windows-1250 script decoded using document encoding (also windows-1250)	FAIL
+html/semantics/scripting-1/the-script-element/script-charset-03.html	Script changing @charset	FAIL
+html/semantics/scripting-1/the-script-element/script-charset-03.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	cross-origin invalid	NOTRUN
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	cross-origin missing	FAIL
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	cross-origin use-credentials	NOTRUN
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	cross-origin use-credentials mixed case	NOTRUN
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	cross-origin use-credentials non-ASCII	NOTRUN
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	same-origin invalid	FAIL
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	same-origin missing	FAIL
+html/semantics/scripting-1/the-script-element/script-crossorigin-network.sub.html	same-origin use-credentials	FAIL
+html/semantics/scripting-1/the-script-element/script-crossorigin.html	HTMLScriptElement: crossOrigin IDL attribute	FAIL
+html/semantics/scripting-1/the-script-element/script-crossorigin.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-defer.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-for-event.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-not-executed-after-shutdown.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-not-found-not-executed.html	__harness__	ERROR
+html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-1.html	Test that the insertion point is defined in the error event of a parser-inserted script that actually started a fetch (but just had it fail).	FAIL
+html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-1.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-2.html	Test that the insertion point is not defined in the error event of a   parser-inserted script that has an unparseable URL	FAIL
+html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-2.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-onload-insertion-point.html	Test that the insertion point is defined in the load event of a parser-inserted script.	FAIL
+html/semantics/scripting-1/the-script-element/script-onload-insertion-point.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-onload-string.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-referrerpolicy-idl.html	Missing/invalid/null referrerPolicy should reflect as the empty string	FAIL
+html/semantics/scripting-1/the-script-element/script-referrerpolicy-idl.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-supports.html	HTMLScriptElement.supports resurns true for 'classic'	FAIL
+html/semantics/scripting-1/the-script-element/script-supports.html	HTMLScriptElement.supports resurns true for 'module'	FAIL
+html/semantics/scripting-1/the-script-element/script-supports.html	HTMLScriptElement.supports returns false for JavaScript MIME types	FAIL
+html/semantics/scripting-1/the-script-element/script-supports.html	HTMLScriptElement.supports returns false for unsupported types	FAIL
+html/semantics/scripting-1/the-script-element/script-supports.html	Type of HTMLScriptElement.supports is function	FAIL
+html/semantics/scripting-1/the-script-element/script-supports.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-text-modifications-csp.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-text-modifications.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-text.html	Getter	FAIL
+html/semantics/scripting-1/the-script-element/script-text.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-type-and-language-empty.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-type-and-language-js.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-type-and-language-with-params.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/script-type-whitespace.html	__harness__	OK
+html/semantics/scripting-1/the-script-element/scripting-enabled.html	__harness__	OK
 html/webappapis/scripting/events/body-onload.html	__harness__	OK
 html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	<img> has a form owner	FAIL
 html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	<input> has a form owner	FAIL
@@ -5176,6 +5743,7 @@ streams/writable-streams/start.any.js	__harness__	OK
 streams/writable-streams/start.any.worker.html	__harness__	OK
 streams/writable-streams/write.any.js	__harness__	OK
 streams/writable-streams/write.any.worker.html	__harness__	OK
+subresource-integrity/subresource-integrity.html	__harness__	OK
 url/javascript-urls.window.js	__harness__	OK
 url/javascript-urls.window.js	javascript: URL that fails to parse due to invalid host	FAIL
 url/percent-encoding.window.js	Input A with encoding big5	FAIL
@@ -5790,7 +6358,6 @@ workers/Worker-creation-happens-in-parallel.https.html	Tests that creation of a 
 workers/Worker-creation-happens-in-parallel.https.html	__harness__	OK
 workers/Worker-custom-event.any.worker.html	__harness__	OK
 workers/Worker-formdata.any.worker.html	__harness__	OK
-workers/Worker-location.sub.any.worker.html	Test WorkerLocation properties.	FAIL
 workers/Worker-location.sub.any.worker.html	__harness__	OK
 workers/Worker-messageport.html	Test getting messages from a worker on a port.	FAIL
 workers/Worker-messageport.html	Test sending many messages to workers using ports.	FAIL
@@ -5831,8 +6398,7 @@ workers/WorkerGlobalScope_requestAnimationFrame.worker.html	WorkerGlobalScope_re
 workers/WorkerGlobalScope_requestAnimationFrame.worker.html	__harness__	OK
 workers/WorkerGlobalScope_setInterval.htm	__harness__	OK
 workers/WorkerGlobalScope_setTimeout.htm	__harness__	OK
-workers/WorkerLocation-origin.sub.window.js	__harness__	TIMEOUT
-workers/WorkerLocation-origin.sub.window.js	workerLocation.origin must use ASCII code points	TIMEOUT
+workers/WorkerLocation-origin.sub.window.js	__harness__	OK
 workers/WorkerLocation.htm	__harness__	OK
 workers/WorkerLocation_hash.htm	__harness__	OK
 workers/WorkerLocation_hash_encoding.htm	__harness__	OK

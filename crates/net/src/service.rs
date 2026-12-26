@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -50,6 +51,7 @@ use crate::fetch::{
     ResponseHead, ResponseType, SharedFetchParts, basic_auth_header, parse_auth_challenge,
     strip_cross_origin_credentials,
 };
+use crate::integrity::verified;
 use crate::intercept::{
     AuthChallenge, AuthResponse, AuthSource, DEFAULT_INTERCEPT_TIMEOUT, FulfilledResponse,
     InterceptCommand, InterceptControl, RequestOverrides,
@@ -922,7 +924,8 @@ impl NetService {
             });
             return;
         }
-        emit_outcome(&self.tx, id, fulfilled_outcome(&request.url, response));
+        let outcome = fulfilled_outcome(&request.url, response);
+        emit_outcome(&self.tx, id, &request.integrity, outcome);
     }
 
     /// Turns `request` into the one a driver's stubbed redirect asks for, and
@@ -987,6 +990,7 @@ impl NetService {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancels.borrow_mut().insert(id, Arc::clone(&cancel));
+        let integrity = request.integrity.clone();
         let engine = self.engine.clone();
         let tx = self.tx.clone();
         let sem = Arc::clone(&self.sem);
@@ -997,7 +1001,8 @@ impl NetService {
         // outside the driver's patterns, and a driver that answers only its own
         // would leave each of those paused until the timeout.
         let handle_auth = self.intercepts(&request) && self.intercept.config().handle_auth;
-        self.pool.handle().spawn(async move {
+        let has_its_answer = request.url.starts_with("data:") || request.url.starts_with("blob:");
+        let mut fetch = Box::pin(async move {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
@@ -1051,7 +1056,7 @@ impl NetService {
                         });
                         return;
                     }
-                    emit_outcome(&tx, id, out);
+                    emit_outcome(&tx, id, &integrity, out);
                 }
                 Ok(_) => {} // cancelled after completion; drop silently
                 Err(error) if !cancel.load(Ordering::Relaxed) => {
@@ -1060,6 +1065,18 @@ impl NetService {
                 Err(_) => {}
             }
         });
+        // Nothing has to come from anywhere, so it is answered here, and several
+        // in the order they were made. On the pool they would overtake each
+        // other. With the pool's permits all taken, or an emulated latency, it
+        // is not over yet, and goes the way of the others.
+        if has_its_answer {
+            let _pool = self.pool.handle().enter();
+            let mut unwoken = Context::from_waker(Waker::noop());
+            if fetch.as_mut().poll(&mut unwoken).is_ready() {
+                return;
+            }
+        }
+        self.pool.handle().spawn(fetch);
     }
 
     // === the pause point (ADR-0032 D1–D3) ===
@@ -1268,7 +1285,7 @@ impl NetService {
                 // cap the stashed 401/407 goes through to the page instead,
                 // which is what a browser shows when a user gives up.
                 if attempts >= MAX_AUTH_ATTEMPTS {
-                    emit_outcome(&self.tx, id, *outcome);
+                    emit_outcome(&self.tx, id, &request.integrity, *outcome);
                     return;
                 }
                 apply_basic_auth(&mut request, source, &username, &password);
@@ -1281,7 +1298,12 @@ impl NetService {
             }
             // `Default`, `CancelAuth`, or a bare continue: the 401/407 the
             // driver never saw goes through to the page unchanged.
-            (PauseKind::Auth { outcome, .. }, _) => emit_outcome(&self.tx, id, *outcome),
+            (
+                PauseKind::Auth {
+                    request, outcome, ..
+                },
+                _,
+            ) => emit_outcome(&self.tx, id, &request.integrity, *outcome),
         }
     }
 
@@ -1446,7 +1468,10 @@ impl NetService {
         let request = self.capture_blob(request);
         let id = self.next_request_id();
         self.note_request(id, &request);
-        let outcome = self.run_blocking(id, request);
+        let integrity = request.integrity.clone();
+        let outcome = self
+            .run_blocking(id, request)
+            .and_then(|outcome| verified(&integrity, outcome));
         self.note_blocking_outcome(id, &outcome);
         (id, outcome)
     }
@@ -1563,8 +1588,17 @@ impl NetService {
 /// would leak the request as in-flight forever and hang every `networkidle`
 /// wait — the contract ADR-0030 D5 records as having already cost a driver
 /// twice.
-fn emit_outcome(tx: &Sender<NetEvent>, id: RequestId, outcome: FetchOutcome) {
-    let FetchOutcome { head, body, .. } = outcome;
+///
+/// A response that is not what the request's `integrity` says is reported as
+/// the failure it is, before anyone has seen its head.
+fn emit_outcome(tx: &Sender<NetEvent>, id: RequestId, integrity: &str, outcome: FetchOutcome) {
+    let FetchOutcome { head, body, .. } = match verified(integrity, outcome) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = tx.send(NetEvent::Error { id, error });
+            return;
+        }
+    };
     let _ = tx.send(NetEvent::Headers {
         id,
         status: head.status,

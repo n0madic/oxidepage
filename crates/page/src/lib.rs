@@ -24,7 +24,7 @@
 //! remains unsupported (design §12).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -47,13 +47,12 @@ pub use oxidepage_bindings::remote::{
 };
 use oxidepage_bindings::{
     BindCx, DocumentOrigin, EventTargetKey, HostHooks, MAIN_WORLD, NavigationBody,
-    PendingNavigation, RealmGroup, Sandbox, TimingMilestone, WorldEnter, WorldId, WorldState,
-    is_classic_script_type,
+    PendingNavigation, PreparedScript, PreparedSource, RealmGroup, Sandbox, ScriptKind,
+    TimingMilestone, WorldEnter, WorldId, WorldState,
 };
 use oxidepage_dom::{DomTree, ParseOptions, ParseSignal, Parser, StyleUpdate};
 use oxidepage_js::{
-    JsEngine, JsError, JsRealm, JsValue, ModuleSource, ModuleText, QuickJsEngine, QuickJsRealm,
-    RealmOptions,
+    JsEngine, JsError, JsRealm, JsValue, QuickJsEngine, QuickJsRealm, RealmOptions,
 };
 use oxidepage_layout::LayoutEngine;
 use oxidepage_net::{
@@ -70,9 +69,11 @@ use style::stylesheets::Origin;
 mod command;
 mod domnode;
 mod frame;
+mod modules;
 pub mod node_handle;
 pub mod remote;
 mod render;
+mod script_load;
 mod timers;
 #[cfg(test)]
 mod window_tests;
@@ -80,6 +81,8 @@ mod worker;
 mod worlds;
 
 pub use command::{LoopStats, PageJob};
+use modules::{ImportScanner, ModuleGraph, ModuleLoader, ScanFor, turn_of_parsed};
+use script_load::ScriptLoad;
 use timers::{Timer, TimerQueue};
 use worker::WorkerTable;
 
@@ -953,7 +956,10 @@ struct LoopHooks {
     errors: RefCell<VecDeque<ScriptError>>,
     /// The page's own, which knows whether a script that failed was stopped.
     script_budget: Rc<ScriptBudget>,
-    entry_module: EntryModule,
+    /// Whether a module that the engine has asked for since this was last reset
+    /// could not be loaded. To script that is an exception like any other, but a
+    /// `<script>` is told of it with `error`.
+    module_failed_to_load: Cell<bool>,
     /// The embedder's answer for `alert`/`confirm`/`prompt`; `None`
     /// auto-dismisses.
     dialog_handler: RefCell<Option<DialogHandler>>,
@@ -1007,7 +1013,7 @@ impl Default for LoopHooks {
             console: RefCell::new(VecDeque::new()),
             errors: RefCell::new(VecDeque::new()),
             script_budget: Rc::new(ScriptBudget::new(Duration::MAX)),
-            entry_module: EntryModule::default(),
+            module_failed_to_load: Cell::new(false),
             dialog_handler: RefCell::new(None),
             open_window_handler: RefCell::new(None),
             local_storage: RefCell::new(Arc::new(Mutex::new(HashMap::new()))),
@@ -1092,6 +1098,10 @@ impl LoopHooks {
             message,
             self.now_ms(),
         ));
+    }
+
+    fn report_unloaded_module(&self, url: &str, reason: &str) {
+        self.report_resource_error(format!("module `{url}`: {reason}"));
     }
 
     /// Records an engine-originated console line (no JS arguments, no call
@@ -1406,19 +1416,6 @@ impl HostHooks for LoopHooks {
     }
 }
 
-/// A script deferred until after parsing, executed in document order before
-/// `DOMContentLoaded`.
-enum Deferred {
-    /// External classic script with `defer`.
-    ClassicExternal { node: NodeId, url: String },
-    /// A module (they are always deferred), for the document it was found in.
-    Module {
-        node: NodeId,
-        document: NodeId,
-        module: ModuleScript,
-    },
-}
-
 /// The module of a `<script type=module>`.
 enum ModuleScript {
     /// Its own text, and the base URL it runs under.
@@ -1427,30 +1424,51 @@ enum ModuleScript {
     External { url: String },
 }
 
-/// An external script on its way, accumulating its body.
-struct AsyncScript {
-    /// The elements that wait for it, each with its place among the scripts
-    /// inserted with `async` set false. Only a module can have several.
-    waiting: Vec<(NodeId, Option<u64>)>,
-    /// The document whose module this is; `None` for a classic script.
-    module_of: Option<NodeId>,
+/// An external script on its way.
+struct ScriptRequest {
+    /// The element whose script it is, and when that is to run. A module is the
+    /// window's, and [`ModuleGraph`]s wait for it.
+    element: Option<(NodeId, Turn)>,
+    /// The document it is for.
+    document: NodeId,
     url: String,
-    content_type: Option<String>,
-    status: u16,
-    /// [`ScriptSource::muted`].
-    muted: bool,
-    /// Where the body comes from, after redirects.
-    final_url: String,
-    buffer: Vec<u8>,
+    load: ScriptLoad,
+}
+
+/// When a script runs that nobody stands still for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Turn {
+    /// As soon as it is there.
+    Any,
+    /// After those that were inserted into its document before it, with `async`
+    /// set false like its own.
+    InOrder,
+    /// After the parse, in the order of the document.
+    AfterTheParse,
 }
 
 /// A script that can run, or never will, as the `<script>` that asked for it
 /// is to be told.
 struct CompletedScript {
     node: NodeId,
-    /// The document whose module it is; `None` for a classic script.
-    module_of: Option<NodeId>,
-    script: Result<LoadedScript, String>,
+    /// [`PreparedScript::document`].
+    document: NodeId,
+    /// `None` if it could not be loaded. The embedder has heard why.
+    script: Option<LoadedScript>,
+}
+
+/// The module that `script` is, which has an address if it is external.
+fn module_of(script: PreparedScript) -> ModuleScript {
+    match script.source {
+        PreparedSource::Inline(source) => ModuleScript::Inline {
+            source,
+            // What its imports resolve against and `import.meta.url` answers.
+            url: script.base,
+        },
+        PreparedSource::External { src, url } => ModuleScript::External {
+            url: url.unwrap_or(src),
+        },
+    }
 }
 
 /// What there is to run for a `<script>`.
@@ -1459,11 +1477,8 @@ enum LoadedScript {
         source: ScriptSource,
         url: String,
     },
-    /// An external one comes with its text, unless the window had it already.
-    Module {
-        module: ModuleScript,
-        text: Option<ModuleText>,
-    },
+    /// The window has an external one, or its text ([`ModuleMap`]).
+    Module(ModuleScript),
 }
 
 /// The text of a classic script, and whose it is.
@@ -1572,6 +1587,20 @@ impl CssFetcher for PageCssFetcher {
     }
 }
 
+/// What the `crossorigin` attribute of an element makes of its request, which
+/// without one goes to any origin and gets nothing back that the page may read.
+fn ask_with_cors(request: &mut NetRequest, crossorigin: Option<bool>) {
+    let Some(with_credentials) = crossorigin else {
+        return;
+    };
+    request.mode = RequestMode::Cors;
+    request.credentials = if with_credentials {
+        Credentials::Include
+    } else {
+        Credentials::SameOrigin
+    };
+}
+
 /// Gives a request made for something the page queued earlier in the task the
 /// blob its URL named then, even if the script has revoked the URL since.
 fn with_awaited_blob(net: &NetService, mut request: NetRequest) -> NetRequest {
@@ -1579,111 +1608,38 @@ fn with_awaited_blob(net: &NetService, mut request: NetRequest) -> NetRequest {
     request
 }
 
-/// Fetches one module for `frame`, blocking the page thread (tokio workers
-/// deliver the bytes).
-///
-/// The frame's document is the initiator and referrer, so a cross-origin module
-/// is detected as one (CORS-checked, no wrong SameSite cookies) rather than
-/// treated as a self-referential same-origin load — or as the embedder's.
-fn fetch_module(
-    net: &NetService,
-    frame: &oxidepage_bindings::FrameShared,
-    url: &str,
-) -> Result<ModuleText, String> {
-    // Tagged with the context (ADR-0044): an untagged fetch would count as the
-    // top-level document's.
-    let request = with_awaited_blob(
-        net,
-        NetRequest::module(url, &frame.initiator()).in_frame(frame.frame()),
-    );
-    let out = net
-        .fetch_blocking(request)
-        .map_err(|e| format!("module `{url}`: {e}"))?;
-    if out.head.status >= 400 {
-        return Err(format!("module `{url}`: HTTP {}", out.head.status));
-    }
-    let ct = header_content_type(&out.head.headers);
-    Ok(ModuleText {
-        source: decode_charset(&out.body, ct.as_deref()),
-        url: out.head.final_url,
-    })
+/// Whether `referrer`, the name that code was run under, is an address. It is
+/// not for code out of `eval` and `new Function`, for an `onclick` attribute, or
+/// for what a driver runs.
+fn is_address(referrer: &str) -> bool {
+    url::Url::parse(referrer).is_ok_and(|url| url.scheme() != "oxidepage")
 }
 
-/// The address `specifier` names in the script at `referrer`.
-///
-/// Code out of `eval`, `new Function` or a timer's string has no address: the
-/// engine makes up a name for it. It stands in for the one it was called from,
-/// so `base`, the address of the document or the worker, is what it imports
-/// against.
-fn resolve_module(
-    referrer: &str,
-    specifier: &str,
-    base: impl FnOnce() -> String,
-) -> Result<String, String> {
-    let referrer = url::Url::parse(referrer)
-        .ok()
-        .filter(|url| url.scheme() != "oxidepage")
-        .map_or_else(|| url::Url::parse(&base()), Ok)
-        .map_err(|e| format!("cannot parse module referrer `{referrer}`: {e}"))?;
-    referrer
-        .join(specifier)
-        .map(|u| u.to_string())
-        .map_err(|e| format!("cannot resolve `{specifier}` against `{referrer}`: {e}"))
+/// The address that `specifier` names in a script whose base URL is `base`:
+/// HTML's "resolve a module specifier", without import maps. A bare name like
+/// `lodash` is none, or a missing import map would turn into a request for some
+/// file next to the script.
+fn resolve_module(base: &str, specifier: &str) -> Result<String, String> {
+    let is_relative = ["/", "./", "../"]
+        .iter()
+        .any(|start| specifier.starts_with(start));
+    let url = if is_relative {
+        url::Url::parse(base).and_then(|base| base.join(specifier))
+    } else {
+        url::Url::parse(specifier)
+    };
+    url.map(String::from).map_err(|_| {
+        format!(
+            "cannot resolve module specifier `{specifier}`: it is no URL, and a relative one \
+             starts with `/`, `./` or `../`"
+        )
+    })
 }
 
 /// What script is told of a module that did not load. The reason is the
 /// embedder's: it can name where another origin's redirect led.
 fn unloaded_module(url: &str) -> String {
     format!("module `{url}`: could not be loaded")
-}
-
-/// Between the page, which runs the module of a `<script>`, and the
-/// [`ModuleLoader`] that the engine asks for it and for all it imports.
-#[derive(Default)]
-struct EntryModule {
-    /// The text the page has fetched, under the URL it is asked for with.
-    text: RefCell<Option<(String, ModuleText)>>,
-    /// Whether a module could not be loaded. To script that is an exception
-    /// like any other, but a `<script>` is told of it with `error`.
-    failed_to_load: Cell<bool>,
-}
-
-impl EntryModule {
-    fn take_text_of(&self, url: &str) -> Option<ModuleText> {
-        let mut text = self.text.borrow_mut();
-        text.take_if(|(known_by, _)| known_by == url)
-            .map(|(_, text)| text)
-    }
-}
-
-/// The ES module loader of one realm: resolves specifiers and loads the text of
-/// what a module imports.
-struct ModuleLoader {
-    hooks: Rc<LoopHooks>,
-    net: Rc<NetService>,
-    /// The context this realm belongs to.
-    frame: Rc<oxidepage_bindings::FrameShared>,
-}
-
-impl ModuleSource for ModuleLoader {
-    fn resolve(&self, referrer: &str, specifier: &str) -> Result<String, String> {
-        resolve_module(referrer, specifier, || {
-            let dom = self.frame.dom.borrow();
-            dom.base_url_of(self.frame.document())
-        })
-    }
-
-    fn load(&self, url: &str) -> Result<ModuleText, String> {
-        let entry = &self.hooks.entry_module;
-        if let Some(text) = entry.take_text_of(url) {
-            return Ok(text);
-        }
-        fetch_module(&self.net, &self.frame, url).map_err(|reason| {
-            entry.failed_to_load.set(true);
-            self.hooks.report_resource_error(reason);
-            unloaded_module(url)
-        })
-    }
 }
 
 /// A page: one document at a time, one event loop, one net service.
@@ -1743,13 +1699,21 @@ pub struct Page {
     /// embedder navigation starts, and consumed by the read.
     embedder_navigation_was_download: Cell<bool>,
     in_flight: Cell<usize>,
-    pending_async: RefCell<HashMap<RequestId, AsyncScript>>,
-    ordered_dynamic_ready: RefCell<BTreeMap<u64, CompletedScript>>,
-    /// Inserted modules that had nothing to wait for. They run as tasks, and
-    /// not where they were inserted.
+    /// The scripts on their way.
+    script_requests: RefCell<HashMap<RequestId, ScriptRequest>>,
+    /// The `<script type=module>`s that wait for a module.
+    graphs: RefCell<Vec<ModuleGraph>>,
+    import_scanner: ImportScanner,
+    /// What the scanner has been given, by its ticket.
+    scans: RefCell<HashMap<u64, ScanFor>>,
+    next_scan: Cell<u64>,
+    /// The scripts that can run, in the order they came in. They run as tasks.
     ready_scripts: RefCell<VecDeque<CompletedScript>>,
-    next_dynamic_order: Cell<u64>,
-    next_dynamic_to_run: Cell<u64>,
+    /// Those that can run when it is their turn, by their elements. The turn is
+    /// for `in_order`, `deferred` or [`frame::Frame::deferred`] to say.
+    ready_in_turn: RefCell<HashMap<NodeId, CompletedScript>>,
+    /// The scripts with [`Turn::InOrder`], each with its document.
+    in_order: RefCell<VecDeque<(NodeId, NodeId)>>,
     /// In-flight external stylesheets, keyed by request id.
     pending_sheets: RefCell<HashMap<RequestId, PendingSheet>>,
     /// The resource obtained per `<link rel=stylesheet>` node, so a `media`/
@@ -1797,7 +1761,9 @@ pub struct Page {
     /// inline-`<svg>` rasterization scan. Both counters matter — see
     /// [`Page::rasterize_inline_svgs`].
     last_inline_svg_scan: Cell<(u64, u64)>,
-    deferred: RefCell<Vec<Deferred>>,
+    /// The scripts of the top-level document with [`Turn::AfterTheParse`] that
+    /// have not run.
+    deferred: RefCell<VecDeque<NodeId>>,
     /// `Cell`, not `bool`, so `load_document` can take `&self` — which is what
     /// lets the event loop drive a navigation (ADR-0022).
     load_fired: Cell<bool>,
@@ -1987,43 +1953,18 @@ impl Drop for Page {
     }
 }
 
-/// A bare realm for one world of `frame`, held to the page's own `limits`: an
-/// embedder that capped the heap to contain a hostile page meant the page, and
-/// neither a frame nor a world a driver adds later may be the way out of that.
+/// A bare realm for one world, held to the page's own `limits`: an embedder that
+/// capped the heap to contain a hostile page meant the page, and neither a frame
+/// nor a world a driver adds later may be the way out of that.
 ///
-/// Every world is a runtime of its own (ADR-0033 D1), so everything the page
-/// has one of per runtime is set up here, for each: the interrupt over the one
-/// [`ScriptBudget`], so that a task that crosses worlds keeps one deadline; the
-/// rejection tracker; and the module loader, or `import()` would be a silent
-/// no-op.
-fn new_realm(
-    limits: RealmOptions,
-    budget: &Rc<ScriptBudget>,
-    hooks: &Rc<LoopHooks>,
-    net: &Rc<NetService>,
-    frame: &Rc<oxidepage_bindings::FrameShared>,
-) -> Result<QuickJsRealm, JsError> {
+/// Every world is a runtime of its own (ADR-0033 D1), so what the page has one of
+/// per runtime is set up here, for each: the interrupt over the one
+/// [`ScriptBudget`], so that a task that crosses worlds keeps one deadline.
+fn new_realm(limits: RealmOptions, budget: &Rc<ScriptBudget>) -> Result<QuickJsRealm, JsError> {
     let realm = QuickJsEngine.new_realm(limits)?;
-    {
-        let budget = Rc::clone(budget);
-        realm.set_interrupt(Some(Box::new(move || budget.expired())));
-    }
-    equip_realm(&realm, hooks, net, frame);
+    let budget = Rc::clone(budget);
+    realm.set_interrupt(Some(Box::new(move || budget.expired())));
     Ok(realm)
-}
-
-/// What a realm needs of the page whether or not it has its runtime to itself.
-fn equip_realm(
-    realm: &QuickJsRealm,
-    hooks: &Rc<LoopHooks>,
-    net: &Rc<NetService>,
-    frame: &Rc<oxidepage_bindings::FrameShared>,
-) {
-    realm.set_module_loader(Rc::new(ModuleLoader {
-        hooks: Rc::clone(hooks),
-        net: Rc::clone(net),
-        frame: Rc::clone(frame),
-    }));
 }
 
 impl Page {
@@ -2103,13 +2044,15 @@ impl Page {
             navigator_data,
             screen_data,
         );
-        let realm = new_realm(realm_options, &script_budget, &hooks, &net, &shared)?;
+        let realm = new_realm(realm_options, &script_budget)?;
         let state =
             oxidepage_bindings::install_world(&realm, &shared, MAIN_WORLD, "", RealmGroup::new())?;
         shared.global.register_frame(main_document, &shared);
         let frames = Rc::new(frame::FrameTree::new(Rc::clone(&shared)));
         let world_table = Rc::new(worlds::WorldTable::new());
-        world_table.push(MAIN_WORLD, oxidepage_base::MAIN_FRAME, "", realm, state);
+        let modules = ModuleLoader::install(&realm, &hooks, &net, &shared);
+        let main = oxidepage_base::MAIN_FRAME;
+        world_table.push(MAIN_WORLD, main, "", realm, modules, state);
         // The hop a host callback in one world uses to reach another. Weak, so
         // the `Page -> WorldTable -> realm -> WorldState -> FrameShared` chain
         // stays acyclic and every runtime is freed on drop.
@@ -2167,11 +2110,14 @@ impl Page {
             }),
             embedder_navigation_was_download: Cell::new(false),
             in_flight: Cell::new(0),
-            pending_async: RefCell::new(HashMap::new()),
-            ordered_dynamic_ready: RefCell::new(BTreeMap::new()),
+            script_requests: RefCell::new(HashMap::new()),
+            graphs: RefCell::new(Vec::new()),
+            import_scanner: ImportScanner::new(realm_options),
+            scans: RefCell::new(HashMap::new()),
+            next_scan: Cell::new(0),
             ready_scripts: RefCell::new(VecDeque::new()),
-            next_dynamic_order: Cell::new(0),
-            next_dynamic_to_run: Cell::new(0),
+            ready_in_turn: RefCell::new(HashMap::new()),
+            in_order: RefCell::new(VecDeque::new()),
             pending_sheets: RefCell::new(HashMap::new()),
             link_sheets: RefCell::new(HashMap::new()),
             pending_images: RefCell::new(HashMap::new()),
@@ -2185,7 +2131,7 @@ impl Page {
             last_fontface_scan: Cell::new(u64::MAX),
             last_bg_scan: Cell::new((u64::MAX, u64::MAX)),
             last_inline_svg_scan: Cell::new((u64::MAX, u64::MAX)),
-            deferred: RefCell::new(Vec::new()),
+            deferred: RefCell::new(VecDeque::new()),
             load_fired: Cell::new(false),
             owed_load: Cell::new(None),
             on_commit: Cell::new(None),
@@ -2277,7 +2223,7 @@ impl Page {
         let window = if preserve_contexts {
             None
         } else {
-            Some(self.new_realm(&self.shared)?)
+            Some(self.new_realm()?)
         };
         let url = self.shared.dom.borrow().document_url().to_owned();
         self.record_navigation_with(NavigationEventKind::Started, &url, None, preserve_contexts);
@@ -3337,7 +3283,7 @@ impl Page {
         // The new document's window, before anything is said or done about the
         // document: one that cannot be had fails the navigation, and the page
         // stays where it was instead of being caught between two documents.
-        let window = match self.new_realm(&self.shared) {
+        let window = match self.new_realm() {
             Ok(window) => window,
             Err(error) => return self.fail_navigation(url, error, embedder && requested),
         };
@@ -3664,7 +3610,7 @@ impl Page {
         // late completion cannot apply to — or corrupt the counters of — the
         // next one.
         let abort_ids: Vec<RequestId> = self
-            .pending_async
+            .script_requests
             .borrow_mut()
             .drain()
             .map(|(id, _)| id)
@@ -3702,11 +3648,18 @@ impl Page {
         // A request the outgoing document started must not be routed into the
         // new one; the ids were aborted just above.
         self.shared.global.clear_net_worlds();
+        // Scripts that have not run. (The pins that they hold go with the arena.)
         self.deferred.borrow_mut().clear();
-        self.ordered_dynamic_ready.borrow_mut().clear();
+        self.in_order.borrow_mut().clear();
         self.ready_scripts.borrow_mut().clear();
-        self.next_dynamic_order.set(0);
-        self.next_dynamic_to_run.set(0);
+        self.ready_in_turn.borrow_mut().clear();
+        self.graphs.borrow_mut().clear();
+        self.scans.borrow_mut().clear();
+        self.import_scanner.clear();
+        if let Some(modules) = self.modules_of(&self.frames.top()) {
+            // Of a window that stays, for `document.open()`.
+            modules.forget_awaited();
+        }
         self.in_flight.set(0);
         self.link_sheets.borrow_mut().clear();
         self.requested_images.borrow_mut().clear();
@@ -3841,12 +3794,7 @@ impl Page {
                     if !written.is_empty() {
                         parser.push_front_input(written.into());
                     }
-                    // A parser script may connect DOM-created scripts. Prepare
-                    // them at the script-task boundary before parsing resumes;
-                    // repeat for inline scripts that insert more scripts.
-                    while self.drain_script_updates() {
-                        self.drain_style_updates();
-                    }
+                    self.prepare_scripts_before_parsing_on();
                     // Deliver any custom-element reactions the script (or the
                     // markup it wrote) queued before parsing resumes.
                     self.drain_custom_element_reactions();
@@ -3915,7 +3863,7 @@ impl Page {
         let delayed = self.in_flight.get() != 0
             || !self.ready_scripts.borrow().is_empty()
             || self.frames.has_loading_child(self.frames.top().id())
-            || self.shared.dom.borrow().has_pending_resource_updates();
+            || self.has_loads_to_start();
         if delayed && Instant::now() < owed.due_by {
             return false;
         }
@@ -3984,300 +3932,291 @@ impl Page {
         });
     }
 
-    /// Executes a `<script>` the parser just finished, classified by
-    /// `type`/`src`/`async`/`defer` (the Phase 3 "prepare a script" subset).
+    /// Runs a `<script>` the parser has just finished, unless the parser goes on
+    /// past it. Then its loading starts here, and it runs when it can.
     fn execute_parsed_script(&self, node: NodeId) {
-        // Connected parser scripts are also observed by the generic DOM
-        // script-update queue. Claim the element here before classification so
-        // that queued candidates can never execute it a second time.
-        if !self
-            .shared
-            .dom
-            .borrow_mut()
-            .mark_script_already_started(node)
-        {
-            return;
-        }
-        let (src, script_type, is_async, defer, no_module, source) = {
-            let dom = self.shared.dom.borrow();
-            let Some(el) = dom.node(node).as_element() else {
-                return;
-            };
-            let attr = |name: &str| {
-                el.attrs()
-                    .iter()
-                    .find(|a| a.name.ns.is_empty() && &*a.name.local == name)
-                    .map(|a| a.value.to_string())
-            };
-            let has = |name: &str| {
-                el.attrs()
-                    .iter()
-                    .any(|a| a.name.ns.is_empty() && &*a.name.local == name)
-            };
-            (
-                attr("src"),
-                attr("type").map(|t| t.trim().to_ascii_lowercase()),
-                has("async"),
-                has("defer"),
-                has("nomodule"),
-                dom.text_content(node),
-            )
-        };
-
-        if script_type.as_deref() == Some("module") {
-            let module = self.defer_module(node, src, source);
-            self.deferred.borrow_mut().extend(module);
-            return;
-        }
-        // Data blocks, and the fallback for a browser without modules.
-        if !is_classic_script_type(script_type.as_deref()) || no_module {
-            return;
-        }
-
-        // Classic script.
-        let Some(src) = src else {
-            // A style sheet parsed before this script is render-blocking: the
-            // script must see it (CSSOM) before running.
-            self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-            let url = self.shared.dom.borrow().document_url().to_owned();
-            let source = ScriptSource::own(source);
-            self.eval_classic_in(&self.shared, MAIN_WORLD, &source, &url, Some(node));
+        let Some((frame, script)) = self.prepare_parsed_script(node) else {
             return;
         };
-        let Some(url) = self.script_url(node, &src) else {
+        if let Some(turn) = turn_of_parsed(&script) {
+            if turn == Turn::AfterTheParse {
+                self.deferred.borrow_mut().push_back(node);
+            }
+            self.start_script(&frame, script, turn);
             return;
-        };
-        if is_async {
-            self.start_external_script(node, None, url, None);
-        } else if defer {
-            self.deferred
-                .borrow_mut()
-                .push(Deferred::ClassicExternal { node, url });
-        } else {
-            // Parser-blocking: fetch synchronously and execute now, once the
-            // render-blocking sheets ordered before it have loaded.
-            self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-            self.fetch_and_eval_classic(&url, node);
         }
+        // A style sheet parsed before this script is render-blocking: the
+        // script must see it (CSSOM) before running.
+        self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
+        self.run_classic_script(script);
     }
 
-    /// The deferred entry of a parser-inserted `<script type="module">`, or
-    /// `None` when its `src` names nothing.
-    fn defer_module(&self, node: NodeId, src: Option<String>, source: String) -> Option<Deferred> {
-        Some(Deferred::Module {
-            node,
-            document: self.document_of(node),
-            module: self.prepare_module(node, src, source)?,
-        })
-    }
-
-    /// The module of the `<script type="module">` `node`, or `None` when its
-    /// `src` names nothing.
-    fn prepare_module(
-        &self,
-        node: NodeId,
-        src: Option<String>,
-        source: String,
-    ) -> Option<ModuleScript> {
-        let Some(src) = src else {
-            // What its imports resolve against and `import.meta.url` answers:
-            // the document's *base* URL.
-            let url = self.shared.dom.borrow().base_url_of(self.document_of(node));
-            return Some(ModuleScript::Inline { source, url });
+    /// Prepares the `<script>` that a parser has just finished, if it is one
+    /// that can run, and names the context it is to run in.
+    fn prepare_parsed_script(&self, node: NodeId) -> Option<(Rc<frame::Frame>, PreparedScript)> {
+        let script = {
+            let mut dom = self.shared.dom.borrow_mut();
+            oxidepage_bindings::prepare_script(&mut dom, node, /* by_parser */ true)?
         };
-        let url = self.script_url(node, &src)?;
-        Some(ModuleScript::External { url })
+        Some((self.frame_to_run(&script)?, script))
     }
 
-    /// Starts to fetch the external script of `node`, which runs when it has
-    /// arrived: a classic one, or a module of the document `module_of`.
-    /// `ordered` is its place among those that run in the order of insertion.
-    fn start_external_script(
-        &self,
-        node: NodeId,
-        module_of: Option<NodeId>,
-        url: String,
-        ordered: Option<u64>,
-    ) {
-        // Released by `finish_queued_script`.
+    /// The context that `script` is to run in, if anything is to run at all.
+    /// When its `src` names nothing the element and the embedder are told so.
+    fn frame_to_run(&self, script: &PreparedScript) -> Option<Rc<frame::Frame>> {
+        let frame = self.frame_of_script(script.node, script.document)?;
+        if !self.may_run_script(&frame) {
+            return None;
+        }
+        if let PreparedSource::External { src, url: None } = &script.source {
+            self.hooks
+                .report_resource_error(format!("cannot resolve script src `{src}`"));
+            self.finish_script(CompletedScript {
+                node: script.node,
+                document: script.document,
+                script: None,
+            });
+            return None;
+        }
+        Some(frame)
+    }
+
+    /// The context of `document`, which the script of `node` was prepared for,
+    /// unless that is gone, or the element is in another document by now. It is
+    /// gone with its `<iframe>`, though the loop has not got to it yet.
+    fn frame_of_script(&self, node: NodeId, document: NodeId) -> Option<Rc<frame::Frame>> {
+        let is_in = self.shared.dom.borrow().containing_document(node);
+        if is_in.is_some_and(|is_in| is_in != document) {
+            return None;
+        }
+        let frame = self.frames.of_document(document)?;
+        self.has_container(&frame).then_some(frame)
+    }
+
+    /// Starts to load a script that runs when it is there and it is its turn.
+    /// Whoever keeps the order of the document has noted the element.
+    fn start_script(&self, frame: &frame::Frame, script: PreparedScript, turn: Turn) {
+        let (node, document) = (script.node, script.document);
+        // Until it has run or is dropped. Where it is in the meantime, that has
+        // the pin: a request, a graph or one of the lists of ready scripts.
         self.shared.dom.borrow_mut().pin(node);
-        let waiting = (node, ordered);
-        // The document asks for a module once, however many want it.
-        if module_of.is_some()
-            && let Some(same) = self
-                .pending_async
-                .borrow_mut()
-                .values_mut()
-                .find(|script| script.module_of == module_of && script.url == url)
-        {
-            same.waiting.push(waiting);
-            return;
+        if turn == Turn::InOrder {
+            self.in_order.borrow_mut().push_back((document, node));
         }
-        let request = match module_of {
-            Some(_) => self.tag_frame(NetRequest::module(&*url, &self.initiator_for(node)), node),
-            None => self.classic_request(&url, node),
-        };
+        match (script.kind, &script.source) {
+            (ScriptKind::Module, _) => self.start_module(frame, script, turn),
+            (ScriptKind::Classic, PreparedSource::External { url: Some(url), .. }) => {
+                self.start_script_request(
+                    self.classic_request(&script, url),
+                    ScriptRequest {
+                        element: Some((node, turn)),
+                        document,
+                        url: url.clone(),
+                        load: ScriptLoad::default(),
+                    },
+                );
+            }
+            // `frame_to_run` lets no script through whose address is none, and
+            // the parser and `start_inserted_script` run an inline one at once.
+            (ScriptKind::Classic, _) => unreachable!("nothing to load"),
+        }
+    }
+
+    fn start_script_request(&self, request: NetRequest, script: ScriptRequest) {
         let id = self.net.start_resource(request);
         self.in_flight.set(self.in_flight.get() + 1);
-        self.pending_async.borrow_mut().insert(
-            id,
-            AsyncScript {
-                waiting: vec![waiting],
-                module_of,
-                final_url: url.clone(),
-                url,
-                content_type: None,
-                status: 0,
-                muted: false,
-                buffer: Vec::new(),
-            },
-        );
+        self.script_requests.borrow_mut().insert(id, script);
     }
 
-    /// Runs the top-level document's deferred classic + module scripts.
-    fn run_deferred_scripts(&self) {
-        // Deferred scripts run after parsing but must still see all stylesheets.
-        self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-        let deferred = std::mem::take(&mut *self.deferred.borrow_mut());
-        for script in deferred {
-            // One of them may have added a sheet the next must see.
-            self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
-            self.run_deferred_script(script);
+    /// Has a script that can run, or never will, wait until it is its turn.
+    fn script_is_there(&self, completed: CompletedScript, turn: Turn) {
+        match turn {
+            Turn::Any => self.ready_scripts.borrow_mut().push_back(completed),
+            Turn::InOrder | Turn::AfterTheParse => {
+                self.ready_in_turn
+                    .borrow_mut()
+                    .insert(completed.node, completed);
+            }
         }
     }
 
-    /// Runs one deferred script in its document's own context.
-    fn run_deferred_script(&self, script: Deferred) {
-        let (node, document, module) = match script {
-            Deferred::ClassicExternal { node, url } => {
-                self.fetch_and_eval_classic(&url, node);
+    /// Cancels the scripts of `document`, which is going away: those on their way
+    /// and those that wait for their turn.
+    fn drop_scripts_of(&self, document: NodeId) {
+        let mut nodes = self.drop_graphs_of(document);
+        let requests: Vec<RequestId> = {
+            let requests = self.script_requests.borrow();
+            let ours = requests.iter().filter(|(_, it)| it.document == document);
+            ours.map(|(id, _)| *id).collect()
+        };
+        for id in requests {
+            let request = self.script_requests.borrow_mut().remove(&id);
+            self.decr_in_flight();
+            self.net.abort(id);
+            nodes.extend(
+                request
+                    .and_then(|request| request.element)
+                    .map(|(node, _)| node),
+            );
+        }
+        let mut drop_ready = |completed: &CompletedScript| {
+            let is_ours = completed.document == document;
+            if is_ours {
+                nodes.push(completed.node);
+            }
+            !is_ours
+        };
+        self.ready_scripts.borrow_mut().retain(&mut drop_ready);
+        self.ready_in_turn
+            .borrow_mut()
+            .retain(|_, completed| drop_ready(completed));
+        self.in_order.borrow_mut().retain(|(of, _)| *of != document);
+        for node in nodes {
+            self.release_load_pin(node);
+        }
+    }
+
+    /// Runs the top-level document's deferred classic + module scripts, each as
+    /// soon as it is there and those before it have run.
+    fn run_deferred_scripts(&self) {
+        // Those of the markup hold up `DOMContentLoaded` even with no script to
+        // see them.
+        self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
+        while !self.deferred.borrow().is_empty() {
+            if !self.await_deferred_script() {
+                self.deferred.borrow_mut().clear();
+                self.drop_scripts_of(self.shared.document());
                 return;
             }
-            Deferred::Module {
-                node,
-                document,
-                module,
-            } => (node, document, module),
-        };
-        // Fetched ahead of the engine's asking, which would be on the time that
-        // script has.
-        let text = match (&module, self.frames.of_document(document)) {
-            (ModuleScript::External { url }, Some(frame)) if !self.has_module(&frame, url) => {
-                fetch_module(&self.net, frame.shared(), url).map(Some)
+            let next = self.deferred.borrow_mut().pop_front();
+            let completed = next.and_then(|node| self.ready_in_turn.borrow_mut().remove(&node));
+            if let Some(completed) = completed {
+                self.finish_queued_script(completed);
             }
-            _ => Ok(None),
-        };
-        self.finish_script(CompletedScript {
-            node,
-            module_of: Some(document),
-            script: text.map(|text| LoadedScript::Module { module, text }),
-        });
-    }
-
-    /// Whether the window of `frame` has the module that is known by `url`.
-    fn has_module(&self, frame: &frame::Frame, url: &str) -> bool {
-        self.worlds
-            .get(frame.shared().default_world())
-            .is_some_and(|world| world.realm().has_module(url))
-    }
-
-    /// The address of the external script of `node`. An empty `src` names none,
-    /// and not the document, which it would resolve to. Then the element and
-    /// the embedder have been told so.
-    fn script_url(&self, node: NodeId, src: &str) -> Option<String> {
-        let url = (!src.trim_ascii().is_empty())
-            .then(|| self.resolve_url_for(node, src))
-            .flatten();
-        if url.is_none() {
-            self.finish_script(CompletedScript {
-                node,
-                module_of: None,
-                script: Err(format!("cannot resolve script src `{src}`")),
-            });
         }
-        url
     }
 
-    /// The request for the external classic script of `node`.
+    /// Runs the page until the next deferred script can run. `false` if the wait
+    /// is for nothing, because the page is about to go.
+    ///
+    /// The one wait without a budget of its own: every request has one, and what
+    /// a chain of imports can ask for is limited too.
+    fn await_deferred_script(&self) -> bool {
+        let is_there = |page: &Self| {
+            let next = page.deferred.borrow().front().copied();
+            next.is_none_or(|node| page.ready_in_turn.borrow().contains_key(&node))
+        };
+        // Without a port there is nobody to resume the page. Its script goes on
+        // then, like that before the end of the parse.
+        let is_held = |page: &Self| page.suspended.get() && page.cmd_rx.borrow().is_some();
+        while !self.closing.get() {
+            if !is_held(self) && is_there(self) {
+                // It must see the sheets that were added in the meantime.
+                self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
+                if !is_held(self) {
+                    break;
+                }
+            }
+            let suspended = self.suspended.get();
+            let wake_at = if suspended {
+                self.run_until_stalled();
+                self.next_await_deadline()
+            } else {
+                self.run_until_stalled_or(Instant::now() + SUBRESOURCE_BUDGET, is_there);
+                if is_there(self) {
+                    continue;
+                }
+                self.next_wakeup()
+            };
+            // What has just run can have been the driver's word.
+            if self.closing.get() || self.suspended.get() != suspended {
+                continue;
+            }
+            if !self.wait_for_work(wake_at) {
+                return false;
+            }
+        }
+        !self.closing.get()
+    }
+
+    /// The request for the external classic script `script`.
     ///
     /// `crossorigin` has it made with CORS, so that it fails where the page may
     /// not read the script. Without it any script runs, and one the page may
     /// not read keeps its errors to itself ([`ScriptSource::muted`]).
-    fn classic_request(&self, url: &str, node: NodeId) -> NetRequest {
-        let cors = {
-            let dom = self.shared.dom.borrow();
-            dom.get(node)
-                .and_then(|node| node.as_element())
-                .and_then(|el| {
-                    el.attrs()
-                        .iter()
-                        .find(|a| a.name.ns.is_empty() && &*a.name.local == "crossorigin")
-                })
-                .map(|a| a.value.eq_ignore_ascii_case("use-credentials"))
-        };
+    fn classic_request(&self, script: &PreparedScript, url: &str) -> NetRequest {
+        let node = script.node;
         let mut request =
             NetRequest::subresource(url, &self.initiator_for(node)).of_type(ResourceType::Script);
-        if let Some(with_credentials) = cors {
-            request.mode = RequestMode::Cors;
-            request.credentials = if with_credentials {
-                Credentials::Include
-            } else {
-                Credentials::SameOrigin
-            };
-        }
+        request.integrity.clone_from(&script.integrity);
+        ask_with_cors(&mut request, script.crossorigin);
         // The frame the `<script>` is in, so the fetch is reported as that
         // frame's (ADR-0044) rather than the top-level document's.
         self.tag_frame(request, node)
     }
 
-    /// Fetches the classic script of `node` synchronously (blocking the parse)
-    /// and evaluates it. The caller has waited for the sheets it must see.
-    fn fetch_and_eval_classic(&self, url: &str, node: NodeId) {
-        let script = match self.net.fetch_blocking(self.classic_request(url, node)) {
-            Ok(out) if out.head.wire_status() < 400 => {
-                let ct = header_content_type(out.head.wire_headers());
-                Ok(LoadedScript::Classic {
-                    source: ScriptSource {
-                        text: decode_charset(&out.body, ct.as_deref()),
-                        muted: out.head.response_type == ResponseType::Opaque,
-                    },
-                    url: url.to_owned(),
-                })
+    /// Runs a classic script now, and fetches it first if it is external, which
+    /// blocks the page. The caller has waited for the sheets it must see.
+    ///
+    /// **In the browsing context it was prepared for**: a script of a frame that
+    /// ran in the page's main world would see the embedder's globals (ADR-0035
+    /// D11).
+    fn run_classic_script(&self, script: PreparedScript) {
+        let (node, document) = (script.node, script.document);
+        let url = match &script.source {
+            PreparedSource::Inline(text) => {
+                if let Some(frame) = self.frames.of_document(document) {
+                    let url = self
+                        .shared
+                        .dom
+                        .borrow()
+                        .document_url_of(document)
+                        .to_owned();
+                    let source = ScriptSource::own(text.clone());
+                    let world = frame.shared().default_world();
+                    let names = (&*url, &*script.base);
+                    self.eval_classic_in(frame.shared(), world, &source, names, Some(node));
+                }
+                return;
             }
-            // An error page is not a script.
-            Ok(out) => Err(format!("script `{url}`: HTTP {}", out.head.wire_status())),
-            Err(e) => Err(format!("script `{url}`: {e}")),
+            PreparedSource::External { url: Some(url), .. } => url,
+            PreparedSource::External { url: None, .. } => return,
         };
+        let response = self
+            .net
+            .fetch_blocking(self.classic_request(&script, url))
+            .map(ScriptLoad::from)
+            .map_err(|error| error.to_string());
         self.finish_script(CompletedScript {
             node,
-            module_of: None,
-            script,
+            document,
+            script: self.loaded_classic(url, response),
         });
     }
 
-    /// Evaluates a classic script **in the browsing context its element belongs
-    /// to**, refusing it when that context is sandboxed without
-    /// `allow-scripts`.
-    ///
-    /// Every path that runs author script from an element goes through here.
-    /// The parser's own inline scripts (`execute_frame_script`) already resolved
-    /// the frame; these are the ones that arrive with only a node: a dynamically
-    /// inserted `<script>`, a deferred one, and an external one completing.
-    /// They evaluated in the page's main world with the page's document URL —
-    /// so a loader inside an iframe saw the embedder's globals, and appending a
-    /// `<script>` into a sandboxed frame's document ran it despite the missing
-    /// `allow-scripts` (ADR-0035 D11).
-    fn eval_classic_for(&self, node: NodeId, source: &ScriptSource, url: &str) -> bool {
-        let Some(frame) = self.frame_of(node) else {
-            // No rendered context — an inert document. Nothing runs there.
-            return false;
+    /// The classic script at `url`, if that is what the response has.
+    fn loaded_classic(
+        &self,
+        url: &str,
+        response: Result<ScriptLoad, String>,
+    ) -> Option<LoadedScript> {
+        let reason = match response {
+            // An error page is not a script.
+            Ok(load) if load.status >= 400 => format!("HTTP {}", load.status),
+            Ok(load) => {
+                return Some(LoadedScript::Classic {
+                    source: ScriptSource {
+                        text: decode_charset(&load.body, load.content_type.as_deref()),
+                        muted: load.response_type == ResponseType::Opaque,
+                    },
+                    url: url.to_owned(),
+                });
+            }
+            Err(reason) => reason,
         };
-        if !self.may_run_script(&frame) {
-            return false;
-        }
-        let world = frame.shared().default_world();
-        self.eval_classic_in(frame.shared(), world, source, url, Some(node));
-        true
+        self.hooks
+            .report_resource_error(format!("script `{url}`: {reason}"));
+        None
     }
 
     /// Whether the document of `frame` may run script of its own. A sandbox
@@ -4304,10 +4243,11 @@ impl Page {
         frame: &Rc<oxidepage_bindings::FrameShared>,
         world: oxidepage_bindings::WorldId,
         source: &ScriptSource,
-        url: &str,
+        (url, base): (&str, &str),
         node: Option<NodeId>,
     ) {
         let previous = frame.current_script.replace(node);
+        let _running = self.shared.global.enter_script(base);
         self.with_cx_in(world, |cx| {
             let result = oxidepage_bindings::eval_script(cx, &source.text, url, source.muted);
             // `document.currentScript` is null in promise reactions and other
@@ -4321,33 +4261,28 @@ impl Page {
         });
     }
 
-    /// Evaluates a module in the default world of `frame`. An external one is
-    /// the window's if it has it, and `text` otherwise.
+    /// Evaluates a module in the default world of `frame`.
     ///
     /// `Some(false)` when the module itself or one it imports could not be
     /// loaded. The page is not told that by an exception, unlike all else that
     /// can be wrong with a module. `None` when the window could not be entered.
-    fn eval_module(
-        &self,
-        frame: &oxidepage_bindings::FrameShared,
-        module: &ModuleScript,
-        text: Option<ModuleText>,
-    ) -> Option<bool> {
-        let entry = &self.hooks.entry_module;
-        self.with_cx_in(frame.default_world(), |cx| {
-            entry.failed_to_load.set(false);
+    fn eval_module(&self, frame: &frame::Frame, module: &ModuleScript) -> Option<bool> {
+        let modules = self.modules_of(frame)?;
+        let world = frame.shared().default_world();
+        let _running = self.shared.global.enter_script(&match module {
+            ModuleScript::External { url } => modules.found_at(url).unwrap_or_else(|| url.clone()),
+            ModuleScript::Inline { url, .. } => url.clone(),
+        });
+        let failed_to_load = &self.hooks.module_failed_to_load;
+        let loaded = self.with_cx_in(world, |cx| {
+            failed_to_load.set(false);
             // A module that throws rejects its promise.
             let (evaluated, url) = match module {
                 ModuleScript::Inline { source, url } => (cx.scope.eval_module(source, url), url),
-                ModuleScript::External { url } => {
-                    let text = text.map(|text| (url.clone(), text));
-                    entry.text.replace(text);
-                    (cx.scope.import_module(url), url)
-                }
+                ModuleScript::External { url } => (cx.scope.import_module(url), url),
             };
-            entry.text.take();
             // Before a microtask runs, which can import something else.
-            let loaded = !entry.failed_to_load.get();
+            let loaded = !failed_to_load.get();
             let handled = match &evaluated {
                 Ok(promise) if loaded => cx.report_rejection_of(promise),
                 Ok(promise) => cx.handle_rejection_of(promise),
@@ -4363,7 +4298,11 @@ impl Page {
             }
             oxidepage_bindings::microtask_checkpoint(cx);
             loaded
-        })
+        });
+        if let Some(world) = self.worlds.get(world) {
+            modules.leave_to(world.realm());
+        }
+        loaded
     }
 
     /// The rendered document `node` belongs to, falling back to the page's own.
@@ -4479,154 +4418,73 @@ impl Page {
         }
     }
 
-    /// Prepares connected scripts discovered by DOM mutations. The DOM owns
-    /// discovery and the sticky already-started bit; Page owns timing, fetch,
-    /// evaluation, and events.
+    /// Goes on with the scripts that were inserted: starts to load them, or runs
+    /// those that could not run in the statement that inserted them, which is
+    /// where a script is prepared (`bindings::script`).
     fn drain_script_updates(&self) -> bool {
-        let updates = self.shared.dom.borrow_mut().take_script_updates();
-        if updates.is_empty() {
+        // What no script has inserted: the parser, whose scripts have had their
+        // turn, or the embedder.
+        let inserted = self.shared.dom.borrow_mut().take_script_updates();
+        for node in inserted {
+            let prepared = {
+                let mut dom = self.shared.dom.borrow_mut();
+                oxidepage_bindings::prepare_script(&mut dom, node, /* by_parser */ false)
+            };
+            self.shared.global.queue_inserted_script(node, prepared);
+        }
+        let scripts = self.shared.global.take_inserted_scripts();
+        if scripts.is_empty() {
             return false;
         }
-        for node in updates {
-            self.prepare_dynamic_script(node);
+        for (node, script) in scripts {
+            if let Some(script) = script {
+                self.start_inserted_script(script);
+            }
             self.release_load_pin(node);
         }
         true
     }
 
-    /// Prepares a `<script>` that script has inserted. It may be out of the
+    /// Prepares what a parser script may have connected, at the boundary of the
+    /// script's task, before the parser goes on; and again for the inline
+    /// scripts that insert more.
+    ///
+    /// It also takes out of the queue what the parser itself has connected and
+    /// had its turn with. Left there, an element that was no script would be
+    /// prepared again, by whatever type it has when the next script runs.
+    fn prepare_scripts_before_parsing_on(&self) {
+        while self.drain_script_updates() {
+            self.drain_style_updates();
+        }
+    }
+
+    /// Whether a load that the page asks for already has still to start.
+    fn has_loads_to_start(&self) -> bool {
+        self.shared.dom.borrow().has_pending_resource_updates()
+            || self.shared.global.has_inserted_scripts()
+    }
+
+    /// Loads or runs a script that was inserted. Its element may be out of the
     /// document again by now, which changes nothing.
-    fn prepare_dynamic_script(&self, node: NodeId) {
-        // No rendered context runs nothing: the element has moved to an inert
-        // document, or its frame has gone.
-        if self.frame_of(node).is_none() {
+    fn start_inserted_script(&self, script: PreparedScript) {
+        let Some(frame) = self.frame_to_run(&script) else {
             return;
-        }
-        let prepared = {
-            let dom = self.shared.dom.borrow();
-            let Some(dom_node) = dom.get(node) else {
-                return;
-            };
-            let Some(el) = dom_node.as_element() else {
-                return;
-            };
-            if !el.is_html_element()
-                || &*el.name.local != "script"
-                || dom.script_already_started(node)
-            {
-                return;
-            }
-            let attr = |name: &str| {
-                el.attrs()
-                    .iter()
-                    .find(|a| a.name.ns.is_empty() && &*a.name.local == name)
-                    .map(|a| a.value.to_string())
-            };
-            let has = |name: &str| {
-                el.attrs()
-                    .iter()
-                    .any(|a| a.name.ns.is_empty() && &*a.name.local == name)
-            };
-            (
-                attr("src"),
-                attr("type").map(|value| value.trim().to_ascii_lowercase()),
-                dom.script_force_async(node) || has("async"),
-                has("nomodule"),
-                dom.text_content(node),
-            )
         };
-
-        let (src, script_type, is_async, no_module, source) = prepared;
-        // Not a script yet. It may get its text later.
-        if src.is_none() && source.is_empty() {
-            return;
-        }
-
-        // Claim before anything that can evaluate JS or begin asynchronous
-        // work. Duplicate queue entries and later mutations become no-ops.
-        if !self
-            .shared
-            .dom
-            .borrow_mut()
-            .mark_script_already_started(node)
+        if script.kind == ScriptKind::Classic && matches!(script.source, PreparedSource::Inline(_))
         {
+            self.run_classic_script(script);
             return;
         }
-
-        let ordered = || {
-            (!is_async).then(|| {
-                let order = self.next_dynamic_order.get();
-                self.next_dynamic_order.set(order + 1);
-                order
-            })
+        let turn = if script.is_async {
+            Turn::Any
+        } else {
+            Turn::InOrder
         };
-        if script_type.as_deref() == Some("module") {
-            self.prepare_dynamic_module(node, src, source, ordered);
-            return;
-        }
-        // Import maps and data blocks remain outside this practical layer. With
-        // module support present, nomodule classics are intentionally skipped.
-        if !is_classic_script_type(script_type.as_deref()) || no_module {
-            return;
-        }
-
-        let Some(src) = src else {
-            let url = self.document_url_for(node);
-            let _ = self.eval_classic_for(node, &ScriptSource::own(source), &url);
-            return;
-        };
-        if let Some(url) = self.script_url(node, &src) {
-            self.start_external_script(node, None, url, ordered());
-        }
+        self.start_script(&frame, script, turn);
     }
 
-    /// Prepares a `<script type="module">` that script has inserted. It runs as
-    /// a task once it is there, and `load` of its document waits for that.
-    fn prepare_dynamic_module(
-        &self,
-        node: NodeId,
-        src: Option<String>,
-        source: String,
-        ordered: impl FnOnce() -> Option<u64>,
-    ) {
-        let document = self.document_of(node);
-        // Asked here and not when it runs: nothing is to be fetched for a
-        // document that runs no script.
-        let Some(frame) = self.frames.of_document(document) else {
-            return;
-        };
-        if !self.may_run_script(&frame) {
-            return;
-        }
-        let Some(module) = self.prepare_module(node, src, source) else {
-            return;
-        };
-        let ordered = ordered();
-        let module = match module {
-            ModuleScript::External { url } if !self.has_module(&frame, &url) => {
-                self.start_external_script(node, Some(document), url, ordered);
-                return;
-            }
-            ready => ready,
-        };
-        self.shared.dom.borrow_mut().pin(node);
-        let completed = CompletedScript {
-            node,
-            module_of: Some(document),
-            script: Ok(LoadedScript::Module { module, text: None }),
-        };
-        match ordered {
-            Some(order) => {
-                self.ordered_dynamic_ready
-                    .borrow_mut()
-                    .insert(order, completed);
-            }
-            None => self.ready_scripts.borrow_mut().push_back(completed),
-        }
-    }
-
-    /// Task source: the inserted modules that had nothing to wait for but their
-    /// turn.
+    /// Task source: the scripts that nobody stands still for. Those of the
+    /// markup that run after the parse are not among them.
     fn drain_ready_scripts(&self) -> bool {
         // One of them can insert another. That is for the next turn, or this
         // one might never end.
@@ -4637,7 +4495,32 @@ impl Page {
             };
             self.finish_queued_script(completed);
         }
-        self.drain_ordered_dynamic_scripts() || count > 0
+        let mut ran = count > 0;
+        while let Some(completed) = self.next_in_order() {
+            self.finish_queued_script(completed);
+            ran = true;
+        }
+        ran
+    }
+
+    /// Takes a script that is there with all that were inserted into its
+    /// document before it.
+    fn next_in_order(&self) -> Option<CompletedScript> {
+        let mut in_order = self.in_order.borrow_mut();
+        let mut ready = self.ready_in_turn.borrow_mut();
+        let mut held_up = HashSet::new();
+        let next = in_order.iter().position(|(document, node)| {
+            if held_up.contains(document) {
+                return false;
+            }
+            let is_there = ready.contains_key(node);
+            if !is_there {
+                held_up.insert(*document);
+            }
+            is_there
+        })?;
+        let (_, node) = in_order.remove(next)?;
+        ready.remove(&node)
     }
 
     /// Fires a simple, non-bubbling event at an element — the `load`/`error` a
@@ -4691,56 +4574,27 @@ impl Page {
     fn finish_script(&self, completed: CompletedScript) {
         let CompletedScript {
             node,
-            module_of,
+            document,
             script,
         } = completed;
-        // A module goes with the document it was prepared for, and is dropped
-        // when its element is in another by now. A classic script goes with its
-        // element.
-        let is_in = self.shared.dom.borrow().containing_document(node);
-        if module_of.is_some() && is_in.is_some() && is_in != module_of {
-            return;
-        }
-        let window = module_of.or(is_in);
-        let Some(frame) = window.and_then(|document| self.frames.of_document(document)) else {
-            // That window is gone.
+        // It goes with the document it was prepared for.
+        let Some(frame) = self.frame_of_script(node, document) else {
             return;
         };
         let event = match script {
-            Err(message) => {
-                self.hooks.report_resource_error(message);
-                "error"
+            None => "error",
+            Some(LoadedScript::Classic { source, url }) => {
+                let world = frame.shared().default_world();
+                self.eval_classic_in(frame.shared(), world, &source, (&url, &url), Some(node));
+                "load"
             }
-            Ok(LoadedScript::Classic { source, url }) => {
-                if self.eval_classic_for(node, &source, &url) {
-                    "load"
-                } else {
-                    "error"
-                }
-            }
-            Ok(LoadedScript::Module { module, text }) => {
-                match self.eval_module(frame.shared(), &module, text) {
-                    Some(true) if matches!(module, ModuleScript::External { .. }) => "load",
-                    Some(false) => "error",
-                    _ => return,
-                }
-            }
+            Some(LoadedScript::Module(module)) => match self.eval_module(&frame, &module) {
+                Some(true) if matches!(module, ModuleScript::External { .. }) => "load",
+                Some(false) => "error",
+                _ => return,
+            },
         };
         self.fire_element_event(node, event);
-    }
-
-    fn drain_ordered_dynamic_scripts(&self) -> bool {
-        let mut ran = false;
-        loop {
-            let next = self.next_dynamic_to_run.get();
-            let completed = self.ordered_dynamic_ready.borrow_mut().remove(&next);
-            let Some(completed) = completed else {
-                return ran;
-            };
-            ran = true;
-            self.next_dynamic_to_run.set(next + 1);
-            self.finish_queued_script(completed);
-        }
     }
 
     /// Evaluates script in the page, running a microtask checkpoint after.
@@ -4906,6 +4760,10 @@ impl Page {
         // channel is a ready one, and the park would become a spin.
         let workers = self.hooks.workers.events();
         let worker_op = select.recv(&workers);
+        // Modules that were looked through for their imports, which are only
+        // asked for. So this too can go on while the page is suspended.
+        let scans = &self.import_scanner.results;
+        let scan_op = select.recv(scans);
         let op = match deadline {
             Some(deadline) => match select.select_deadline(deadline) {
                 Ok(op) => op,
@@ -4938,6 +4796,15 @@ impl Page {
                 // Unreachable: the table holds a sender of its own.
                 Err(_) => {
                     debug_assert!(false, "worker channel disconnected while the page owns it");
+                    return false;
+                }
+            }
+        } else if index == scan_op {
+            match op.recv(scans) {
+                Ok(scanned) => self.module_was_scanned(scanned),
+                // Unreachable: the scanner has a sender of its own.
+                Err(_) => {
+                    debug_assert!(false, "scan channel disconnected while the page owns it");
                     return false;
                 }
             }
@@ -5529,7 +5396,7 @@ impl Page {
             // what makes an injected `MutationObserver` work at all — which is
             // what a driver's waiting is built on.
             progressed |= self.deliver_mutation_records();
-            // Modules that script has inserted with all that they need.
+            // Scripts that have come in, or had nothing to wait for.
             progressed |= self.drain_ready_scripts();
             // `postMessage` payloads queued by another frame's script. A task
             // source, not a synchronous hop: a listener that answers with a
@@ -5547,9 +5414,7 @@ impl Page {
             self.start_background_image_loads();
             // Every load an element had queued has started by now, unless one
             // of the steps above ran script that queued another.
-            if !self.shared.dom.borrow().has_pending_resource_updates()
-                && !self.shared.global.has_pending_navigation()
-            {
+            if !self.has_loads_to_start() && !self.shared.global.has_pending_navigation() {
                 self.net.forget_awaited_blobs();
             }
             // Inline `<svg>` elements (logos, icons) rasterize locally.
@@ -5560,8 +5425,8 @@ impl Page {
             // earlier read, now that this tick's font-face scan ran (a no-op
             // unless something is actually waiting).
             self.settle_font_ready();
-            // Nested documents that only now have the stylesheets their
-            // deferred scripts must see.
+            // Nested documents that only now have their next deferred script, or
+            // the stylesheets it must see.
             progressed |= self.drain_frame_deferred_scripts();
             // Nested documents whose last subresource came in. After every
             // source above that *starts* a load, or a frame would complete in
@@ -5599,6 +5464,10 @@ impl Page {
             progressed |= self.net.drain_decisions();
             while let Ok(event) = self.net_rx.try_recv() {
                 self.dispatch_net_event(event);
+                progressed = true;
+            }
+            while let Ok(scanned) = self.import_scanner.results.try_recv() {
+                self.module_was_scanned(scanned);
                 progressed = true;
             }
             // Rejections that the tasks above left without a handler. Before the
@@ -5664,8 +5533,8 @@ impl Page {
             self.net.begin_auth_pause(event);
             return;
         }
-        if self.pending_async.borrow().contains_key(&id) {
-            self.handle_async_script_event(id, event);
+        if self.script_requests.borrow().contains_key(&id) {
+            self.handle_script_event(id, event);
             return;
         }
         if self.pending_sheets.borrow().contains_key(&id) {
@@ -6045,7 +5914,8 @@ impl Page {
                     if self.may_run_script(&frame) {
                         let world = frame.shared().default_world();
                         let source = ScriptSource::own(source);
-                        self.eval_classic_in(frame.shared(), world, &source, &current, None);
+                        let names = (&*current, &*current);
+                        self.eval_classic_in(frame.shared(), world, &source, names, None);
                     }
                 }
                 oxidepage_bindings::PendingNavigation::Traverse { delta } => {
@@ -6124,10 +5994,10 @@ impl Page {
         frame.shared().set_document(document);
         frame.shared().set_last_modified(last_modified);
         // The outgoing document's `load`, if still owed, is never coming, and
-        // nor are the scripts it deferred; the new one starts its lifecycle
-        // over.
+        // nor are its scripts; the new one starts its lifecycle over.
         frame.set_load_pending(false);
-        let _ = frame.take_deferred();
+        frame.take_deferred();
+        self.drop_scripts_of(previous);
         for image in self.pending_images.borrow_mut().values_mut() {
             if image.frame == Some(frame.id()) {
                 // Still wanted by the store, but no longer by this document.
@@ -6194,14 +6064,15 @@ impl Page {
         parser.push_input(html.into());
         // Local until the parse ends: a script of this document can load
         // another frame, or this one again.
-        let mut deferred = Vec::new();
+        let mut deferred = VecDeque::new();
         loop {
             let signal = parser.run();
             self.drain_style_updates();
             match signal {
                 ParseSignal::InputExhausted => break,
                 ParseSignal::Script(node) => {
-                    deferred.extend(self.execute_frame_script(frame, node, url));
+                    self.execute_frame_script(node, &mut deferred);
+                    self.prepare_scripts_before_parsing_on();
                 }
             }
         }
@@ -6221,13 +6092,16 @@ impl Page {
         // A driver that cached the old one would evaluate into a context that
         // no longer exists (ADR-0035 D9).
         self.record_frame_retiring(FrameEventKind::Navigated, frame, retired);
-        self.end_frame_parse(frame, deferred);
+        // Unless one of its scripts has replaced it, and the end is another's.
+        if frame.document() == document {
+            self.end_frame_parse(frame, deferred);
+        }
     }
 
     /// HTML's "the end" for a nested document: its deferred scripts, then
     /// `DOMContentLoaded`, up to the point where it waits for its subresources
     /// ([`Self::complete_frame_loads`] does the rest).
-    fn end_frame_parse(&self, frame: &Rc<frame::Frame>, deferred: Vec<Deferred>) {
+    fn end_frame_parse(&self, frame: &Rc<frame::Frame>, deferred: VecDeque<NodeId>) {
         frame.shared().mark_timing(TimingMilestone::DomInteractive);
         self.fire_ready_state_change(frame);
         frame.set_load_pending(true);
@@ -6235,30 +6109,35 @@ impl Page {
         self.run_frame_deferred_scripts(frame);
     }
 
-    /// Runs what `frame` deferred and announces `DOMContentLoaded`, unless a
-    /// stylesheet of the document is still loading: such a script measures what
-    /// it finds. Returns whether it ran.
+    /// Runs what `frame` deferred, as far as it is there, and when that is over
+    /// announces `DOMContentLoaded`. A stylesheet of the document that is still
+    /// loading holds them up: such a script measures what it finds. Returns
+    /// whether anything has run.
     ///
-    /// The top-level document waits for its sheets; a nested one is loaded from
-    /// the event loop and cannot (ADR-0035 D5), so it is asked again on each
-    /// turn. With nothing deferred there is nothing to hold up.
+    /// The top-level document waits; a nested one is loaded from the event loop
+    /// and cannot (ADR-0035 D5), so it is asked again on each turn. With nothing
+    /// deferred there is nothing to hold up.
     fn run_frame_deferred_scripts(&self, frame: &Rc<frame::Frame>) -> bool {
-        if frame.has_deferred() && self.has_pending_sheet(frame.id()) {
-            return false;
-        }
-        let Some(deferred) = frame.take_deferred() else {
-            return false;
-        };
-        for script in deferred {
-            // The one before, here or in another frame, may have removed the
-            // `<iframe>`; the context itself goes only when the loop gets to it.
+        let mut progressed = false;
+        while let Some(node) = frame.next_deferred() {
+            if self.has_pending_sheet(frame.id()) {
+                return progressed;
+            }
+            let Some(completed) = self.ready_in_turn.borrow_mut().remove(&node) else {
+                return progressed;
+            };
+            frame.forget_deferred(node);
+            self.finish_queued_script(completed);
+            progressed = true;
+            // It may have removed the `<iframe>`, or the one of another frame;
+            // the context itself goes only when the loop gets to it, and with it
+            // the scripts that are left.
             if !self.has_container(frame) {
                 return true;
             }
-            self.run_deferred_script(script);
         }
-        if !self.has_container(frame) {
-            return true;
+        if frame.take_deferred().is_none() || !self.has_container(frame) {
+            return progressed;
         }
         frame
             .shared()
@@ -6270,13 +6149,27 @@ impl Page {
         true
     }
 
-    /// Whether the `<iframe>` holding `frame` is still in its document.
+    /// Whether the `<iframe>` holding `frame` is still in its document, and that
+    /// of every frame around it.
     fn has_container(&self, frame: &frame::Frame) -> bool {
-        frame.owner().is_none_or(|owner| {
-            let dom = self.shared.dom.borrow();
-            dom.get(owner)
-                .is_some_and(oxidepage_dom::node::Node::is_connected)
-        })
+        let dom = self.shared.dom.borrow();
+        let is_in_place = |frame: &frame::Frame| {
+            frame.owner().is_none_or(|owner| {
+                dom.get(owner)
+                    .is_some_and(oxidepage_dom::node::Node::is_connected)
+            })
+        };
+        if !is_in_place(frame) {
+            return false;
+        }
+        let mut parent = frame.shared().parent_frame();
+        while let Some(id) = parent {
+            match self.frames.get(id) {
+                Some(around) if is_in_place(&around) => parent = around.shared().parent_frame(),
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Whether a stylesheet of `frame`'s document is still loading.
@@ -6288,7 +6181,7 @@ impl Page {
     }
 
     /// Task source: the nested documents whose deferred scripts were waiting for
-    /// a stylesheet that has arrived.
+    /// a stylesheet, or for the script itself.
     fn drain_frame_deferred_scripts(&self) -> bool {
         let mut progressed = false;
         for frame in self.frames.pre_order() {
@@ -6320,7 +6213,7 @@ impl Page {
         for frame in self.frames.pre_order().iter().rev() {
             // Asked per frame: the `load` handler of the one before may have
             // inserted an image into this one, and that load has not started.
-            if self.shared.dom.borrow().has_pending_resource_updates() {
+            if self.has_loads_to_start() {
                 break;
             }
             if !frame.load_pending() || self.frame_load_delayed(frame) {
@@ -6352,19 +6245,25 @@ impl Page {
             return true;
         }
         let ours = |node: NodeId| self.frame_of(node).is_some_and(|f| f.id() == frame.id());
+        let document = frame.document();
         let waiters = self.image_waiters.borrow();
         self.has_pending_sheet(frame.id())
             || self
-                .pending_async
+                .script_requests
                 .borrow()
                 .values()
-                .any(|script| script.waiting.iter().any(|&(node, _)| ours(node)))
+                .any(|script| script.document == document)
             || self
-                .ordered_dynamic_ready
+                .graphs
+                .borrow()
+                .iter()
+                .any(|graph| graph.document == document)
+            || self
+                .ready_in_turn
                 .borrow()
                 .values()
                 .chain(&*self.ready_scripts.borrow())
-                .any(|script| ours(script.node))
+                .any(|script| script.document == document)
             || self.pending_images.borrow().values().any(|image| {
                 image.frame == Some(frame.id())
                     // One request serves every `<img>` of the page with that
@@ -6415,55 +6314,24 @@ impl Page {
             .within(embedder)
     }
 
-    /// Runs one parser-encountered `<script>` of a frame's document, in **that
-    /// frame's** world, or returns what is to run after the parse: a module, or
-    /// a `defer` script.
+    /// Runs one parser-encountered `<script>` of a frame's document, or starts to
+    /// load it, and notes in `deferred` what is to run after the parse.
     ///
-    /// Deliberately simpler than the top-level document's pipeline: an `async`
-    /// script runs at the position the parser found it, which is one of the
-    /// timings HTML allows it, and a script does not wait for the stylesheets
-    /// before it. The latter is recorded as a limit.
-    fn execute_frame_script(
-        &self,
-        frame: &Rc<frame::Frame>,
-        node: NodeId,
-        doc_url: &str,
-    ) -> Option<Deferred> {
-        if !self.may_run_script(frame) {
-            return None;
-        }
-        let (src, script_type, defer, no_module, source) = {
-            let mut dom = self.shared.dom.borrow_mut();
-            if !dom.mark_script_already_started(node) {
-                return None;
+    /// Unlike the top-level document's, a script that the parser waits for does
+    /// not wait for the stylesheets before it, which is recorded as a limit.
+    fn execute_frame_script(&self, node: NodeId, deferred: &mut VecDeque<NodeId>) {
+        let Some((frame, script)) = self.prepare_parsed_script(node) else {
+            return;
+        };
+        match turn_of_parsed(&script) {
+            Some(turn) => {
+                if turn == Turn::AfterTheParse {
+                    deferred.push_back(node);
+                }
+                self.start_script(&frame, script, turn);
             }
-            let script = dom.get(node)?;
-            (
-                attr_value(script, "src"),
-                attr_value(script, "type").map(|t| t.trim().to_ascii_lowercase()),
-                attr_value(script, "defer").is_some() && attr_value(script, "async").is_none(),
-                attr_value(script, "nomodule").is_some(),
-                dom.text_content(node),
-            )
-        };
-        if script_type.as_deref() == Some("module") {
-            return self.defer_module(node, src, source);
+            None => self.run_classic_script(script),
         }
-        if !is_classic_script_type(script_type.as_deref()) || no_module {
-            return None;
-        }
-        let Some(src) = src else {
-            let world = frame.shared().default_world();
-            let source = ScriptSource::own(source);
-            self.eval_classic_in(frame.shared(), world, &source, doc_url, Some(node));
-            return None;
-        };
-        let url = self.script_url(node, &src)?;
-        if defer {
-            return Some(Deferred::ClassicExternal { node, url });
-        }
-        self.fetch_and_eval_classic(&url, node);
-        None
     }
 
     /// Fires `load` or `error` on an `<iframe>` element, in the **embedding**
@@ -6758,7 +6626,7 @@ impl Page {
         frame.shared().set_default_world(id);
         let state = oxidepage_bindings::install_world(&realm, frame.shared(), id, "", group)
             .map_err(|e| e.to_string())?;
-        self.worlds.push(id, frame.id(), "", realm, state);
+        self.add_world(id, frame.shared(), "", realm, state);
         Ok(())
     }
 
@@ -6870,6 +6738,8 @@ impl Page {
         let mut realms = Vec::new();
         for frame in doomed {
             self.hooks.workers.stop_frame(frame.id());
+            frame.take_deferred();
+            self.drop_scripts_of(frame.document());
             realms.extend(self.release_frame_worlds(frame.id(), frame.document()));
             // A discarded context's document unloads, and its blob URLs with it.
             self.net.revoke_blob_urls_created_by(frame.id());
@@ -7758,93 +7628,42 @@ impl Page {
         outcome.is_usable()
     }
 
-    fn handle_async_script_event(&self, id: RequestId, event: NetEvent) {
-        match event {
-            NetEvent::Headers {
-                status,
-                headers,
-                internal,
-                response_type,
-                final_url,
-                ..
-            } => {
-                if let Some(script) = self.pending_async.borrow_mut().get_mut(&id) {
-                    let (status, headers) = wire_head(status, &headers, internal.as_deref());
-                    script.status = status;
-                    script.muted = response_type == ResponseType::Opaque;
-                    script.final_url = final_url;
-                    script.content_type = header_content_type(headers);
-                }
-            }
-            NetEvent::Chunk { data, .. } => {
-                if let Some(script) = self.pending_async.borrow_mut().get_mut(&id) {
-                    script.buffer.extend_from_slice(&data);
-                }
-            }
-            NetEvent::Done { .. } => {
-                self.complete_async_script(id, None);
-            }
-            NetEvent::Error { error, .. } => {
-                self.complete_async_script(id, Some(error.to_string()));
-            }
-            // Consumed by the net service before routing (ADR-0032 D8), so
-            // this is unreachable rather than merely unhandled.
-            NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {}
+    fn handle_script_event(&self, id: RequestId, event: NetEvent) {
+        let is_over = matches!(event, NetEvent::Done { .. } | NetEvent::Error { .. });
+        let received = match self.script_requests.borrow_mut().get_mut(&id) {
+            Some(script) => script.load.receive(event),
+            None => return,
+        };
+        if is_over {
+            self.complete_script_request(id, received.err());
         }
     }
 
-    /// The request of an external script is over: runs the script for each of
-    /// the elements that waited for it, or has it wait for those before it.
-    fn complete_async_script(&self, id: RequestId, error: Option<String>) {
-        let Some(script) = self.pending_async.borrow_mut().remove(&id) else {
+    /// The request of an external script is over. The script itself runs as a
+    /// task, and a module when all that it imports is there.
+    fn complete_script_request(&self, id: RequestId, error: Option<String>) {
+        let Some(request) = self.script_requests.borrow_mut().remove(&id) else {
             return;
         };
         self.decr_in_flight();
         self.net.finish(id);
-        let kind = script.module_of.map_or("script", |_| "module");
-        let failure = error.or_else(|| {
-            // An error page is not a script.
-            (script.status >= 400).then(|| format!("HTTP {}", script.status))
-        });
-        let loaded = match failure {
-            Some(reason) => Err(format!("{kind} `{}`: {reason}", script.url)),
-            None => Ok(decode_charset(
-                &script.buffer,
-                script.content_type.as_deref(),
-            )),
+        let ScriptRequest {
+            element,
+            document,
+            url,
+            load,
+        } = request;
+        let response = error.map_or(Ok(load), Err);
+        let Some((node, turn)) = element else {
+            self.module_arrived(document, url, response);
+            return;
         };
-        for (node, ordered) in script.waiting {
-            let url = script.url.clone();
-            let completed = CompletedScript {
-                node,
-                module_of: script.module_of,
-                script: loaded.clone().map(|text| match script.module_of {
-                    None => LoadedScript::Classic {
-                        source: ScriptSource {
-                            text,
-                            muted: script.muted,
-                        },
-                        url,
-                    },
-                    Some(_) => LoadedScript::Module {
-                        module: ModuleScript::External { url },
-                        text: Some(ModuleText {
-                            source: text,
-                            url: script.final_url.clone(),
-                        }),
-                    },
-                }),
-            };
-            match ordered {
-                Some(order) => {
-                    self.ordered_dynamic_ready
-                        .borrow_mut()
-                        .insert(order, completed);
-                    self.drain_ordered_dynamic_scripts();
-                }
-                None => self.finish_queued_script(completed),
-            }
-        }
+        let completed = CompletedScript {
+            node,
+            document,
+            script: self.loaded_classic(&url, response),
+        };
+        self.script_is_there(completed, turn);
     }
 
     fn decr_in_flight(&self) {
@@ -8061,28 +7880,26 @@ impl Page {
             }
             // The queue is tree-wide because the arena is; each entry belongs
             // to the engine of the frame that renders its node document
-            // (ADR-0035 D1). An entry whose node has been freed, or whose
+            // (ADR-0035 D1). A new sheet whose node has been freed, or whose
             // frame has detached, has no engine to reach and is dropped.
-            let node = update.node();
-            let Some(frame) = self.frame_of(node) else {
-                continue;
-            };
             match update {
                 StyleUpdate::StyleElement(node) => {
-                    self.upsert_inline_stylesheet(&frame, node);
+                    if let Some(frame) = self.frame_of(node) {
+                        self.upsert_inline_stylesheet(&frame, node);
+                    }
                 }
                 StyleUpdate::StyleElementRemoved(node) | StyleUpdate::LinkElementRemoved(node) => {
                     // A `<style>` moved within one task queues insert, remove,
                     // insert: the last one has a sheet to put back.
                     parsed.remove(&node);
-                    frame
-                        .shared()
-                        .style
-                        .borrow_mut()
-                        .remove_sheet_for_node(node);
+                    self.shared.global.remove_sheet_of(node);
                     self.link_sheets.borrow_mut().remove(&node);
                 }
-                StyleUpdate::LinkElement(node) => self.start_link_stylesheet(&frame, node),
+                StyleUpdate::LinkElement(node) => {
+                    if let Some(frame) = self.frame_of(node) {
+                        self.start_link_stylesheet(&frame, node);
+                    }
+                }
             }
         }
     }
@@ -8134,14 +7951,19 @@ impl Page {
     /// Starts fetching an external stylesheet for a connected `<link>`; scripts
     /// block until it (and every other pending sheet) completes.
     fn start_link_stylesheet(&self, frame: &Rc<frame::Frame>, node: NodeId) {
-        let (href, media) = {
+        let (href, media, crossorigin, integrity) = {
             let dom = self.shared.dom.borrow();
             // Snapshot id from the `StyleUpdate` queue — see
             // `upsert_inline_stylesheet`.
             let Some(el) = dom.get(node).filter(|n| n.is_connected()) else {
                 return;
             };
-            (attr_value(el, "href"), attr_value(el, "media"))
+            (
+                attr_value(el, "href"),
+                attr_value(el, "media"),
+                attr_value(el, "crossorigin"),
+                attr_value(el, "integrity"),
+            )
         };
         let Some(href) = href else {
             // A `<link>` that lost its `href` obtains nothing; forget any prior
@@ -8179,13 +8001,12 @@ impl Page {
             return;
         }
 
-        let id = self.net.start_resource(
-            self.tag_frame(
-                NetRequest::subresource(&url, &frame.shared().initiator())
-                    .of_type(ResourceType::Stylesheet),
-                node,
-            ),
-        );
+        let mut request = NetRequest::subresource(&url, &frame.shared().initiator())
+            .of_type(ResourceType::Stylesheet);
+        request.integrity = integrity.unwrap_or_default();
+        let crossorigin = crossorigin.map(|v| v.eq_ignore_ascii_case("use-credentials"));
+        ask_with_cors(&mut request, crossorigin);
+        let id = self.net.start_resource(self.tag_frame(request, node));
         self.in_flight.set(self.in_flight.get() + 1);
         self.link_sheets.borrow_mut().insert(
             node,
@@ -8493,12 +8314,12 @@ impl Page {
             .ok_or_else(|| "no such frame".to_owned())?
             .shared()
             .clone();
-        let realm = self.new_realm(&shared).map_err(|e| e.to_string())?;
+        let realm = self.new_realm().map_err(|e| e.to_string())?;
         let id = self.worlds.next_id();
         let state = oxidepage_bindings::install_world(&realm, &shared, id, name, RealmGroup::new())
             .map_err(|e| e.to_string())?;
         let context_id = state.context_id;
-        self.worlds.push(id, frame, name, realm, state);
+        self.add_world(id, &shared, name, realm, state);
         Ok(WorldInfo {
             name: name.to_owned(),
             context_id,
@@ -8507,18 +8328,22 @@ impl Page {
         })
     }
 
-    /// [`new_realm`] for a world of `frame`.
-    fn new_realm(
+    fn new_realm(&self) -> Result<QuickJsRealm, JsError> {
+        new_realm(self.realm_options, &self.script_budget)
+    }
+
+    /// Registers an installed world of `frame`, and lets it import modules.
+    fn add_world(
         &self,
+        id: WorldId,
         frame: &Rc<oxidepage_bindings::FrameShared>,
-    ) -> Result<QuickJsRealm, JsError> {
-        new_realm(
-            self.realm_options,
-            &self.script_budget,
-            &self.hooks,
-            &self.net,
-            frame,
-        )
+        name: &str,
+        realm: QuickJsRealm,
+        state: Rc<WorldState>,
+    ) {
+        let modules = ModuleLoader::install(&realm, &self.hooks, &self.net, frame);
+        self.worlds
+            .push(id, frame.frame(), name, realm, modules, state);
     }
 
     /// A realm for the window of a nested `frame`, and the group it is in.
@@ -8536,10 +8361,9 @@ impl Page {
             same_origin.then_some((world, state))
         });
         let Some((world, state)) = peer else {
-            return Ok((self.new_realm(frame)?, RealmGroup::new()));
+            return Ok((self.new_realm()?, RealmGroup::new()));
         };
         let realm = world.realm().new_sibling()?;
-        equip_realm(&realm, &self.hooks, &self.net, frame);
         Ok((realm, Rc::clone(&state.group)))
     }
 
@@ -8582,8 +8406,7 @@ impl Page {
                 (state, Err(error))
             }
         };
-        self.worlds
-            .push(MAIN_WORLD, oxidepage_base::MAIN_FRAME, "", realm, state);
+        self.add_world(MAIN_WORLD, &self.shared, "", realm, state);
         installed?;
         self.apply_bindings_to("");
         for name in isolated {
@@ -9595,7 +9418,7 @@ pub fn load_html_page(html: &str, options: PageOptions) -> Result<Page, JsError>
 
 #[cfg(test)]
 mod tests {
-    use super::{format_from_ext, is_classic_script_type, supported_font_srcs};
+    use super::{format_from_ext, supported_font_srcs};
     use oxidepage_style::{FontFaceSource, FontFormatHint};
 
     fn src(
@@ -9647,15 +9470,5 @@ mod tests {
         );
         assert_eq!(format_from_ext("x.ttf"), Some(FontFormatHint::Truetype));
         assert_eq!(format_from_ext("x.png"), None);
-    }
-
-    #[test]
-    fn classic_script_type_accepts_standard_legacy_javascript_mimes() {
-        assert!(is_classic_script_type(None));
-        assert!(is_classic_script_type(Some("text/javascript")));
-        assert!(is_classic_script_type(Some("application/x-javascript")));
-        assert!(is_classic_script_type(Some("text/javascript1.5")));
-        assert!(!is_classic_script_type(Some("module")));
-        assert!(!is_classic_script_type(Some("application/json")));
     }
 }

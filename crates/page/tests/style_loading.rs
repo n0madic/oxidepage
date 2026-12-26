@@ -365,3 +365,45 @@ fn a_style_element_moved_within_one_task_still_applies() {
         Some("rgb(9, 9, 9)")
     );
 }
+
+/// Nothing is left of an element that script has let go of by the time its sheet
+/// is to be taken away, and one that is in another document by then does not say
+/// where the sheet was.
+#[test]
+fn the_sheet_of_a_removed_element_goes_with_it() {
+    const GREEN: &str = "rgb(0, 128, 0)";
+    const NONE: &str = "rgb(0, 0, 0)";
+    for sheet in [
+        "<style>p { color: green }</style>",
+        "<link rel=stylesheet href='data:text/css,p{color:green}'>",
+    ] {
+        for (removal, in_frame) in [
+            ("d.textContent = ''", NONE),
+            ("f.contentDocument.head.append(d.firstChild)", GREEN),
+        ] {
+            let page = oxidepage_page::load_html_page(
+                &format!(
+                    "<p id=p>x</p><iframe id=f srcdoc='<p id=p>x'></iframe><div id=d>{sheet}</div>"
+                ),
+                PageOptions::default(),
+            )
+            .unwrap();
+            let colors = |page: &Page| {
+                page.settle(std::time::Duration::from_secs(5));
+                page.eval_to_string(
+                    "[window, f.contentWindow]
+                        .map((w) => w.getComputedStyle(w.document.getElementById('p')).color)
+                        .join(' | ')",
+                )
+                .unwrap()
+            };
+            assert_eq!(colors(&page), format!("{GREEN} | {NONE}"), "{sheet}");
+            page.eval_to_string(removal).unwrap();
+            assert_eq!(
+                colors(&page),
+                format!("{NONE} | {in_frame}"),
+                "{sheet} {removal}"
+            );
+        }
+    }
+}

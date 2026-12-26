@@ -144,19 +144,11 @@ fn native_inner(f: NativeFn, ce: bool) -> HostFn {
             crate::drain_pinned_connectivity(&cx);
         }
         // The host-call boundary is where a DOM insertion has finished but the
-        // calling script has not resumed: the point at which a script-inserted
-        // inline classic script must run. A throwing operation connected
-        // nothing, so nothing can be pending.
-        // Main world only: a `<script>` element is *page* script whichever
-        // world inserted it, and running it against a utility world's globals
-        // would be both wrong and invisible to the page. Inserted from another
-        // world it stays in `dom.script_updates()` for the event loop's own
-        // step, which runs in the main world.
-        if result.is_ok()
-            && cx.state.is_main()
-            && !cx.state.dom.borrow().script_updates().is_empty()
-        {
-            crate::script::run_pending_inline_scripts(&cx);
+        // calling script has not resumed: the point at which HTML prepares an
+        // inserted script, and runs an inline classic one. A throwing operation
+        // connected nothing, so nothing can be pending.
+        if result.is_ok() && cx.state.dom.borrow().has_script_updates() {
+            crate::script::prepare_inserted_scripts(&cx);
         }
         result
     })

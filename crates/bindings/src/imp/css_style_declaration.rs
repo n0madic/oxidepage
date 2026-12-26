@@ -105,13 +105,7 @@ pub(crate) fn flush_inline_styles(cx: &BindCx<'_>) {
         match update {
             StyleUpdate::StyleElement(node) => apply_inline_sheet(cx, node),
             StyleUpdate::StyleElementRemoved(node) | StyleUpdate::LinkElementRemoved(node) => {
-                // The engine of the frame that renders this node's document,
-                // not the accessing realm's: a `<style>` in an iframe belongs
-                // to the iframe (ADR-0035 D1).
-                cx.frame_for(node)
-                    .style
-                    .borrow_mut()
-                    .remove_sheet_for_node(node);
+                cx.state.frame.global.remove_sheet_of(node);
             }
             link @ StyleUpdate::LinkElement(_) => {
                 cx.state.dom.borrow_mut().push_style_update(link);
@@ -125,11 +119,11 @@ pub(crate) fn flush_inline_styles(cx: &BindCx<'_>) {
 fn apply_inline_sheet(cx: &BindCx<'_>, node: NodeId) {
     let (css, media, url) = {
         let dom = cx.state.dom.borrow();
-        if !dom.node(node).is_connected() {
+        // It may have been removed and freed since it was queued.
+        let Some(element) = dom.get(node).filter(|node| node.is_connected()) else {
             return;
-        }
-        let media = dom
-            .node(node)
+        };
+        let media = element
             .as_element()
             .and_then(|el| el.attr(&attr_name(LocalName::from("media"))))
             .map(|v| v.to_string());
@@ -139,7 +133,9 @@ fn apply_inline_sheet(cx: &BindCx<'_>, node: NodeId) {
             dom.url_extra_data_of_node(node).clone(),
         )
     };
-    // The node's own frame's engine — see `flush_inline_styles`.
+    // The engine of the frame that renders this node's document, not the
+    // accessing realm's: a `<style>` in an iframe belongs to the iframe
+    // (ADR-0035 D1).
     let style = &cx.frame_for(node).style;
     let sheet = style
         .borrow()

@@ -947,13 +947,10 @@ impl DomTree {
         std::mem::take(&mut self.script_updates)
     }
 
-    /// The queued `<script>` preparation candidates, without consuming them.
-    /// A consumer that runs only some of them claims those with
-    /// [`Self::mark_script_already_started`]; the rest stay queued for the
-    /// event loop, which skips the claimed ones.
+    /// Whether [`Self::take_script_updates`] has any to give.
     #[must_use]
-    pub fn script_updates(&self) -> &[NodeId] {
-        &self.script_updates
+    pub fn has_script_updates(&self) -> bool {
+        !self.script_updates.is_empty()
     }
 
     /// Whether a script element has entered preparation/execution already.
@@ -2326,6 +2323,18 @@ impl DomTree {
         out
     }
 
+    /// The data of the Text children of `id`, and of no deeper ones: DOM's
+    /// "child text content", which is what a `<script>` runs.
+    #[must_use]
+    pub fn child_text_content(&self, id: NodeId) -> String {
+        self.children(id)
+            .map(|child| self.node(child))
+            .filter(|child| child.is_text())
+            .filter_map(Node::character_data)
+            .map(|data| &**data)
+            .collect()
+    }
+
     /// True if `id` is a Text node consisting solely of ASCII whitespace.
     /// Layout ignores such nodes when classifying block vs. inline children
     /// (mirrors blitz-dom's `is_whitespace_node`).
@@ -2746,10 +2755,15 @@ impl DomTree {
                 let attrs = el.attrs.clone();
                 let contents = el.template_contents;
                 let nonce = el.nonce.clone();
+                let already_started = el.script_already_started;
                 let copy = self.create_element_in(owner, name, attrs);
                 if let Some(el) = self.arena.node_mut(copy).as_element_mut() {
                     el.nonce = nonce;
+                    // The copy of a script that has run does not run again. It
+                    // is no parser's either, whoever made the original.
+                    el.script_already_started = already_started;
                 }
+                self.set_script_force_async(copy, true);
                 if let Some(contents) = contents {
                     let contents_copy = self.create_template_contents(copy);
                     if deep {
@@ -2998,8 +3012,7 @@ impl DomTree {
                     self.create_element_in_inner(owner, el.name.clone(), el.attrs.clone(), false);
                 // Fragment-parsed scripts (innerHTML/outerHTML/adjacent HTML)
                 // are inert. Preserve the parser's already-started state when
-                // grafting them into the live document; ordinary cloneNode has
-                // separate semantics and still goes through clone_node_inner.
+                // grafting them into the live document.
                 if el.script_already_started {
                     self.mark_script_already_started(copy);
                 }
@@ -3575,14 +3588,7 @@ impl DomTree {
             .insert(NodeFlags::STYLE_DIRTY | NodeFlags::LAYOUT_DIRTY | NodeFlags::PAINT_DIRTY);
         self.mark_dirty_ancestors(parent);
         self.note_stylo_restyle(parent);
-        if self.node(parent).is_connected()
-            && self
-                .node(parent)
-                .as_element()
-                .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
-        {
-            self.push_script_update(parent);
-        }
+        self.note_script_source(parent);
     }
 
     /// `node` itself changed (was inserted, or its data/attributes changed).
@@ -3699,6 +3705,7 @@ impl DomTree {
         // `name`/`value`/`old_value` are moved below.
         let ce_old = old_value.as_ref().map(std::string::ToString::to_string);
         let ce_new = Some(value.to_string());
+        let is_src = name.ns.is_empty() && &*name.local == "src";
         let ce_namespace = attr_namespace(&name);
         self.queue_attribute_record(element, &name, old_value);
         // Snapshot the pre-mutation state for stylo's invalidation.
@@ -3723,7 +3730,9 @@ impl DomTree {
         }
         self.note_subtree_mutation(element);
         self.note_style_owner_attr(element, &attr_local);
-        self.note_script_owner_attr(element, &attr_local);
+        if is_src {
+            self.note_script_source(element);
+        }
         self.note_frame_attr(element, &attr_local);
         self.note_slot_attr(element, &attr_local);
         self.note_form_attr(element, &attr_local);
@@ -3785,7 +3794,6 @@ impl DomTree {
         }
         self.note_subtree_mutation(element);
         self.note_style_owner_attr(element, &name.local);
-        self.note_script_owner_attr(element, &name.local);
         self.note_frame_attr(element, &name.local);
         self.note_slot_attr(element, &name.local);
         self.note_form_attr(element, &name.local);
@@ -3893,20 +3901,17 @@ impl DomTree {
         }
     }
 
-    /// Queues a connected, not-yet-started script when preparation-relevant
-    /// attributes change. Page re-reads the final state when it drains.
-    fn note_script_owner_attr(&mut self, element: NodeId, attr_local: &html5ever::LocalName) {
-        let relevant = matches!(
-            &**attr_local,
-            "src" | "type" | "async" | "defer" | "nomodule" | "crossorigin"
-        );
-        if relevant
-            && self.node(element).is_connected()
-            && !self.script_already_started(element)
-            && self
-                .node(element)
-                .as_element()
-                .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
+    /// Queues `element` if it is a script that something has given a `src` or
+    /// text, which is when HTML prepares one that is in a document already. No
+    /// other attribute has that effect, and nor has taking the `src` away.
+    fn note_script_source(&mut self, element: NodeId) {
+        let node = self.node(element);
+        if node.is_connected()
+            && node.as_element().is_some_and(|el| {
+                el.is_html_element()
+                    && el.name.local == local_name!("script")
+                    && !el.script_already_started
+            })
         {
             self.push_script_update(element);
         }
@@ -3949,15 +3954,8 @@ impl DomTree {
         {
             self.push_style_update(StyleUpdate::StyleElement(parent));
         }
-        if let Some(parent) = self.node(node).parent()
-            && self.node(parent).is_connected()
-            && !self.script_already_started(parent)
-            && self
-                .node(parent)
-                .as_element()
-                .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("script"))
-        {
-            self.push_script_update(parent);
+        if let Some(parent) = self.node(node).parent() {
+            self.note_script_source(parent);
         }
     }
 

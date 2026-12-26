@@ -14,6 +14,8 @@
 //!   per hop, so SSRF is re-validated on every redirect).
 //! - [`metadata`]: what a request says about itself — `Accept` by destination
 //!   and `Sec-Fetch-*` (ADR-0055).
+//! - `integrity`: Subresource Integrity, asked of every response that leaves
+//!   the service (ADR-0059).
 //! - [`file`]: opt-in, jailed `file://` loading.
 //! - [`data`]: `data:` URL decoding, handled beside `file://` above the scheme
 //!   gate so every consumer of the pipeline gets it without a special case.
@@ -33,6 +35,7 @@ pub mod data;
 pub mod error;
 pub mod fetch;
 pub mod file;
+mod integrity;
 pub mod intercept;
 pub mod ip_filter;
 pub mod metadata;

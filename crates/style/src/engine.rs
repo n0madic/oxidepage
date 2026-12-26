@@ -517,17 +517,18 @@ impl StyleEngine {
     /// Removes the author stylesheet owned by `node`, if any (document or
     /// shadow scope).
     pub fn remove_sheet_for_node(&mut self, node: NodeId) {
-        self.bump_version();
         if let Some(key) = self.node_keys.remove(&node)
             && let Some((_, sheet)) = self.node_sheets.remove(&key)
         {
             self.stylist.remove_stylesheet(sheet, &self.lock.read());
+            self.bump_version();
             return;
         }
         for scope in self.shadow_scopes.values_mut() {
             if let Some(key) = scope.node_keys.remove(&node) {
                 scope.node_sheets.remove(&key);
                 scope.dirty = true;
+                self.bump_version();
                 return;
             }
         }

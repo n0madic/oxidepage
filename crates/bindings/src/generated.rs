@@ -4326,6 +4326,12 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor_ce(
         &proto_html_script_element,
+        "integrity",
+        gen_html_script_element_get_integrity,
+        gen_html_script_element_set_integrity,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_script_element,
         "text",
         gen_html_script_element_get_text,
         gen_html_script_element_set_text,
@@ -4720,6 +4726,12 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "crossOrigin",
         gen_html_link_element_get_cross_origin,
         gen_html_link_element_set_cross_origin,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_link_element,
+        "integrity",
+        gen_html_link_element_get_integrity,
+        gen_html_link_element_set_integrity,
     )?;
     cx.define_accessor_ce(
         &proto_html_link_element,
@@ -13401,6 +13413,27 @@ fn gen_html_script_element_set_cross_origin(
     Ok(JsValue::Undefined)
 }
 
+fn gen_html_script_element_get_integrity(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_html_script_element(&call.this)?;
+    Ok(JsValue::String(imp::html_script_element::integrity(
+        cx, this,
+    )?))
+}
+
+fn gen_html_script_element_set_integrity(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_html_script_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLScriptElement.integrity setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::html_script_element::set_integrity(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
 fn gen_html_script_element_get_text(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_html_script_element(&call.this)?;
     Ok(JsValue::String(imp::html_script_element::text(cx, this)?))
@@ -14342,6 +14375,27 @@ fn gen_html_link_element_set_cross_origin(
     cx.require_args(call, 1, "HTMLLinkElement.crossOrigin setter")?;
     let a0 = cx.arg_nullable_dom_string(call, 0)?;
     imp::html_link_element::set_cross_origin(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_link_element_get_integrity(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_html_link_element(&call.this)?;
+    Ok(JsValue::String(imp::html_link_element::integrity(
+        cx, this,
+    )?))
+}
+
+fn gen_html_link_element_set_integrity(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_html_link_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLLinkElement.integrity setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::html_link_element::set_integrity(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
 

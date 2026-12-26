@@ -94,6 +94,87 @@ fn connected_scripts_are_queued_and_already_started_is_sticky() {
     assert!(tree.script_already_started(script));
 }
 
+/// Being given a source is what makes a script of an element that is in the
+/// document already. Nothing else that happens to it does.
+#[test]
+fn a_script_is_queued_when_it_is_given_a_source() {
+    let (mut tree, _html, body) = tree_with_body();
+    let script = tree.create_element(html_name(local_name!("script")), vec![]);
+    let attr = |name: &str| attr_name(name.into());
+    tree.set_attribute(script, attr("src"), "a.js".into());
+    tree.append_child(body, script).unwrap();
+    let mut queued = |change: &dyn Fn(&mut DomTree)| {
+        let _ = tree.take_script_updates();
+        change(&mut tree);
+        tree.take_script_updates().len()
+    };
+    assert_eq!(
+        queued(&|t| t.set_attribute(script, attr("src"), "b.js".into())),
+        1
+    );
+    for name in ["type", "async", "defer", "nomodule", "crossorigin"] {
+        assert_eq!(
+            queued(&|t| t.set_attribute(script, attr(name), "".into())),
+            0
+        );
+        assert_eq!(
+            queued(&|t| drop(t.remove_attribute(script, &attr(name)))),
+            0
+        );
+    }
+    assert_eq!(
+        queued(&|t| drop(t.remove_attribute(script, &attr("src")))),
+        0
+    );
+    let text = |t: &mut DomTree| {
+        let text = t.create_text("1".into());
+        t.append_child(script, text).unwrap();
+    };
+    assert_eq!(queued(&text), 1);
+    assert!(tree.mark_script_already_started(script));
+    let mut queued = |change: &dyn Fn(&mut DomTree)| {
+        let _ = tree.take_script_updates();
+        change(&mut tree);
+        tree.take_script_updates().len()
+    };
+    assert_eq!(
+        queued(&|t| t.set_attribute(script, attr("src"), "c.js".into())),
+        0
+    );
+    assert_eq!(queued(&text), 0);
+}
+
+#[test]
+fn the_copy_of_a_script_that_has_run_has_run() {
+    let (mut tree, _html, body) = tree_with_body();
+    let script = tree.create_element(html_name(local_name!("script")), vec![]);
+    tree.append_child(body, script).unwrap();
+    let fresh = tree.clone_subtree(script, true).unwrap();
+    assert!(!tree.script_already_started(fresh) && tree.script_force_async(fresh));
+    assert!(tree.mark_script_already_started(script));
+    let copy = tree.clone_subtree(body, true).unwrap();
+    let copy = tree.children(copy).next().unwrap();
+    assert!(tree.script_already_started(copy) && tree.script_force_async(copy));
+}
+
+#[test]
+fn child_text_leaves_out_what_is_deeper() {
+    let (mut tree, _html, body) = tree_with_body();
+    let inner = tree.create_element(html_name(local_name!("b")), vec![]);
+    let deep = tree.create_text("deep".into());
+    tree.append_child(inner, deep).unwrap();
+    let nodes = [
+        tree.create_text("a".into()),
+        inner,
+        tree.create_comment("no".into()),
+        tree.create_text("b".into()),
+    ];
+    for node in nodes {
+        tree.append_child(body, node).unwrap();
+    }
+    assert_eq!(tree.child_text_content(body), "ab");
+}
+
 /// It may be out of the document, with nobody holding it, before the page looks.
 #[test]
 fn a_queued_script_outlives_its_removal() {

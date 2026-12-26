@@ -22,7 +22,9 @@ use std::any::Any;
 use std::rc::Rc;
 
 pub use error::{JsError, JsThrow, StackFrame, parse_first_frame, parse_stack};
-pub use quickjs::{CompiledScript, QuickJsEngine, QuickJsRealm, live_realms, live_runtimes};
+pub use quickjs::{
+    CompiledScript, QuickJsEngine, QuickJsRealm, live_realms, live_runtimes, module_imports,
+};
 pub use value::{JsObject, JsValue};
 
 /// A neutral ES module source the engine's module loader delegates to.
@@ -375,8 +377,14 @@ pub trait JsScope {
     /// [`ModuleSource`] gives. So it is evaluated once, whoever asks first.
     ///
     /// Everything that can go wrong with the module rejects the promise that is
-    /// returned.
+    /// returned. When it is the module's own fault, or that of one it imports,
+    /// every import of it is rejected with the same exception.
     fn import_module(&self, url: &str) -> Result<JsValue, JsError>;
+
+    /// The names that the functions on the stack were run under, innermost
+    /// first: [`JsScope::eval`]'s `filename`, or a module's URL. Code out of
+    /// `eval` and `new Function` goes by a name in angle brackets.
+    fn scripts_on_stack(&self) -> Vec<String>;
 
     /// The settled state of `value` if it is a Promise, otherwise `None`.
     fn promise_state(&self, value: &JsValue) -> Option<PromiseState>;
@@ -408,8 +416,8 @@ pub trait JsRealm: 'static {
     fn set_module_loader(&self, source: Rc<dyn ModuleSource>);
 
     /// Whether the realm has got a module from its [`ModuleSource`] under
-    /// `url`, and all that it imports. If so, [`JsScope::import_module`] asks
-    /// for no text.
+    /// `url`, and all that it imports, or knows that it is broken and always
+    /// will be. If so, [`JsScope::import_module`] asks for no text.
     fn has_module(&self, url: &str) -> bool;
 
     /// Drains the engine job queue, like [`JsScope::pump_jobs`].

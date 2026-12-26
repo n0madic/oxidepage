@@ -21,7 +21,7 @@ use crossbeam_channel::{Receiver, Sender};
 use oxidepage_base::{FrameId, RequestId};
 use oxidepage_bindings::{
     ConsoleLevel, HostHooks, MessageQueueFull, NavigatorData, ScriptError, SerializedValue,
-    WorkerHost, WorkerId, WorkerRequest, WorkerType, WorldId, is_classic_script_type,
+    WorkerHost, WorkerId, WorkerRequest, WorkerType, WorldId,
 };
 use oxidepage_js::RealmOptions;
 use oxidepage_net::{
@@ -31,7 +31,8 @@ use oxidepage_net::{
 
 use self::link::{Envelope, Flow, FromWorker, PageLink, Stop, StopSignal, ToWorker};
 use self::thread::{Launch, Thread};
-use crate::{Page, header_content_type, wire_head};
+use crate::Page;
+use crate::script_load::{Script, ScriptLoad};
 
 /// Most workers a page may have at once.
 const MAX_WORKERS: usize = 32;
@@ -49,96 +50,6 @@ const DEFAULT_WORKER_MEMORY: usize = 256 * 1024 * 1024;
 
 /// How long a closing page waits for its workers' threads, all together.
 const CLOSE_JOIN_BUDGET: Duration = Duration::from_secs(1);
-
-/// A script ready to run.
-struct Script {
-    /// Its address after redirects.
-    url: String,
-    source: String,
-}
-
-/// A script's response as it comes in.
-#[derive(Default)]
-struct ScriptLoad {
-    url: String,
-    status: u16,
-    content_type: Option<String>,
-    response_type: ResponseType,
-    body: Vec<u8>,
-}
-
-impl ScriptLoad {
-    /// Takes in one event of the request. `Err` when it failed.
-    fn receive(&mut self, event: NetEvent) -> Result<(), String> {
-        match event {
-            NetEvent::Headers {
-                status,
-                headers,
-                internal,
-                final_url,
-                response_type,
-                ..
-            } => {
-                let (status, headers) = wire_head(status, &headers, internal.as_deref());
-                self.status = status;
-                self.content_type = header_content_type(headers);
-                self.url = final_url;
-                self.response_type = response_type;
-            }
-            NetEvent::Chunk { data, .. } => self.body.extend_from_slice(&data),
-            NetEvent::Error { error, .. } => return Err(error.to_string()),
-            // The service consumes `AuthRequired` itself.
-            NetEvent::Done { .. } | NetEvent::Redirected { .. } | NetEvent::AuthRequired { .. } => {
-            }
-        }
-        Ok(())
-    }
-
-    /// The classic script a worker is started with. HTML checks its type only
-    /// over HTTP: elsewhere there is no server to have named it.
-    fn into_worker_script(self) -> Result<Script, String> {
-        let over_http = self.url.starts_with("http:") || self.url.starts_with("https:");
-        self.checked(over_http)
-    }
-
-    /// Any other script: a module, or what `importScripts` asks for. Its type
-    /// has to be right wherever it comes from.
-    fn into_script(self) -> Result<Script, String> {
-        self.checked(true)
-    }
-
-    fn checked(self, check_type: bool) -> Result<Script, String> {
-        if !(200..300).contains(&self.status) {
-            return Err(format!("HTTP {}", self.status));
-        }
-        if check_type && !is_javascript(self.content_type.as_deref()) {
-            return Err(format!(
-                "not a JavaScript type: {}",
-                self.content_type.as_deref().unwrap_or("none given")
-            ));
-        }
-        Ok(Script {
-            url: self.url,
-            source: decode_utf8(&self.body),
-        })
-    }
-}
-
-fn is_javascript(content_type: Option<&str>) -> bool {
-    let essence = content_type
-        .and_then(|value| value.split(';').next())
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    !essence.is_empty() && is_classic_script_type(Some(&essence))
-}
-
-/// Encoding's "UTF-8 decode". A worker's scripts are always UTF-8, whatever
-/// their server says.
-fn decode_utf8(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    String::from_utf8_lossy(bytes).into_owned()
-}
 
 /// Why a worker never ran.
 enum Failure {

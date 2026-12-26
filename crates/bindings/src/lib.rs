@@ -68,7 +68,9 @@ pub use preview::{
     PREVIEW_MAX_DEPTH, PREVIEW_MAX_ENTRIES, PREVIEW_MAX_NODES, PREVIEW_MAX_STRING, ValuePreview,
     format_message, render as render_preview, render_top as render_preview_top,
 };
-pub use script::is_classic_script_type;
+pub use script::{
+    PreparedScript, PreparedSource, ScriptKind, is_javascript_mime_type, prepare_script,
+};
 pub use state::{
     BindingCall, FrameHost, FrameShared, GlobalKind, HostHooks, InitScript, MAIN_WORLD,
     MAX_HISTORY_ENTRIES, NavigationBody, NavigatorData, PageGlobal, PendingMessage,
@@ -1316,6 +1318,7 @@ fn revoke_object_url(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThro
     // An element inserted, or a link clicked, earlier in this task loads what
     // the URL named then, though the load has yet to start.
     let awaited = cx.state.dom.borrow().has_queued_load_of(key)
+        || cx.state.frame.global.has_inserted_script_at(key)
         || cx.state.frame.global.has_pending_navigation_to(key);
     cx.state.hooks.revoke_blob_url(key, awaited);
     Ok(JsValue::Undefined)
@@ -1672,9 +1675,11 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     // `init` are given, `init` overrides (v1: only the URL is inherited from the
     // request — an omitted `init` member falls back to the RequestInit default,
     // not the request's value).
+    let mut integrity = String::new();
     let (method, url, headers, body, credentials, mode, signal) = if let Ok(req) =
         cx.this_request(&input)
     {
+        integrity.clone_from(&req.integrity);
         if init.is_nullish() {
             // v1: `Request.signal` is not yet plumbed, so an omitted `init`
             // carries no abort signal (documented follow-up).
@@ -1708,6 +1713,13 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
         let (method, headers, body, credentials, mode, signal) = parse_request_init(cx, &init)?;
         (method, url, headers, body, credentials, mode, signal)
     };
+    // Unlike the rest, a `Request` keeps this one beside an `init` that does not
+    // mention it: leaving it out would drop a check that the page asked for.
+    if let JsValue::Object(init) = &init
+        && let Some(given) = crate::imp::request::init_integrity(cx, init)?
+    {
+        integrity = given;
+    }
 
     // The calling realm's document URL, not the page's: the request is already
     // tagged with this frame, and resolving it against the top-level document
@@ -1728,6 +1740,7 @@ fn start_fetch(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
         header_overrides: None,
         blob: None,
         chain: RedirectChain::default(),
+        integrity,
         method,
         url: absolute,
         headers,
@@ -2222,11 +2235,24 @@ fn schedule_timer(cx: &BindCx<'_>, call: &HostCall, repeat: bool) -> Result<JsVa
         .get(2..)
         .map(<[JsValue]>::to_vec)
         .unwrap_or_default();
+    let args = match callback {
+        JsValue::String(_) => vec![JsValue::String(calling_script(cx))],
+        _ => args,
+    };
     let id = cx
         .state
         .hooks
         .schedule_timer(cx.state.id, callback, args, delay, repeat);
     Ok(JsValue::Number(id))
+}
+
+/// The address of the script that is calling. What it compiles goes by that
+/// address in turn, and `import()` in it is relative to it.
+fn calling_script(cx: &BindCx<'_>) -> String {
+    let mut scripts = cx.scope.scripts_on_stack().into_iter();
+    scripts
+        .find(|name| crate::errors::named(name).is_some())
+        .unwrap_or_else(|| UNKNOWN_CALLER.to_owned())
 }
 
 /// The handle of what a window that is gone asks for: no timer has it.
@@ -3558,15 +3584,22 @@ pub fn resolve_font_ready(cx: &BindCx<'_>) {
     microtask_checkpoint(cx);
 }
 
+/// What code given to a timer runs under when no script is known to have given
+/// it.
+const UNKNOWN_CALLER: &str = "oxidepage:timer";
+
 /// Fires a timer callback: a function is called; a string is evaluated
 /// (legacy `setTimeout("code", ms)` behavior).
 pub fn fire_timer_callback(cx: &BindCx<'_>, callback: &JsValue, args: &[JsValue]) {
-    const NAME: &str = "oxidepage:timer";
     let result = match callback {
         JsValue::String(code) => {
-            if let Err(error) = cx.scope.eval(code, NAME) {
+            let name = match args.first() {
+                Some(JsValue::String(script)) => script,
+                _ => UNKNOWN_CALLER,
+            };
+            if let Err(error) = cx.scope.eval(code, name) {
                 // A script of the page's own, whoever set the timer.
-                report_script_exception(cx, ScriptErrorKind::Callback, &error, NAME, false);
+                report_script_exception(cx, ScriptErrorKind::Callback, &error, name, false);
             }
             Ok(JsValue::Undefined)
         }

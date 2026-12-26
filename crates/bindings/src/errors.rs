@@ -62,7 +62,7 @@ impl MutedScripts {
 /// The script that `name` is of, for a name that says so. The engine gives code
 /// out of `eval` and `new Function` one of its own, in angle brackets, and
 /// whoever called that is further down the stack.
-fn named(name: &str) -> Option<&str> {
+pub(crate) fn named(name: &str) -> Option<&str> {
     (!name.starts_with('<') && !crate::engine_scripts::is_engine_script(name)).then_some(name)
 }
 

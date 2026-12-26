@@ -581,8 +581,9 @@ fn dynamically_connected_inline_script_executes_once_with_current_script() {
     )
     .unwrap();
     page.run_until_stalled();
-    assert_eq!(eval_string(&page, "dynamicRuns"), "2");
-    assert_eq!(eval_string(&page, "cloneCurrent"), "dynamic-clone");
+    // The copy of a script that has run is one that has run.
+    assert_eq!(eval_string(&page, "dynamicRuns"), "1");
+    assert_eq!(eval_string(&page, "typeof cloneCurrent"), "undefined");
 }
 
 #[test]

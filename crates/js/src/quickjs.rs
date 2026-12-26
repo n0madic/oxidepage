@@ -28,6 +28,7 @@ use std::rc::{Rc, Weak};
 
 use rquickjs::class::{JsClass, Readable, Trace, Tracer};
 use rquickjs::context::EvalOptions;
+use rquickjs::context::intrinsic::{Eval, RegExpCompiler};
 use rquickjs::function::{Constructor, Rest, This};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -479,8 +480,8 @@ fn anchor_stack(context: &Context) {
 type RejectionTracker = Rc<dyn Fn(Rejection)>;
 
 struct RealmInner {
-    // Drop order matters: `state`, `helpers` and `kept` hold `Persistent`
-    // references and must drop before `context` and `heap`.
+    // Drop order matters: `state`, `helpers`, `kept` and `broken_modules` hold
+    // `Persistent` references and must drop before `context` and `heap`.
     state: RefCell<Option<Rc<dyn Any>>>,
     helpers: Helpers,
     /// Passed on to the heap when the realm goes.
@@ -494,6 +495,13 @@ struct RealmInner {
     /// Those that are being declared: one that `import` named, or script, and
     /// all that were asked for on its behalf.
     declaring: RefCell<Vec<String>>,
+    /// What is wrong with those that can never be declared: they do not parse,
+    /// or name an import that names nothing.
+    broken_modules: RefCell<HashMap<String, Persistent<Value<'static>>>>,
+    /// The texts of those that import one of these, directly or not. They are
+    /// declared anew each time, because which of the errors in a graph is the
+    /// one to be reported depends on the module it is entered at.
+    unlinked_modules: RefCell<HashMap<String, ModuleText>>,
     rejections: RefCell<Option<RejectionTracker>>,
     context: Context,
     heap: Rc<Heap>,
@@ -520,6 +528,36 @@ impl RealmInner {
         // SAFETY: the context is alive, as `self` owns it, and the caller
         // vouches for the lock.
         unsafe { Ctx::from_raw(self.context.as_raw()) }
+    }
+
+    /// Whether `error` is what is wrong with one of the `broken_modules`.
+    fn is_known_fault<'js>(&self, ctx: &Ctx<'js>, error: &Value<'js>) -> bool {
+        self.broken_modules.borrow().values().any(|known| {
+            let known = known.clone().restore(ctx);
+            known.is_ok_and(|known| known == *error)
+        })
+    }
+
+    /// Whether a module that was not declared because of `error` does not parse.
+    /// It could also be that there was no stack or memory left for it.
+    fn is_syntax_error<'js>(self: &Rc<Self>, ctx: &Ctx<'js>, error: &Value<'js>) -> bool {
+        let scope = QuickScope {
+            ctx: ctx.clone(),
+            inner: Rc::clone(self),
+            caller: None,
+            stands_in: false,
+        };
+        error
+            .as_object()
+            .is_some_and(|error| scope.text_of(error, "name").as_deref() == Some("SyntaxError"))
+    }
+
+    /// Has every later import of the module `name` fail with `error` itself, as
+    /// HTML has it.
+    fn remember_broken<'js>(&self, ctx: &Ctx<'js>, name: &str, error: &Value<'js>) {
+        let error = Persistent::save(ctx, rehome(ctx, error.clone()));
+        let mut broken = self.broken_modules.borrow_mut();
+        broken.entry(name.to_owned()).or_insert(error);
     }
 
     /// Engine value → neutral value, by a reference of `ctx`.
@@ -555,12 +593,17 @@ impl RealmInner {
 /// The file name of the innermost script on the stack. `None` when none is, as
 /// in a promise job that the engine runs itself.
 fn running_script(ctx: &Ctx<'_>) -> Option<String> {
+    scripts_on_stack(ctx).next()
+}
+
+/// The file names of the functions on the stack, innermost first.
+fn scripts_on_stack(ctx: &Ctx<'_>) -> impl Iterator<Item = String> {
     /// How far to look past the engine's own functions, which have no name to
     /// give: script calls them, and they do not call each other for long.
     const MAX_LEVELS: isize = 8;
     (0..MAX_LEVELS)
-        .find_map(|level| ctx.script_or_module_name(level))
-        .and_then(|name| name.to_string().ok())
+        .filter_map(|level| ctx.script_or_module_name(level))
+        .filter_map(|name| name.to_string().ok())
 }
 
 /// A QuickJS realm.
@@ -634,18 +677,22 @@ impl CompiledScript {
     }
 }
 
+fn apply_limits(rt: &Runtime, limits: RealmOptions) {
+    if let Some(limit) = limits.memory_limit {
+        rt.set_memory_limit(limit);
+    }
+    if let Some(size) = limits.max_stack_size {
+        rt.set_max_stack_size(size);
+    }
+    if let Some(threshold) = limits.gc_threshold {
+        rt.set_gc_threshold(threshold);
+    }
+}
+
 impl QuickJsRealm {
     fn new(opts: RealmOptions) -> Result<Self, JsError> {
         let rt = Runtime::new().map_err(|e| JsError::Engine(e.to_string()))?;
-        if let Some(limit) = opts.memory_limit {
-            rt.set_memory_limit(limit);
-        }
-        if let Some(size) = opts.max_stack_size {
-            rt.set_max_stack_size(size);
-        }
-        if let Some(threshold) = opts.gc_threshold {
-            rt.set_gc_threshold(threshold);
-        }
+        apply_limits(&rt, opts);
         let context = Context::full(&rt).map_err(|e| JsError::Engine(e.to_string()))?;
         let (helpers, kept) = context.with(|ctx| run_prelude(&ctx))?;
         let heap = Rc::new(Heap {
@@ -672,6 +719,8 @@ impl QuickJsRealm {
             module_urls: RefCell::new(HashMap::new()),
             whole_modules: RefCell::new(HashSet::new()),
             declaring: RefCell::new(Vec::new()),
+            broken_modules: RefCell::new(HashMap::new()),
+            unlinked_modules: RefCell::new(HashMap::new()),
             rejections: RefCell::new(None),
             context,
             heap: Rc::clone(&heap),
@@ -812,6 +861,8 @@ impl JsRealm for QuickJsRealm {
 
     fn has_module(&self, url: &str) -> bool {
         self.inner.whole_modules.borrow().contains(url)
+            || self.inner.broken_modules.borrow().contains_key(url)
+            || self.inner.unlinked_modules.borrow().contains_key(url)
     }
 
     fn pump_jobs(&self) -> Vec<JsError> {
@@ -1868,6 +1919,10 @@ impl<'js> JsScope for QuickScope<'js> {
         Ok(self.import(promise.into_value()))
     }
 
+    fn scripts_on_stack(&self) -> Vec<String> {
+        scripts_on_stack(&self.ctx).collect()
+    }
+
     fn promise_state(&self, value: &JsValue) -> Option<PromiseState> {
         let JsValue::Object(o) = value else {
             return None;
@@ -1926,7 +1981,16 @@ impl Resolver for SourceResolver {
         let found_at = realm.module_urls.borrow().get(base).cloned();
         source
             .resolve(found_at.as_deref().unwrap_or(base), name)
-            .map_err(|e| Exception::throw_type(ctx, &e))
+            .map_err(|e| {
+                let thrown = Exception::throw_type(ctx, &e);
+                // An `import` statement of it, and not an `import()` call.
+                if realm.declaring.borrow().iter().any(|module| module == base) {
+                    let error = ctx.catch();
+                    realm.remember_broken(ctx, base, &error);
+                    return ctx.throw(error);
+                }
+                thrown
+            })
     }
 }
 
@@ -1941,9 +2005,18 @@ impl Loader for SourceLoader {
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
         let (realm, source) = importing(&self.0, ctx)?;
-        let ModuleText { source, url } = source
-            .load(name)
-            .map_err(|e| Exception::throw_type(ctx, &e))?;
+        let broken = realm.broken_modules.borrow().get(name).cloned();
+        if let Some(error) = broken {
+            return Err(ctx.throw(error.restore(ctx)?));
+        }
+        let known = realm.unlinked_modules.borrow().get(name).cloned();
+        let text = match known {
+            Some(text) => text,
+            None => source
+                .load(name)
+                .map_err(|e| Exception::throw_type(ctx, &e))?,
+        };
+        let ModuleText { source, url } = text.clone();
         // Before the module is declared, which loads what it imports.
         let urls = &realm.module_urls;
         urls.borrow_mut().insert(name.to_owned(), url.clone());
@@ -1960,12 +2033,84 @@ impl Loader for SourceLoader {
                 realm.whole_modules.borrow_mut().extend(declared);
             }
         }
-        let module = module?;
+        let module = module.map_err(|e| {
+            let error = ctx.catch();
+            if realm.is_known_fault(ctx, &error) {
+                let mut unlinked = realm.unlinked_modules.borrow_mut();
+                unlinked.entry(name.to_owned()).or_insert(text);
+            } else if realm.is_syntax_error(ctx, &error) {
+                realm.remember_broken(ctx, name, &error);
+            }
+            if e.is_exception() {
+                ctx.throw(error)
+            } else {
+                e
+            }
+        })?;
         if let Ok(meta) = module.meta() {
             let _ = meta.set("url", url);
         }
         Ok(module)
     }
+}
+
+/// What the module `source` names in its `import` and `export … from`
+/// statements, in that order and as it is written there. Nothing if `source`
+/// does not parse or goes over `limits`; and an `import()` is no statement.
+///
+/// It is compiled for that, in a runtime of its own, and nothing of it runs. So
+/// this can be called on any thread, by one that wants to have the imports ready
+/// before a realm asks for them.
+#[must_use]
+pub fn module_imports(source: &str, limits: RealmOptions) -> Vec<String> {
+    /// Notes what is asked for, and answers with a module that has nothing.
+    #[derive(Clone, Default)]
+    struct Noted(Rc<RefCell<Vec<String>>>);
+
+    impl Resolver for Noted {
+        fn resolve<'js>(
+            &mut self,
+            _ctx: &Ctx<'js>,
+            _base: &str,
+            name: &str,
+            _attributes: Option<ImportAttributes<'js>>,
+        ) -> rquickjs::Result<String> {
+            self.0.borrow_mut().push(name.to_owned());
+            Ok(name.to_owned())
+        }
+    }
+
+    impl Loader for Noted {
+        fn load<'js>(
+            &mut self,
+            ctx: &Ctx<'js>,
+            name: &str,
+            _attributes: Option<ImportAttributes<'js>>,
+        ) -> rquickjs::Result<Module<'js, Declared>> {
+            Module::declare(ctx.clone(), name, "")
+        }
+    }
+
+    let Ok(rt) = Runtime::new() else {
+        return Vec::new();
+    };
+    apply_limits(&rt, limits);
+    let noted = Noted::default();
+    rt.set_loader(noted.clone(), noted.clone());
+    // The compiler comes with `eval`, all but the part that reads the literals
+    // of regular expressions: without it a source that has one does not parse.
+    let context = Context::builder()
+        .with::<(Eval, RegExpCompiler)>()
+        .build(&rt);
+    let Ok(context) = context else {
+        return Vec::new();
+    };
+    context.with(|ctx| {
+        if Module::declare(ctx.clone(), "module", source).is_err() {
+            ctx.catch();
+        }
+    });
+    noted.0.take()
 }
 
 /// Splits a caught exception value into `(name, message, stack)`.

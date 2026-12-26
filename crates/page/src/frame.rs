@@ -22,6 +22,7 @@
 //! `<iframe>` with no `src` still owns a real `about:blank` document.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -29,8 +30,6 @@ use oxidepage_base::id::FIRST_GENERATION;
 use oxidepage_base::{FrameId, NodeId};
 use oxidepage_bindings::FrameShared;
 use oxidepage_dom::DomTree;
-
-use crate::Deferred;
 
 /// Deepest nesting of browsing contexts.
 ///
@@ -63,7 +62,7 @@ pub(crate) struct Frame {
     load_pending: Cell<bool>,
     /// The scripts to run before `DOMContentLoaded`, which is still owed too
     /// while this is `Some`.
-    deferred: RefCell<Option<Vec<Deferred>>>,
+    deferred: RefCell<Option<VecDeque<NodeId>>>,
 }
 
 impl Frame {
@@ -77,19 +76,28 @@ impl Frame {
     }
 
     /// Hands over the deferred scripts of the document that has just parsed.
-    pub(crate) fn set_deferred(&self, scripts: Vec<Deferred>) {
+    pub(crate) fn set_deferred(&self, scripts: VecDeque<NodeId>) {
         self.deferred.replace(Some(scripts));
+    }
+
+    /// The deferred script whose turn it is.
+    pub(crate) fn next_deferred(&self) -> Option<NodeId> {
+        self.deferred.borrow().as_ref()?.front().copied()
+    }
+
+    /// Takes `script` out of the queue: its turn has come.
+    pub(crate) fn forget_deferred(&self, script: NodeId) {
+        if let Some(scripts) = &mut *self.deferred.borrow_mut() {
+            scripts.retain(|&node| node != script);
+        }
     }
 
     /// Whether there are deferred scripts still to run.
     pub(crate) fn has_deferred(&self) -> bool {
-        self.deferred
-            .borrow()
-            .as_ref()
-            .is_some_and(|scripts| !scripts.is_empty())
+        self.next_deferred().is_some()
     }
 
-    pub(crate) fn take_deferred(&self) -> Option<Vec<Deferred>> {
+    pub(crate) fn take_deferred(&self) -> Option<VecDeque<NodeId>> {
         self.deferred.take()
     }
 
