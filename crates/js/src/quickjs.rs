@@ -1102,12 +1102,19 @@ impl<'js> QuickScope<'js> {
     /// Within reach of the interrupt all the same, because script may run. The
     /// engine can fail on the way, for one at a module's export that has no value
     /// yet, and it calls `Error.prepareStackTrace` with the error that it makes.
+    ///
+    /// The stack is the one that the engine recorded, or none: who may know of
+    /// the error goes by it. A property of that name is what script says, and
+    /// script can say it of every error there is. Reading the engine's calls no
+    /// script, so the interrupt need not reach it.
     fn describe(&self, thrown: Value<'js>) -> JsError {
         if let Some(error) = thrown.as_object().filter(|_| thrown.is_error()) {
+            let helpers = &self.inner.helpers;
             let stack = self
-                .own_helper(&self.inner.helpers.stack_of, (error.clone(),))
-                .and_then(|stack| stack.as_string().map(string_to_lossy))
-                .or_else(|| self.text_of(error, "stack"));
+                .inner
+                .heap
+                .without_interrupt(|| self.own_helper(&helpers.stack_of, (error.clone(),)))
+                .and_then(|stack| stack.as_string().map(string_to_lossy));
             return JsError::Exception {
                 name: self.text_of(error, "name").filter(|name| !name.is_empty()),
                 message: self
@@ -1323,6 +1330,11 @@ impl<'js> JsScope for QuickScope<'js> {
         // accessors of the engine's.
         let heap = &self.inner.heap;
         let hook = heap.without_interrupt(|| self.own_helper(&helpers.mute_traces, ()));
+        // Deep in a recursion there may be no stack left to call that, and yet
+        // enough for the engine to find fault with the script.
+        let Some(hook) = hook else {
+            return Err(JsError::Engine("no room left to run a script".into()));
+        };
         let result = self.eval_script(source, filename);
         // Taken before anything else runs, or it would be raised there.
         let result = result.map_err(|error| {
@@ -1332,7 +1344,7 @@ impl<'js> JsScope for QuickScope<'js> {
                 JsError::Engine(error.to_string())
             }
         });
-        if let Some(hook) = hook.filter(|hook| !hook.is_undefined()) {
+        if !hook.is_undefined() {
             heap.without_interrupt(|| self.own_helper(&helpers.unmute_traces, (hook,)));
         }
         result.map(|value| self.import(value))

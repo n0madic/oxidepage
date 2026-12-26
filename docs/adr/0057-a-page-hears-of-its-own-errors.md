@@ -77,6 +77,12 @@ of it. This is HTML's "muted errors".
   The time limit of a script holds meanwhile all the same. The engine can fail on
   the way itself, and calls `Error.prepareStackTrace` with what it fails with. If
   the time runs out over a rejection, the embedder is told of both.
+- Where a rejection's error was thrown is what the engine recorded when the error
+  was made. A `stack` property does not count, because the page can give one to
+  every error. An error without a record, such as that of `Promise.any()`, is from
+  an unknown place.
+- A muted script does not run at all if the hook cannot be taken away first, as
+  deep in a recursion.
 
 ### D4 — What a page may lay itself out by
 
@@ -105,9 +111,12 @@ script and in layout. It used to be 0×0. Nothing can draw on it yet.
 
 ## Known limits
 
-- **A page that replaces built-ins can see more of a muted script's functions
-  when it calls them later.** `Error.prepareStackTrace` is one way. It can also
-  call them in a `try` and see everything, in any browser.
+- **A page that replaces built-ins can see what a muted script throws after its
+  first run**, in a function that the page calls or in a timer or listener of the
+  script's own. `Error.prepareStackTrace` and accessors on `Error.prototype` are
+  shown the error, and a `stack` put there makes an exception pass for the page's.
+  In any browser the page can call such a function in a `try`, or replace
+  `setTimeout` before the script runs, and see everything.
 - **A rejection with something other than an `Error` after an `await`** is told to
   the embedder only while the page has a muted script.
 - **An address stays muted** for its runtime. If the page loads it again with

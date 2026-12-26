@@ -190,7 +190,7 @@ pub trait JsScope {
     /// nobody but the caller: `Error.prepareStackTrace`, which the engine calls
     /// with every error it makes, is out of its sight meanwhile, and neither a
     /// getter nor a proxy is asked to describe the error. The error has no
-    /// `value`.
+    /// `value`. If the hook cannot be taken away, the script does not run.
     fn eval_muted(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
 
     /// Describes what script has thrown without showing it to anything that
@@ -199,7 +199,9 @@ pub trait JsScope {
     ///
     /// Script can still run, and the interrupt end it: the engine may fail on
     /// the way, and calls `Error.prepareStackTrace` with the error it makes of
-    /// that. What was thrown is described as far as it could be read.
+    /// that. What was thrown is described as far as it could be read. Its stack
+    /// is the engine's own record, never a `stack` property, and empty when there
+    /// is none.
     fn describe_unseen(&self, thrown: &JsValue) -> JsError;
 
     /// Does what [`JsScope::eval`] of the source `script` was compiled from

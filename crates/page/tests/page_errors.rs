@@ -150,6 +150,9 @@ fn answer(mut sock: TcpStream) {
              async function awaitsInside(name) { await 0; inside[name](); }"
         }
         "rejects.js" => "Promise.reject(new RangeError('secret'));",
+        // The engine does not say where it made what this rejects with.
+        "any.js" => "Promise.any([Promise.reject(new RangeError('secret'))]);",
+        "async.js" => "(async () => { throw new RangeError('secret'); })();",
         "module.js" => "throw new RangeError('visible');",
         "fine.js" => "seen.push('ran');",
         // A name that nobody can read, for the engine throws where it is.
@@ -509,6 +512,21 @@ fn no_hook_of_the_pages_sees_another_origins_script_fail() {
             !told.contains("secret") && !told.contains("hook"),
             "{script}: {told}"
         );
+        assert_eq!(page.drain_errors().len(), 1, "{script}");
+    }
+}
+
+/// Nor can the page say that such a script's errors are of its own.
+#[test]
+fn a_page_cannot_claim_another_origins_errors() {
+    let server = serve();
+    for script in ["any.js", "async.js", "rejects.js"] {
+        let page = server.load(&format!(
+            "<script>Object.defineProperty(Error.prototype, 'stack', {{
+                 value: `at mine (${{location.href}}:1:1)` }});</script>
+             <script src=OTHER/{script}></script>"
+        ));
+        assert_eq!(seen(&page), "", "{script}");
         assert_eq!(page.drain_errors().len(), 1, "{script}");
     }
 }
@@ -892,6 +910,28 @@ fn reading_an_error_is_within_the_time_limit() {
         assert!(errors.contains(&told), "{script}: {errors:?}");
         assert!(!seen(&page).contains("unreadable"), "{script}");
     }
+}
+
+/// Several are read in one task. When one of them takes all of its time, none of
+/// the page's code is called for the others.
+#[test]
+fn an_error_is_not_read_by_script_once_the_time_is_up() {
+    let page = load_at(
+        "https://a.test/index.html",
+        "<script>Object.defineProperty(Error.prototype, 'name', { get() {
+             if (this.message === 'first') for (;;) {}
+             seen.push(`read ${this.message}`);
+         } });
+         for (const message of ['first', 'second']) Promise.reject(new Error(message));</script>",
+        PageOptions {
+            script_budget: Some(Duration::from_millis(100)),
+            ..PageOptions::default()
+        },
+    );
+    assert_eq!(seen(&page), "");
+    let errors = messages(&page);
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert_eq!(errors[1..], ["first", "second"]);
 }
 
 /// Every rejection makes another, and still the page can be asked something.

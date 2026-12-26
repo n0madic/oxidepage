@@ -363,7 +363,9 @@ fn notify_rejection(cx: &BindCx<'_>, rejection: Rejection) {
         None => hides(cx, error.stack()),
     };
     let visible = !muted && !rejection.stands_in;
-    if visible {
+    // Reading it the way script does calls script, and none runs once the time
+    // is up.
+    if visible && hooks.script_overran().is_none() {
         error = cx.thrown(&rejection.reason).unwrap_or(error);
     }
     // A getter of the page's can take all the time there is. Nobody else would

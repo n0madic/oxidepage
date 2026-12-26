@@ -496,6 +496,87 @@ fn what_runs_while_an_error_is_described_can_be_interrupted() {
     });
 }
 
+/// Who may know of an error goes by where the engine saw it made. Script can
+/// give all errors another `stack`, which must not stand in for that when there
+/// is none, or when time is up.
+#[test]
+fn the_place_of_an_error_is_never_what_script_says_it_is() {
+    let realm = realm();
+    let stopped = Rc::new(Cell::new(false));
+    let stop = Rc::clone(&stopped);
+    realm.set_interrupt(Some(Box::new(move || stop.get())));
+    realm.with_scope(|s| {
+        s.eval(
+            "Object.defineProperty(Error.prototype, 'stack', { value: 'at f (forged.js:1:1)' });
+             Promise.any([]).catch((error) => { globalThis.unplaced = error; });
+             globalThis.placed = new Error('kept');",
+            "page.js",
+        )
+        .unwrap();
+        s.pump_jobs();
+        let unplaced = s.eval("unplaced", "page.js").unwrap();
+        assert_eq!(s.describe_unseen(&unplaced).stack(), []);
+
+        let placed = s.eval("placed", "page.js").unwrap();
+        // The engine asks whether to stop at every 10000th call. A description
+        // takes the same few calls each time, so a round of them asks at one step
+        // of the way, and the calls before it have the next round ask at another.
+        for round in 0..16 {
+            for _ in 0..round {
+                s.eval("0", "page.js").unwrap();
+            }
+            stopped.set(true);
+            for _ in 0..5_000 {
+                let told = s.describe_unseen(&placed);
+                assert_eq!(told.stack().len(), 1);
+                assert_eq!(told.stack()[0].url, "page.js");
+            }
+            stopped.set(false);
+        }
+    });
+}
+
+/// With next to no stack left the page's hook cannot be taken away. Then the
+/// script does not run, or the hook would be shown what it fails with.
+#[test]
+fn a_muted_script_does_not_run_in_sight_of_a_hook() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        let runs = Rc::new(Cell::new(0));
+        let count = Rc::clone(&runs);
+        let run = s
+            .new_function(
+                "run",
+                0,
+                Rc::new(move |scope, _| {
+                    count.set(count.get() + 1);
+                    let _ = scope.eval_muted("'secret", "other.js");
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        s.set(&s.global(), "run", &JsValue::Object(run)).unwrap();
+        let seen = s
+            .eval(
+                "globalThis.seen = [];
+                 Error.prepareStackTrace = (error, frames) => {
+                     if (error instanceof SyntaxError) seen.push(error.message);
+                     return '';
+                 };
+                 const down = (pad) => { try { down(pad); } catch {} try { run(); } catch {} };
+                 down();
+                 seen.join()",
+                "page.js",
+            )
+            .unwrap();
+        assert!(runs.get() > 100, "{}", runs.get());
+        assert!(
+            matches!(&seen, JsValue::String(seen) if seen.is_empty()),
+            "{seen:?}"
+        );
+    });
+}
+
 #[test]
 fn an_object_is_recognized_without_a_scope() {
     let realm = realm();
