@@ -1835,9 +1835,6 @@ pub struct Page {
     viewport: Cell<Viewport>,
     /// Cached display list + paint stamp (Phase 6, ADR-0007 D6).
     render: render::RenderState,
-    /// Page start, used as the `requestAnimationFrame` timestamp origin.
-    /// A `Cell` for the same reason as [`Page::load_fired`].
-    start_time: Cell<Instant>,
     /// Earliest time the next rendering opportunity may run (16 ms cadence).
     next_render_at: Cell<Instant>,
     /// Per-task wall-clock budget enforced through the realm's interrupt.
@@ -2199,7 +2196,6 @@ impl Page {
             frame_events: RefCell::new(VecDeque::new()),
             viewport: Cell::new(viewport),
             render: render::RenderState::default(),
-            start_time: Cell::new(Instant::now()),
             next_render_at: Cell::new(Instant::now()),
             script_budget,
             layout_budget: Cell::new(layout_budget.unwrap_or(DEFAULT_LAYOUT_BUDGET)),
@@ -3735,8 +3731,6 @@ impl Page {
         // driver's node cache must go stale at a commit, not linger, and
         // `DOM.documentUpdated` is what tells it so.
         self.node_handles.borrow_mut().clear();
-        // The rAF timestamp origin restarts at navigation.
-        self.start_time.set(Instant::now());
         self.next_render_at.set(Instant::now());
 
         // Replace the document tree and rebuild the style/layout engines so the
@@ -3767,6 +3761,9 @@ impl Page {
         // Reset per-document timing and stamp the navigation start. v1 collapses
         // the network phases (no distinct DNS/connect/request for the injected
         // HTML); real per-phase URL-navigation timing is a refinement.
+        if window.is_some() {
+            self.shared.start_window_clock();
+        }
         self.shared.mark_timing(TimingMilestone::NavigationStart);
         match window {
             Some((realm, isolated)) => self.open_window(realm, &isolated),
@@ -6136,6 +6133,9 @@ impl Page {
                 // Still wanted by the store, but no longer by this document.
                 image.frame = None;
             }
+        }
+        if kind != FrameDocument::Reopened {
+            frame.shared().start_window_clock();
         }
         frame.shared().mark_timing(TimingMilestone::NavigationStart);
         self.shared.global.unregister_frame(previous);

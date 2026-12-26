@@ -57,7 +57,8 @@ globals.
 `DocumentTiming` struct (epoch ms; `0` = not reached) is filled by the page's
 lifecycle via `PageState::mark_timing(TimingMilestone)`, computing timestamps
 from `time_origin_epoch_ms + start.elapsed()` (monotonic, never a fresh
-`SystemTime` per call). `domInteractive` is stamped when the parser stops,
+`SystemTime` per call; **amended by ADR-0053 D6**: the pair moves with every new
+window, along the same monotonic clock). `domInteractive` is stamped when the parser stops,
 before deferred scripts run (their runtime counts toward
 `domContentLoadedEventStart`, not parsing). v1 collapses
 `navigationStart`…`responseStart` into one stamp (synchronous HTML injection has

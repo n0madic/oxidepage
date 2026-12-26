@@ -1886,10 +1886,12 @@ pub struct FrameShared {
     pub fonts_loading: Cell<bool>,
     /// Document navigation/timing milestones behind `performance.timing`.
     pub(crate) timing: RefCell<DocumentTiming>,
-    /// Time origin for `Event.timeStamp` (and later `performance.now`).
-    pub(crate) start: std::time::Instant,
-    /// Wall-clock timestamp paired with `start`, in Unix milliseconds.
-    pub(crate) time_origin_epoch_ms: f64,
+    /// The time origin of the window: what `performance.now()`,
+    /// `Event.timeStamp` and the timestamp of an animation frame count from.
+    /// Moved by [`Self::start_window_clock`] and nothing else.
+    start: Cell<std::time::Instant>,
+    /// The same moment in Unix milliseconds: `performance.timeOrigin`.
+    time_origin_epoch_ms: Cell<f64>,
     /// Whether the whole document counts as the visible region for an
     /// `IntersectionObserver` with the implicit (viewport) root, instead of
     /// just the viewport rectangle.
@@ -2195,8 +2197,8 @@ impl FrameShared {
             current_script: Cell::new(None),
             fonts_loading: Cell::new(false),
             timing: RefCell::new(DocumentTiming::default()),
-            start,
-            time_origin_epoch_ms,
+            start: Cell::new(start),
+            time_origin_epoch_ms: Cell::new(time_origin_epoch_ms),
             whole_document_visible: Cell::new(false),
             worlds: RefCell::new(Vec::new()),
             resource_timings: RefCell::new(VecDeque::new()),
@@ -2335,7 +2337,31 @@ impl FrameShared {
     /// A monotonic Unix-epoch timestamp in milliseconds; see
     /// [`WorldState::epoch_now_ms`].
     pub fn epoch_now_ms(&self) -> f64 {
-        self.time_origin_epoch_ms + self.start.elapsed().as_secs_f64() * 1000.0
+        self.time_origin_epoch_ms.get() + self.window_time_at(std::time::Instant::now())
+    }
+
+    /// `performance.timeOrigin`, in Unix milliseconds.
+    pub(crate) fn time_origin_epoch_ms(&self) -> f64 {
+        self.time_origin_epoch_ms.get()
+    }
+
+    /// What `performance.now()` answered, or would have, at `at`.
+    #[must_use]
+    pub fn window_time_at(&self, at: std::time::Instant) -> f64 {
+        at.saturating_duration_since(self.start.get()).as_secs_f64() * 1000.0
+    }
+
+    /// Starts the clock of a new window, at the start of its navigation. For
+    /// a document that gets a window of its own only: in one that stays
+    /// (`document.open()`) `performance.now()` would go back.
+    ///
+    /// The wall clock is not read again. [`Self::epoch_now_ms`] goes on without
+    /// a step, so what the embedder is told stays in order across navigations.
+    pub fn start_window_clock(&self) {
+        let now = std::time::Instant::now();
+        self.time_origin_epoch_ms
+            .set(self.time_origin_epoch_ms.get() + self.window_time_at(now));
+        self.start.set(now);
     }
 
     /// Records a lifecycle milestone: the timing entry `PerformanceTiming`
@@ -2361,7 +2387,9 @@ impl FrameShared {
                 // network phases (no distinct DNS/connect/request for injected
                 // HTML) into one timestamp.
                 *t = DocumentTiming::default();
-                t.navigation_start = now;
+                // The two are one moment, and stay it when `document.open()`
+                // puts another document into the window.
+                t.navigation_start = self.time_origin_epoch_ms.get();
                 t.fetch_start = now;
                 t.domain_lookup_start = now;
                 t.domain_lookup_end = now;
@@ -2708,7 +2736,7 @@ impl FrameShared {
     /// lines and loop-emitted events on timescales that cannot be merged.
     #[must_use]
     pub fn time_origin(&self) -> (std::time::Instant, f64) {
-        (self.start, self.time_origin_epoch_ms)
+        (self.start.get(), self.time_origin_epoch_ms.get())
     }
 
     /// Marks entry/exit of the parser-inserted classic script task.

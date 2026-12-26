@@ -3208,9 +3208,9 @@ impl BindCx<'_> {
         Ok(())
     }
 
-    /// Milliseconds since the page's time origin.
+    /// Milliseconds since the window's time origin.
     pub fn now_ms(&self) -> f64 {
-        self.state.frame.start.elapsed().as_secs_f64() * 1000.0
+        self.state.frame.window_time_at(std::time::Instant::now())
     }
 
     /// Creates a slab-backed host object with the given interface prototype.

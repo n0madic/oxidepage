@@ -1198,7 +1198,7 @@ fn resource_timings(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow
         _ => 0,
     };
     let origin = cx.state.frame.origin();
-    let time_origin = cx.state.frame.time_origin_epoch_ms;
+    let time_origin = cx.state.frame.time_origin_epoch_ms();
     let mut out = Vec::new();
     for (seq, entry) in cx.state.frame.resource_timings_after(after) {
         // An opaque origin ("null") is same-origin with nothing, itself
@@ -1218,7 +1218,9 @@ fn resource_timings(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow
                 "initiatorType",
                 JsValue::String(entry.initiator_type().to_owned()),
             ),
-            ("startTime", num(rel(entry.start))),
+            // As it is: a negative one is how the timeline knows an entry of
+            // the document before.
+            ("startTime", num(entry.start - time_origin)),
             ("responseEnd", num(rel(entry.end))),
             (
                 "responseStart",
@@ -2277,10 +2279,11 @@ fn install_animation_frames(
     Ok(())
 }
 
-/// Invokes one animation-frame `callback` with the current `timestamp`
-/// (milliseconds), then runs a microtask checkpoint (as after a task).
-pub fn fire_raf_callback(cx: &BindCx<'_>, callback: &JsValue, timestamp: f64) {
+/// Invokes one animation-frame `callback` with `frame_time` on the clock of its
+/// window, then runs a microtask checkpoint (as after a task).
+pub fn fire_raf_callback(cx: &BindCx<'_>, callback: &JsValue, frame_time: std::time::Instant) {
     if cx.scope.is_function(callback) {
+        let timestamp = cx.state.frame.window_time_at(frame_time);
         let result = cx
             .scope
             .call(callback, &JsValue::Undefined, &[JsValue::Number(timestamp)]);

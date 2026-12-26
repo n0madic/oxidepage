@@ -16,6 +16,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+use std::time::Instant;
 
 use oxidepage_base::Rect;
 use oxidepage_export_pdf::PdfOptions;
@@ -415,13 +416,15 @@ impl Page {
     }
 
     /// The HTML "update the rendering" step (ADR-0007 D8): fire pending
-    /// animation-frame callbacks with the elapsed-time timestamp, run a
+    /// animation-frame callbacks with the time of the frame, run a
     /// microtask checkpoint, flush layout, and refresh the cached display list
     /// when a consumer wants output.
     pub(crate) fn update_the_rendering(&self) {
         let callbacks = self.hooks.take_raf_callbacks();
         if !callbacks.is_empty() {
-            let timestamp = self.start_time.get().elapsed().as_secs_f64() * 1000.0;
+            // One moment for them all, which every window reads off its own
+            // clock: that of `performance.now()`.
+            let frame_time = Instant::now();
             // Grouped by world so each is entered once, main world first.
             // A callback is a `JsValue` of the world that registered it and can
             // be invoked nowhere else (ADR-0033 D5).
@@ -434,7 +437,7 @@ impl Page {
                         if *w != world.id || self.hooks.take_raf_cancelled(*id) {
                             continue;
                         }
-                        oxidepage_bindings::fire_raf_callback(cx, callback, timestamp);
+                        oxidepage_bindings::fire_raf_callback(cx, callback, frame_time);
                     }
                 });
             }

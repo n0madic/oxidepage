@@ -113,6 +113,25 @@ or traversal stays: it names a place to go, not a window.
 `window.name` is emptied when the page goes to another origin, as HTML has it for
 a page without an opener.
 
+### D6 — The clock of a window starts with it
+
+*Added 2026-12-26.* The time origin was that of the browsing context, and nothing
+moved it at a navigation. `performance.now()` and `Event.timeStamp` counted from
+the opening of the tab, while `performance.timing` and the timestamps of
+animation frames started over. So `t - start` in an animation frame was negative
+by the age of the tab, and `performance.timeOrigin`, the same to a fraction of a
+millisecond on every site, told them that they were in one tab.
+
+`FrameShared::start_window_clock` now moves the origin wherever a document gets a
+window, for a frame as for the page, and `navigationStart` *is* the origin.
+`document.open()` keeps both: `performance.now()` must not go back in a window
+that stays. A frame of animation is one moment, which each window reads off its
+own clock, that of `performance.now()`.
+
+The embedder's timestamps go on without a step. The new origin is the old one plus
+the time that has passed on the monotonic clock, and the wall clock is not read
+again (ADR-0011 D4).
+
 ## Consequences
 
 - Script of one document cannot reach the next one. The storage handles of a

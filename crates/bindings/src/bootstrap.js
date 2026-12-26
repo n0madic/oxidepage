@@ -1173,7 +1173,7 @@
             // check) every phase but fetchStart/responseEnd is 0, and so are
             // the sizes, as Resource Timing requires.
             const resourceEntry = (r) => {
-                const fetchStart = r.startTime;
+                const fetchStart = r.startTime > 0 ? r.startTime : 0;
                 const d = r.detailed;
                 const phase = d ? fetchStart : 0;
                 const secure = d && /^https:/i.test(r.name) ? fetchStart : 0;
@@ -1201,8 +1201,6 @@
             // entries of each type the timeline had no room for.
             let observers = [];
             let dropped = { mark: 0, measure: 0, resource: 0 };
-            const navigationStart =
-                isWindow ? performance.timing.navigationStart : performance.timeOrigin;
             // Hands a new entry to every observer of its type. Delivery is a
             // task of its own, never part of the call that made the entry.
             const publish = (entry) => {
@@ -1223,11 +1221,10 @@
             const pullResources = () => {
                 if (typeof nativeResourceTimings !== "function") return;
                 const fresh = nativeResourceTimings(resourceCursor);
-                const navRel = navigationStart - performance.timeOrigin - 1;
                 for (let i = 0; i < fresh.length; i++) {
                     const r = fresh[i];
                     resourceCursor = r.seq;
-                    if (r.startTime < navRel) continue;
+                    if (isWindow && r.startTime < -1) continue;
                     const entry = resourceEntry(r);
                     publish(entry);
                     if (resources.length >= resourceLimit) dropped.resource++;
@@ -1262,7 +1259,7 @@
                             "Failed to execute 'measure' on 'Performance': The mark '"
                             + name + "' does not have a non-zero value.", "SyntaxError");
                     }
-                    return v - performance.timeOrigin;
+                    return v - performance.timing.navigationStart;
                 }
                 const m = mapGet.call(marksByName, name);
                 if (m !== undefined) return m.startTime;

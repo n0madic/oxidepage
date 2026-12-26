@@ -394,6 +394,9 @@ v1 limits.
   no script, listener or patched built-in of one site reaches the next.
   Nor does what such a script had queued: a `javascript:` URL, a message, an
   unfinished `document.write()`.
+  The window's clock starts with it: `performance.now()`, `performance.timeOrigin`,
+  `Event.timeStamp` and the timestamps of animation frames count from the
+  navigation, not from the opening of the page.
   `document.open()` and navigations inside a document keep the window. Unlike in
   a browser, the initial `about:blank` never lends its window to the first
   document of the same origin.

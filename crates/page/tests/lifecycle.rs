@@ -231,6 +231,105 @@ fn performance_timing_milestones_are_monotonic_and_reset_on_navigation() {
     assert_eq!(page.eval_to_string(monotonic).unwrap(), "true");
 }
 
+/// How far a window's clock is from the start of its navigation, in
+/// milliseconds: the two are one moment, but for the rounding of the latter.
+const CLOCK_IS_THE_NAVIGATIONS: &str = "(() => {\
+        const { navigationStart } = performance.timing;\
+        return Math.abs(navigationStart - performance.timeOrigin) <= 1\
+            && Math.abs(performance.now() - (Date.now() - performance.timeOrigin)) < 50;\
+    })()";
+
+/// The age of the page before the navigations below, in milliseconds. A clock
+/// that counts from the page and not from the window is off by that much.
+const AGE: u64 = 300;
+
+#[test]
+fn the_clock_of_a_window_starts_with_its_navigation() {
+    let page = page("<!DOCTYPE html><p>one");
+    assert_eq!(
+        page.eval_to_string(CLOCK_IS_THE_NAVIGATIONS).unwrap(),
+        "true"
+    );
+    let first = page.eval_to_string("performance.timeOrigin").unwrap();
+
+    std::thread::sleep(Duration::from_millis(AGE));
+    page.load_html("<!DOCTYPE html><p>two").unwrap();
+    assert_eq!(
+        page.eval_to_string(CLOCK_IS_THE_NAVIGATIONS).unwrap(),
+        "true"
+    );
+    // The next site cannot tell that it is in the tab the last one was in.
+    assert_eq!(
+        page.eval_to_string(&format!("performance.timeOrigin - {first} >= {AGE}"))
+            .unwrap(),
+        "true"
+    );
+    // The name of the navigation's start means exactly the origin.
+    assert_eq!(
+        page.eval_to_string("performance.measure('m', 'navigationStart').startTime")
+            .unwrap(),
+        "0"
+    );
+}
+
+#[test]
+fn an_animation_frame_is_told_the_time_of_its_own_window() {
+    let page = page("<!DOCTYPE html><p>one");
+    std::thread::sleep(Duration::from_millis(AGE));
+    // The frame is younger than the page by its own delay.
+    page.load_html(&format!(
+        "<!DOCTYPE html><script>
+            window.off = {{}};
+            const watch = (name, w) => {{
+                const asked = w.performance.now();
+                w.requestAnimationFrame((t) => {{
+                    off[name] = t >= asked && t <= w.performance.now();
+                }});
+            }};
+            watch('page', window);
+            setTimeout(() => {{
+                const frame = document.createElement('iframe');
+                frame.srcdoc = '<p>in';
+                frame.onload = () => watch('frame', frame.contentWindow);
+                document.body.append(frame);
+            }}, {AGE});
+        </script><body>"
+    ))
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string("JSON.stringify(off)").unwrap(),
+        r#"{"page":true,"frame":true}"#
+    );
+}
+
+/// `document.open()` keeps the window, so its clock must not go back.
+#[test]
+fn a_reopened_document_keeps_the_clock_of_its_window() {
+    let page = page("<!DOCTYPE html><p>one");
+    page.eval_to_string("performance.mark('before')").unwrap();
+    std::thread::sleep(Duration::from_millis(AGE));
+    page.eval_to_string(
+        "window.origin0 = performance.timeOrigin; window.now0 = performance.now();\
+         document.open(); document.write('<p>two'); document.close();",
+    )
+    .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert_eq!(
+        page.eval_to_string(&format!(
+            "document.body.textContent === 'two'\
+             && performance.timeOrigin === origin0\
+             && performance.now() >= now0 && now0 >= {AGE}"
+        ))
+        .unwrap(),
+        "true"
+    );
+    assert_eq!(
+        page.eval_to_string(CLOCK_IS_THE_NAVIGATIONS).unwrap(),
+        "true"
+    );
+}
+
 #[test]
 fn a_body_onload_attribute_runs_at_the_window_load_event() {
     // WPT's check-layout suites hang without this: `check-layout-th.js` declares

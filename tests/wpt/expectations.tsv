@@ -5772,9 +5772,6 @@ user-timing/measure_exceptions_navigation_timing.html	window.performance.measure
 user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "loadEventEnd", "responseEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
 user-timing/measure_exceptions_navigation_timing.html	window.performance.measure("measure", "navigationStart", "loadEventEnd"), where "loadEventEnd" is a navigation timing attribute with a value of 0, throws a InvalidAccessError exception.	FAIL
 user-timing/measure_navigation_timing.html	__harness__	OK
-user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_mark_end")[0].startTime is correct	FAIL
-user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_nav_end")[0].startTime is correct	FAIL
-user-timing/measure_navigation_timing.html	window.performance.getEntriesByName("measure_nav_start_no_end")[0].startTime is correct	FAIL
 user-timing/measure_syntax_err.any.js	__harness__	OK
 user-timing/measure_syntax_err.any.worker.html	__harness__	OK
 user-timing/measures.html	__harness__	OK
