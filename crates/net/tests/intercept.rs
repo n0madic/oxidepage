@@ -1378,7 +1378,8 @@ fn an_auth_retry_does_not_repeat_the_redirect() {
         .service
         .intercept()
         .send(InterceptCommand::release(id));
-    harness.pump(|h| h.story().iter().any(|line| line.ends_with(" auth")));
+    // The line of the challenge, and not that of the redirect, which ends alike.
+    harness.pump(|h| h.story().iter().any(|line| line == "auth auth"));
     harness.service.intercept().send(InterceptCommand::Auth {
         id,
         response: AuthResponse::Provide {
