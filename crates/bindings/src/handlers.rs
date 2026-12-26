@@ -246,7 +246,7 @@ fn install_from_attribute(
     // Compile before taking any borrow: this re-enters JS.
     let compiled = source
         .as_deref()
-        .and_then(|src| compile(cx, element, event_type, src));
+        .and_then(|src| compile(cx, key, element, event_type, src));
     cx.before_listening(key, event_type);
     // A removed attribute clears the handler — and so does one whose source does
     // not compile: the spec reports the syntax error and leaves the handler null
@@ -302,7 +302,20 @@ fn attribute_source(cx: &BindCx<'_>, element: NodeId, event_type: &str) -> Optio
 ///
 /// `this` is bound by the dispatcher, not here: it is the handler's target, so a
 /// body handler that reflects onto the window sees the window, as the spec says.
-fn compile(cx: &BindCx<'_>, element: NodeId, event_type: &str, source: &str) -> Option<JsValue> {
+///
+/// The window's `onerror` has names for the five things it is called with, the
+/// first of which is a message, `event` though it is called.
+fn compile(
+    cx: &BindCx<'_>,
+    key: EventTargetKey,
+    element: NodeId,
+    event_type: &str,
+    source: &str,
+) -> Option<JsValue> {
+    let parameters = match key {
+        EventTargetKey::Window(_) if event_type == "error" => "event, source, lineno, colno, error",
+        _ => "event",
+    };
     let element_js = cx.node_to_js(element).ok()?;
     // The realm's **own** document, not `dom.document()`: the scope chain the
     // spec gives a handler is element → *its* document → global, so an
@@ -313,7 +326,7 @@ fn compile(cx: &BindCx<'_>, element: NodeId, event_type: &str, source: &str) -> 
     let factory_source = format!(
         "(function (element, document) {{ \
            with (document) with (element) {{ \
-             return function (event) {{\n{source}\n}}; \
+             return function ({parameters}) {{\n{source}\n}}; \
            }} \
          }})"
     );

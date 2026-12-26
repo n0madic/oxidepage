@@ -72,3 +72,41 @@ fn tab_index_parses_and_defaults_by_element() {
         "-1|0|0|0|-1|0|-1|7|-1|-3"
     );
 }
+
+/// The bitmap of a `<canvas>`, which it is laid out by with or without anything
+/// to draw on it: 300×150 unless its attributes say otherwise.
+#[test]
+fn a_canvas_has_a_size() {
+    let page = load_html_page(
+        "<!DOCTYPE html><style>body { margin: 0 } #half { width: 50px }</style>
+         <canvas></canvas><canvas width=40 height=20></canvas>
+         <canvas width=' 7px' height=-3></canvas><canvas width=x height=''></canvas>
+         <canvas id=half width=100 height=60></canvas>",
+        PageOptions::default(),
+    )
+    .unwrap();
+    let sizes = "[...document.querySelectorAll('canvas')].map((c) => {
+        const { width, height } = c.getBoundingClientRect();
+        return [c.width, c.height, width, height].join();
+    }).join(' ')";
+    assert_eq!(
+        page.eval_to_string(sizes).unwrap(),
+        "300,150,300,150 40,20,40,20 7,150,7,150 300,150,300,150 100,60,50,30"
+    );
+    // Setting them writes the attributes, and the page is laid out anew. What
+    // an attribute could not give back is the default.
+    page.eval(
+        "const [a, b, c] = document.querySelectorAll('canvas');
+         a.width = 10; a.height = 5; b.removeAttribute('width'); c.width = 0; c.height = 2 ** 31",
+    )
+    .unwrap();
+    assert_eq!(
+        page.eval_to_string(sizes).unwrap(),
+        "10,5,10,5 300,20,300,20 0,150,0,150 300,150,300,150 100,60,50,30"
+    );
+    assert_eq!(
+        page.eval_to_string("document.querySelector('canvas').outerHTML")
+            .unwrap(),
+        "<canvas width=\"10\" height=\"5\"></canvas>"
+    );
+}

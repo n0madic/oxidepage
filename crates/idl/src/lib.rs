@@ -177,7 +177,8 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
         // payload shape rather than on the brand.
         "Event" | "CustomEvent" | "PopStateEvent" | "SubmitEvent" | "UIEvent" | "MouseEvent"
         | "WheelEvent" | "PointerEvent" | "KeyboardEvent" | "FocusEvent" | "InputEvent"
-        | "CompositionEvent" | "ProgressEvent" | "MessageEvent" | "ErrorEvent" => "this_event",
+        | "CompositionEvent" | "ProgressEvent" | "MessageEvent" | "ErrorEvent"
+        | "PromiseRejectionEvent" => "this_event",
         // Brands with no state of their own: a Location *is* the document URL,
         // and the session history lives in `FrameShared::history`.
         "Location" => "this_location",

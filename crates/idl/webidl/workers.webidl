@@ -1,6 +1,7 @@
 // Dedicated workers (https://html.spec.whatwg.org/multipage/workers.html,
-// ADR-0049), and `ErrorEvent`, which is how a worker's uncaught exception
-// reaches both its own global and the `Worker` that started it.
+// ADR-0049), and the events that tell a global object what went wrong in its
+// script: `ErrorEvent`, which is also how a worker's uncaught exception reaches
+// the `Worker` that started it, and `PromiseRejectionEvent` (ADR-0057).
 //
 // This file is where `[Exposed]` matters: an interface with no attribute exists
 // on `Window` only, so what a worker can see is what the IDL says it can.
@@ -8,8 +9,8 @@
 // Absent rather than stubbed (P6): `MessagePort` and everything built on it
 // (`SharedWorker`, the `ports` of a message), a `Worker` inside a worker,
 // `requestAnimationFrame` in a worker, and the handler attributes for events
-// this engine never fires at a worker (`onlanguagechange`,
-// `onrejectionhandled`, `onunhandledrejection`, `onoffline`, `ononline`).
+// this engine never fires at a worker (`onlanguagechange`, `onoffline`,
+// `ononline`).
 
 dictionary ErrorEventInit : EventInit {
   DOMString message = "";
@@ -28,6 +29,20 @@ interface ErrorEvent : Event {
   readonly attribute unsigned long lineno;
   readonly attribute unsigned long colno;
   readonly attribute any error;
+};
+
+dictionary PromiseRejectionEventInit : EventInit {
+  required object promise;
+  any reason;
+};
+
+[Exposed=(Window,Worker)]
+interface PromiseRejectionEvent : Event {
+  constructor(DOMString type, PromiseRejectionEventInit eventInitDict);
+
+  // `object` in the standard, which the generator has no return type for.
+  readonly attribute any promise;
+  readonly attribute any reason;
 };
 
 // The page's end. Installed only where the embedder can start a thread for it
@@ -59,6 +74,8 @@ interface WorkerGlobalScope : EventTarget {
   undefined importScripts(USVString... urls);
 
   attribute EventHandler onerror;
+  attribute EventHandler onrejectionhandled;
+  attribute EventHandler onunhandledrejection;
 };
 
 // `[Global]`: the bootstrap moves these members from the prototype to the global

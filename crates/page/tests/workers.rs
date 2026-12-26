@@ -798,10 +798,22 @@ fn an_unhandled_rejection_is_the_pages_error() {
     let errors = page.drain_errors();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].kind, ScriptErrorKind::UnhandledRejection);
-    // One that is handled a moment later is nobody's.
+    // One that is handled within the task is nobody's, and one that its own
+    // global object is told of and handles is not the page's either.
     run(
         &page,
-        "new Worker(blob('const p = Promise.reject(1); setTimeout(() => p.catch(() => {}), 5)'))",
+        "new Worker(blob('const p = Promise.reject(1); queueMicrotask(() => p.catch(() => {}))'))",
+    );
+    assert!(page.drain_errors().is_empty());
+    assert_eq!(
+        seen_after(
+            &page,
+            "log(new Worker(blob(`
+                 onunhandledrejection = (e) => { postMessage('told ' + e.reason); e.preventDefault(); };
+                 onrejectionhandled = (e) => postMessage('no more ' + e.reason);
+                 const p = Promise.reject(1); setTimeout(() => p.catch(() => {}), 5)`)))"
+        ),
+        r#"["told 1","no more 1"]"#
     );
     assert!(page.drain_errors().is_empty());
 }
@@ -1320,9 +1332,9 @@ fn a_page_with_workers_parks() {
     handle.join().unwrap();
 }
 
-/// A rejection nobody handles is reported after a grace on a page that is never
-/// idle, and a busy worker keeps a page from being that. Nothing else wakes this
-/// page, and it must neither sleep past the moment nor spin until it comes.
+/// A rejection nobody handles is reported on a page that is never idle, and a
+/// busy worker keeps a page from being that. Nothing else wakes this page, and
+/// it must neither sleep on the report nor spin.
 #[test]
 fn a_busy_worker_does_not_hold_back_the_pages_rejections() {
     let (tx, rx) = crossbeam_channel::unbounded::<PageJob>();

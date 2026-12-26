@@ -133,7 +133,8 @@ declare a variable of that name.
 - A script that is missing, of the wrong type, or does not parse never ran, and
   is a plain `error` event. One that threw is an `ErrorEvent` in the worker, then
   on the `Worker`, then at the window; what nobody handled is one of the page's
-  script errors.
+  script errors. *(Amended by ADR-0057 D3: what an imported script fails with that
+  the worker may not read is told to neither of them.)*
 - A worker belongs to the world that started it. Its messages and errors are
   events in that world and no other, at the window as well as at the `Worker`:
   what a driver's utility world hears from its worker is not the page's to read.

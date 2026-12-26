@@ -306,29 +306,65 @@ fn jobs_run_in_the_realm_that_made_them() {
 }
 
 #[test]
-fn a_rejection_is_told_to_the_realm_it_happened_in() {
+fn a_rejection_is_told_to_the_realm_of_the_promise() {
     let (a, b) = pair();
     let seen: Rc<RefCell<Vec<String>>> = Rc::default();
     for (realm, name) in [(&a, "a"), (&b, "b")] {
         let seen = Rc::clone(&seen);
-        realm.set_rejection_tracker(Some(Box::new(move |e, handled| {
-            let JsError::Exception { message, .. } = e else {
+        realm.set_rejection_tracker(Some(Box::new(move |rejection| {
+            let JsValue::String(reason) = rejection.reason else {
                 panic!()
             };
-            seen.borrow_mut()
-                .push(format!("{name}:{message}:{handled}"));
+            assert!(!rejection.is_handled);
+            let gone = if rejection.stands_in { " gone" } else { "" };
+            seen.borrow_mut().push(format!("{name}:{reason}{gone}"));
         })));
     }
     link(&a, &b);
-    a.with_scope(|s| {
-        s.eval(
-            "Promise.reject(new Error('one')); other.eval(`Promise.reject(new Error('two'))`)",
-            "t",
-        )
-        .unwrap();
-    });
-    a.pump_jobs();
-    assert_eq!(*seen.borrow(), ["a:one:false", "b:two:false"]);
+    let run = |realm: &QuickJsRealm, source: &str| {
+        realm.with_scope(|s| s.eval(source, "t").map(drop).unwrap());
+        realm.pump_jobs();
+        seen.take().join(",")
+    };
+    assert_eq!(
+        run(
+            &a,
+            "Promise.reject('one'); other.eval(`Promise.reject('two')`)"
+        ),
+        "a:one,b:two"
+    );
+    // Whoever rejects it.
+    assert_eq!(
+        run(&a, "new other.Promise((_, reject) => reject('three'))"),
+        "b:three"
+    );
+    assert_eq!(
+        run(
+            &a,
+            "new (class extends other.Promise {})((_, reject) => reject('four'))"
+        ),
+        "b:four"
+    );
+    // A made-up prototype says nothing, and is not asked.
+    assert_eq!(
+        run(
+            &a,
+            "const p = Promise.reject('five').catch(() => { throw 'six' });
+             Object.setPrototypeOf(p, new Proxy({}, {
+                 getPrototypeOf() { throw new Error('asked'); },
+             }))"
+        ),
+        "a:five,a:six"
+    );
+    run(
+        &a,
+        "globalThis.late = new other.Promise((_, reject) => { globalThis.fail = reject })",
+    );
+    drop(b);
+    assert_eq!(
+        run(&a, "other.eval(`Promise.reject('seven')`)"),
+        "a:seven gone"
+    );
 }
 
 struct Modules(&'static str);

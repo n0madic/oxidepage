@@ -120,13 +120,13 @@ pub(crate) fn run_pending_inline_scripts(cx: &BindCx<'_>) {
         let result = cx.scope.eval(&source, &url);
         cx.state.frame.current_script.set(previous);
         if let Err(error) = result {
-            cx.state
-                .hooks
-                .report_error(crate::console::ScriptError::from_js(
-                    crate::console::ScriptErrorKind::Uncaught,
-                    &error,
-                    cx.state.epoch_now_ms(),
-                ));
+            crate::errors::report_script_exception(
+                cx,
+                crate::console::ScriptErrorKind::Uncaught,
+                &error,
+                &url,
+                /* muted */ false,
+            );
         }
     }
 }

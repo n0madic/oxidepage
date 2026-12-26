@@ -20,9 +20,9 @@ use crate::netdata::{
     XhrRef,
 };
 use crate::state::{
-    AbortSignalData, AttrData, GlobalKind, HostData, InterfaceEntry, IntersectionObserverData,
-    IoEntryView, JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData,
-    ResizeObserverData, RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldId, WorldState,
+    AbortSignalData, AttrData, HostData, InterfaceEntry, IntersectionObserverData, IoEntryView,
+    JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData, ResizeObserverData,
+    RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldId, WorldState,
 };
 use crate::storage::StorageHandle;
 use crate::window_open::WindowProxyData;
@@ -633,18 +633,6 @@ impl BindCx<'_> {
             self.with_js(|js| (js.enqueue_microtask.clone(), js.mutation_notify.clone()))?;
         self.state.group.mutation_microtask_queued.set(true);
         self.call_helper(&enqueue, &[notify])?;
-        Ok(())
-    }
-
-    /// `reportError(value)`.
-    pub(crate) fn report_thrown(&self, value: &JsValue) -> Result<(), JsThrow> {
-        let throw = self.with_js(|js| js.throw_value.clone())?;
-        if let Err(error) =
-            self.scope
-                .call(&throw, &JsValue::Undefined, std::slice::from_ref(value))
-        {
-            crate::worker::report_exception(self, ScriptErrorKind::Uncaught, &error);
-        }
         Ok(())
     }
 
@@ -3265,14 +3253,7 @@ impl BindCx<'_> {
     /// Reports a callback exception without unwinding (spec "report the
     /// exception").
     pub(crate) fn report_callback_error(&self, error: &oxidepage_js::JsError) {
-        let kind = ScriptErrorKind::Callback;
-        if self.state.global_kind() == GlobalKind::Worker {
-            crate::worker::report_exception(self, kind, error);
-            return;
-        }
-        self.state
-            .hooks
-            .report_error(ScriptError::from_js(kind, error, self.state.epoch_now_ms()));
+        crate::errors::report_exception(self, ScriptErrorKind::Callback, error);
     }
 
     /// Reports an engine-side failure — no JS exception to structure, only a

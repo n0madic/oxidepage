@@ -21,8 +21,9 @@ use std::collections::HashMap;
 
 use html5ever::local_name;
 use oxidepage_base::NodeId;
-use oxidepage_dom::node::attr_name;
-use oxidepage_dom::node::is_text_kind;
+use oxidepage_dom::node::{
+    DEFAULT_CANVAS_SIZE, attr_name, is_text_kind, parse_non_negative_integer,
+};
 use oxidepage_dom::{DomTree, NodeData, NodeKind};
 use oxidepage_style::{StyleEngine, Viewport};
 use parley::{
@@ -328,7 +329,25 @@ impl Builder<'_> {
             self.attr(node, name).and_then(|v| v.parse::<f32>().ok())
         };
         match &*el.name.local {
-            "img" | "canvas" | "svg" => {
+            // The attributes give the size of the bitmap, which is what the
+            // element has of its own; they are no hints for its box.
+            "canvas" => {
+                let size = |name: html5ever::LocalName, default: u32| {
+                    self.attr(node, name)
+                        .and_then(parse_non_negative_integer)
+                        .unwrap_or(default) as f32
+                };
+                let (width, height) = DEFAULT_CANVAS_SIZE;
+                Some(ReplacedContent::Image(ReplacedContext {
+                    inherent_size: taffy::Size {
+                        width: size(local_name!("width"), width),
+                        height: size(local_name!("height"), height),
+                    },
+                    attr_size: taffy::Size::NONE,
+                    data: None,
+                }))
+            }
+            "img" | "svg" => {
                 // A decoded image (WP-J) supplies the intrinsic size; until it
                 // loads the box is 0×0 unless attribute sizes apply.
                 let decoded = self.image_data(node);

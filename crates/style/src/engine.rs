@@ -106,9 +106,10 @@ fn make_device(viewport: Viewport, metrics: &FontMetricsProviderFactory) -> styl
         viewport.width * viewport.dpr,
         viewport.height * viewport.dpr,
     );
-    // A headless page has no pointing device and cannot hover, so `pointer`,
-    // `any-pointer`, `hover`, and `any-hover` answer `none`.
-    let pointer_capabilities = PointerCapabilities::empty();
+    // What moves here is a mouse: the input a driver sends is one, hovers, and
+    // there is no touch input. That nobody may be driving is not for the page
+    // to lay itself out by, or it would leave out what a driver then looks for.
+    let pointer_capabilities = PointerCapabilities::FINE.union(PointerCapabilities::HOVER);
     style::device::Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         metrics(),

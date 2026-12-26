@@ -258,10 +258,10 @@ fn match_media_answers_common_device_queries() {
     );
 }
 
-/// A headless page has no pointing device, so the interaction media features
-/// answer `none` rather than pretending a mouse is present.
+/// The input that a page gets here is a mouse's, so it is told of a mouse, and
+/// of no touch screen.
 #[test]
-fn interaction_media_features_report_no_pointing_device() {
+fn interaction_media_features_report_a_mouse() {
     let page = Page::new(PageOptions::default()).unwrap();
     assert_eq!(
         eval_string(
@@ -272,7 +272,7 @@ fn interaction_media_features_report_no_pointing_device() {
               matchMedia('(hover: none)').matches,
               matchMedia('(any-hover: hover)').matches].join('|')"
         ),
-        "true|false|false|true|false"
+        "false|true|false|false|true"
     );
 }
 
@@ -945,15 +945,17 @@ fn script_errors_are_reported_and_do_not_stop_the_parse() {
 
 /// A promise that rejects with nobody listening is how a broken page fails
 /// silently — the app's bootstrap chain rejects, nothing mounts, and no error
-/// ever reaches the embedder. It must be reported. A rejection that *is*
-/// handled, even late, must not be.
+/// ever reaches the embedder. It must be reported, as soon as the task that
+/// rejected it is over: a handler that comes by a later one is too late, as in
+/// a browser (ADR-0057).
 #[test]
 fn unhandled_promise_rejections_are_reported() {
     let page = load_html_page(
         r#"<html><body>
             <script>
               Promise.reject(new Error('nobody catches me'));
-              // Handled, but only on a later turn: not an error.
+              const inTime = Promise.reject(new Error('caught in time'));
+              Promise.resolve().then(() => inTime.catch(() => {}));
               const late = Promise.reject(new Error('caught later'));
               setTimeout(() => late.catch(() => { globalThis.caught = true; }), 0);
             </script>
@@ -965,16 +967,12 @@ fn unhandled_promise_rejections_are_reported() {
     assert_eq!(eval_string(&page, "globalThis.caught"), "true");
 
     let errors = page.drain_errors();
+    let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(messages, ["nobody catches me", "caught later"]);
     assert!(
         errors
             .iter()
-            .any(|e| e.kind == ScriptErrorKind::UnhandledRejection
-                && e.message == "nobody catches me"),
-        "expected the unhandled rejection to be reported, got {errors:?}"
-    );
-    assert!(
-        !errors.iter().any(|e| e.message.contains("caught later")),
-        "a rejection handled on a later turn is not an error, got {errors:?}"
+            .all(|e| e.kind == ScriptErrorKind::UnhandledRejection)
     );
 }
 

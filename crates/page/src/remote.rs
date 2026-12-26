@@ -696,6 +696,13 @@ impl Page {
         promise: JsValue,
         options: &EvaluateOptions,
     ) -> EvaluateOutcome {
+        // The rejection is the driver's answer, and not one that the page left
+        // unhandled.
+        self.with_cx_in(world, |cx| {
+            if let Err(throw) = cx.handle_rejection_of(&promise) {
+                crate::report_throw(&self.hooks, throw);
+            }
+        });
         // A token nobody can answer must never be issued. `hooks.emit` drops
         // the record when no sink is installed, so an embedder on the pull API
         // would get a `Deferred` that can never resolve — and the entry would

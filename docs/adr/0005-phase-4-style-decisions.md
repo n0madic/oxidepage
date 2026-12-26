@@ -31,7 +31,7 @@ This ADR records them.
    `aspect-ratio`, `device-width`/`device-height`, and the `pointer`/`hover`
    families. Its `Device::new` also takes an explicit device size and the
    pointer capabilities; a headless page reports the viewport scaled by DPR and
-   `PointerCapabilities::empty()`.
+   `PointerCapabilities::empty()`. *(Amended by ADR-0057 D4: it reports a mouse.)*
 
 2. **`dom` depends on stylo directly, and `OxideSelectorImpl` is deleted.** The
    engine's hand-rolled `SelectorImpl` is replaced by

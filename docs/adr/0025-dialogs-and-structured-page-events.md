@@ -373,7 +373,8 @@ recorded the same gap for `html/browsers/history/`.
   own non-goals. Auth arrives with `Fetch.authRequired` in stage 8, and there is
   no unload path to run a `beforeunload` from.
 - **No `ErrorEvent` / `window.onerror` / `PromiseRejectionEvent` /
-  `unhandledrejection` dispatch.** `"error"` and `"unhandledrejection"` are
+  `unhandledrejection` dispatch.** *(Superseded: ADR-0057 fires them, and the
+  embedder hears only of what they leave unhandled.)* `"error"` and `"unhandledrejection"` are
   already registered handler types and are settable, but nothing fires them;
   errors reach the *embedder*, not page script. This is a real P6 hole, and it
   is deferred rather than hidden because it is two new IDL interfaces plus a

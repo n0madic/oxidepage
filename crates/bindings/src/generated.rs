@@ -679,6 +679,27 @@ fn register_shared(cx: &BindCx<'_>, global: GlobalKind) -> Result<(), JsThrow> {
         },
     )?;
 
+    let proto_promise_rejection_event =
+        cx.begin_interface("PromiseRejectionEvent", Some("Event"))?;
+    cx.define_getter(
+        &proto_promise_rejection_event,
+        "promise",
+        gen_promise_rejection_event_get_promise,
+    )?;
+    cx.define_getter(
+        &proto_promise_rejection_event,
+        "reason",
+        gen_promise_rejection_event_get_reason,
+    )?;
+    cx.finish_interface(
+        "PromiseRejectionEvent",
+        &proto_promise_rejection_event,
+        CtorSpec::Native {
+            length: 2,
+            construct: gen_promise_rejection_event_constructor,
+        },
+    )?;
+
     let proto_progress_event = cx.begin_interface("ProgressEvent", Some("Event"))?;
     cx.define_getter(
         &proto_progress_event,
@@ -4086,6 +4107,18 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
 
     let proto_html_canvas_element = cx.begin_interface("HTMLCanvasElement", Some("HTMLElement"))?;
+    cx.define_accessor_ce(
+        &proto_html_canvas_element,
+        "width",
+        gen_html_canvas_element_get_width,
+        gen_html_canvas_element_set_width,
+    )?;
+    cx.define_accessor_ce(
+        &proto_html_canvas_element,
+        "height",
+        gen_html_canvas_element_get_height,
+        gen_html_canvas_element_set_height,
+    )?;
     cx.define_method(
         &proto_html_canvas_element,
         "getContext",
@@ -6228,6 +6261,18 @@ fn register_worker(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "onerror",
         gen_worker_global_scope_get_onerror,
         gen_worker_global_scope_set_onerror,
+    )?;
+    cx.define_accessor(
+        &proto_worker_global_scope,
+        "onrejectionhandled",
+        gen_worker_global_scope_get_onrejectionhandled,
+        gen_worker_global_scope_set_onrejectionhandled,
+    )?;
+    cx.define_accessor(
+        &proto_worker_global_scope,
+        "onunhandledrejection",
+        gen_worker_global_scope_get_onunhandledrejection,
+        gen_worker_global_scope_set_onunhandledrejection,
     )?;
     cx.finish_interface(
         "WorkerGlobalScope",
@@ -13187,6 +13232,38 @@ fn gen_htmli_frame_element_get_content_window(
     imp::htmli_frame_element::content_window(cx, this)
 }
 
+fn gen_html_canvas_element_get_width(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Number(imp::html_canvas_element::width(cx, this)?))
+}
+
+fn gen_html_canvas_element_set_width(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLCanvasElement.width setter")?;
+    let a0 = cx.arg_u32(call, 0)?;
+    imp::html_canvas_element::set_width(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_canvas_element_get_height(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Number(imp::html_canvas_element::height(cx, this)?))
+}
+
+fn gen_html_canvas_element_set_height(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLCanvasElement.height setter")?;
+    let a0 = cx.arg_u32(call, 0)?;
+    imp::html_canvas_element::set_height(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
 fn gen_html_canvas_element_get_context(
     cx: &BindCx<'_>,
     call: &HostCall,
@@ -17593,6 +17670,32 @@ fn gen_error_event_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsVal
     imp::error_event::constructor(cx, call, a0, a1)
 }
 
+fn gen_promise_rejection_event_get_promise(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    imp::promise_rejection_event::promise(cx, this)
+}
+
+fn gen_promise_rejection_event_get_reason(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    imp::promise_rejection_event::reason(cx, this)
+}
+
+fn gen_promise_rejection_event_constructor(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 2, "PromiseRejectionEvent constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::promise_rejection_event::constructor(cx, call, a0, a1)
+}
+
 fn gen_worker_terminate(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_worker(&call.this)?;
     imp::worker::terminate(cx, this)?;
@@ -17697,6 +17800,42 @@ fn gen_worker_global_scope_set_onerror(
     let this = cx.this_worker_scope(&call.this)?;
     let value = call.arg(0);
     imp::set_event_handler(cx, this, "error", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_global_scope_get_onrejectionhandled(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(imp::event_handler(cx, this, "rejectionhandled"))
+}
+
+fn gen_worker_global_scope_set_onrejectionhandled(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "rejectionhandled", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_worker_global_scope_get_onunhandledrejection(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    Ok(imp::event_handler(cx, this, "unhandledrejection"))
+}
+
+fn gen_worker_global_scope_set_onunhandledrejection(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_worker_scope(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "unhandledrejection", value);
     Ok(JsValue::Undefined)
 }
 

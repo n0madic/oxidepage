@@ -353,9 +353,8 @@ v1 limits.
   `nonce`; and `navigator.sendBeacon`, `Option()` and the `Crypto` interface.
   Still absent among what pages look for: `crypto.subtle`, a 2D canvas, `Range`
   and `Selection`, `MessageChannel`, `BroadcastChannel`, `trustedTypes`,
-  `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, a script-inserted
-  `<script type=module>`, and an `error` event for the page's own uncaught
-  exceptions.
+  `WebSocket`, `indexedDB`, `Intl`, `document.createAttribute`, and a
+  script-inserted `<script type=module>`.
 - **Navigations answer at the commit (ADR-0052)**: done. `Page.navigate`,
   `Page.reload` and `Page.navigateToHistoryEntry` answer once the document has
   been replaced. After `DOMContentLoaded` the event loop finishes the load and
@@ -368,6 +367,15 @@ v1 limits.
   What a redirect takes off a request stays off when a driver answers an auth
   challenge after it, and credentials among a driver's own headers do not follow
   a redirect to another origin.
+- **A page hears of its own errors (ADR-0057)**: done. `window.onerror`, `error`,
+  `unhandledrejection` and `rejectionhandled` fire on the page, in frames and in
+  workers. The embedder hears of what they leave unhandled, and of a rejection as
+  soon as its task is over. A script of another origin fetched without CORS shows
+  the page `Script error.` and the embedder everything; `crossorigin` has a script
+  fetched with CORS. An external script that throws gets `load` on its element. A
+  `<canvas>` has a size, 300×150 by default, and media queries report a mouse. Not
+  there yet: document-relative lines for inline scripts, and handlers in the order
+  they were set (`onclick` runs after every listener).
 - **Commands answer while the page works (ADR-0056)**: done. `evaluate`, clicks
   and keys answer once the script has returned and what a browser does at once
   is done. They used to wait until no task was ready, up to 30 seconds. The tasks
@@ -418,9 +426,9 @@ v1 limits.
   rendering vuejs.org, whose app never mounted and whose errors said nothing
   useful. Failures are no longer silent: a module's *rejection reason* is
   reported (not just the fact of one), an **unhandled promise rejection** is a
-  reported error (held until `drain_errors`, so a handler attaching turns later
-  retracts it), and a negative brand check no longer leaves a stray `TypeError`
-  pending in the JS context for the next promise job to be blamed for. The
+  reported error (since ADR-0057 as soon as its task is over), and a negative
+  brand check no longer leaves a stray `TypeError` pending in the JS context for
+  the next promise job to be blamed for. The
   missing brand-check globals real pages assume are now *implemented*, not
   stubbed: `DOMTokenList.supports()` answers for `rel` (and still throws for
   `class`/`part`), `document.referrer`, a real `Storage` interface with its
@@ -647,10 +655,7 @@ v1 limits.
   (1024 console, 1024 errors, 1024 pending rejections, 256 dialogs; front-drop)
   and, like console output, **survives navigation**: a navigation must not erase
   the errors that caused it. **Not implemented:** `beforeunload` dialogs, `window.print`,
-  HTTP auth dialogs, `window.onerror` for the page's own errors (a worker's do
-  arrive there, ADR-0049) and
-  `PromiseRejectionEvent`/`unhandledrejection` dispatch (errors reach the
-  embedder, not page script), `console.count`/`time`/`timeEnd`/`table`,
+  HTTP auth dialogs, `console.count`/`time`/`timeEnd`/`table`,
   `Map`/`Set` preview contents, and document-relative line numbers for inline
   scripts. Decisions and v1 limits: ADR-0025.
 - **Transform-aware geometry and capture completeness**: done — stage 4 of the
@@ -725,9 +730,9 @@ v1 limits.
   fact (console, errors, dialogs, navigation milestones) — no second recording
   path; with no sink installed behavior is byte-for-byte what it was, and the
   pull API (`drain_console`/`drain_errors`/`drain_dialog_events`) stays for the
-  CLI. Unhandled rejections are the deliberate exception: they flush when the
-  page is *idle*, not at the funnel, because a handler attaching later must
-  still be able to retract one. Networking is shared where sharing is safe: a
+  CLI. Unhandled rejections are the deliberate exception: they go out when the
+  task is over, because a handler may still come within it (ADR-0057).
+  Networking is shared where sharing is safe: a
   `NetPool` owns one tokio runtime, one hyper connection pool and one HTTP cache
   for the whole browser, the cache key grows a `CachePartition` so one context
   cannot probe a sibling's history through hit/miss timing, the cookie jar is

@@ -304,6 +304,34 @@ try {
     }
   });
 
+  await check('pageerror is what the page left unhandled', async () => {
+    const target = requirePage();
+    const seen = [];
+    const note = (error) => seen.push(error.message);
+    target.on('pageerror', note);
+    try {
+      await target.evaluate(async () => {
+        const task = () => new Promise((resolve) => setTimeout(resolve, 10));
+        Promise.reject(new Error('rejected'));
+        await task();
+        onerror = () => true;
+        setTimeout(() => { throw new Error('thrown and handled'); });
+        await task();
+        onerror = null;
+        setTimeout(() => { throw new Error('thrown'); });
+        await task();
+      });
+      const answer = await target
+        .evaluate(async () => { await 0; throw new Error('for the driver'); })
+        .catch((error) => error.message);
+      assert(answer.includes('for the driver'), `evaluate said ${answer}`);
+      await target.evaluate(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      assertEqual(seen.join(), 'rejected,thrown', 'pageerror');
+    } finally {
+      target.off('pageerror', note);
+    }
+  });
+
   await check('console message', async () => {
     // `requirePage()` first: a throw inside the `new Promise` executor below
     // would leave a rejected promise nobody awaits, and Node kills the process

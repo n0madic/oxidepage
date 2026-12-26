@@ -52,11 +52,13 @@ use oxidepage_bindings::{
 };
 use oxidepage_dom::{DomTree, ParseOptions, ParseSignal, Parser, StyleUpdate};
 use oxidepage_js::{
-    JsEngine, JsError, JsRealm, JsValue, ModuleSource, PromiseState, QuickJsEngine, QuickJsRealm,
-    RealmOptions,
+    JsEngine, JsError, JsRealm, JsValue, ModuleSource, QuickJsEngine, QuickJsRealm, RealmOptions,
 };
 use oxidepage_layout::LayoutEngine;
-use oxidepage_net::{FetchOutcome, NetEvent, NetRequest, NetService, decode_charset};
+use oxidepage_net::{
+    Credentials, FetchOutcome, NetEvent, NetRequest, NetService, RequestMode, ResponseType,
+    decode_charset,
+};
 use oxidepage_style::{BlockingImportLoader, CssFetcher, StyleEngine};
 pub use remote::{
     AwaitToken, CallArgument, EvaluateOptions, EvaluateOutcome, MAX_PROPERTIES, RemoteError,
@@ -68,7 +70,6 @@ mod command;
 mod domnode;
 mod frame;
 pub mod node_handle;
-mod rejections;
 pub mod remote;
 mod render;
 mod timers;
@@ -78,7 +79,6 @@ mod worker;
 mod worlds;
 
 pub use command::{LoopStats, PageJob};
-use rejections::PendingRejections;
 use timers::{Timer, TimerQueue};
 use worker::WorkerTable;
 
@@ -950,9 +950,8 @@ struct LoopHooks {
     pending_file_choosers: RefCell<Vec<(NodeId, bool)>>,
     console: RefCell<VecDeque<ConsoleMessage>>,
     errors: RefCell<VecDeque<ScriptError>>,
-    /// Rejected promises that have no handler *yet*, reported only if they
-    /// survive to [`Page::drain_errors`].
-    rejections: PendingRejections,
+    /// The page's own, which knows whether a script that failed was stopped.
+    script_budget: Rc<ScriptBudget>,
     /// The embedder's answer for `alert`/`confirm`/`prompt`; `None`
     /// auto-dismisses.
     dialog_handler: RefCell<Option<DialogHandler>>,
@@ -1005,7 +1004,7 @@ impl Default for LoopHooks {
             raf_cancelled: RefCell::new(HashSet::new()),
             console: RefCell::new(VecDeque::new()),
             errors: RefCell::new(VecDeque::new()),
-            rejections: PendingRejections::default(),
+            script_budget: Rc::new(ScriptBudget::new(Duration::MAX)),
             dialog_handler: RefCell::new(None),
             open_window_handler: RefCell::new(None),
             local_storage: RefCell::new(Arc::new(Mutex::new(HashMap::new()))),
@@ -1121,7 +1120,6 @@ impl LoopHooks {
     fn clear_js(&self) {
         self.timers.clear();
         self.raf_callbacks.borrow_mut().clear();
-        self.rejections.clear();
     }
 
     /// Whether animation-frame `id` was cancelled (consumes the flag).
@@ -1201,6 +1199,11 @@ impl HostHooks for LoopHooks {
 
     fn report_error(&self, error: ScriptError) {
         self.emit_or_push(&self.errors, MAX_SCRIPT_ERRORS, error, PageRecord::Error);
+    }
+
+    fn script_overran(&self) -> Option<Duration> {
+        let budget = &self.script_budget;
+        budget.tripped().then_some(budget.limit)
     }
 
     fn run_dialog(&self, request: DialogRequest) -> DialogResponse {
@@ -1417,6 +1420,8 @@ struct AsyncScript {
     url: String,
     content_type: Option<String>,
     status: u16,
+    /// [`ScriptSource::muted`].
+    muted: bool,
     buffer: Vec<u8>,
     /// Dynamic scripts fire element `load`/`error`; parser async scripts use
     /// the parser lifecycle and currently retain their existing behavior.
@@ -1430,7 +1435,22 @@ struct AsyncScript {
 struct CompletedDynamicScript {
     node: NodeId,
     url: String,
-    result: Result<String, String>,
+    result: Result<ScriptSource, String>,
+}
+
+/// The text of a classic script, and whose it is.
+struct ScriptSource {
+    text: String,
+    /// The page may not read it: another site's, fetched without CORS. So the
+    /// page does not get to see its errors either.
+    muted: bool,
+}
+
+impl ScriptSource {
+    /// A script that is in the document itself.
+    fn own(text: String) -> Self {
+        Self { text, muted: false }
+    }
 }
 
 /// An in-flight external stylesheet (`<link rel=stylesheet>`), accumulating its
@@ -1947,17 +1967,6 @@ fn equip_realm(
     net: &Rc<NetService>,
     frame: &Rc<oxidepage_bindings::FrameShared>,
 ) {
-    // A promise that rejects with nobody listening is how a broken page fails
-    // *silently*: the module evaluated, the app never mounted, and nothing
-    // reached the console. Browsers surface these as `unhandledrejection`; a
-    // headless engine has no console to notice them in, so they become
-    // reported errors.
-    {
-        let hooks = Rc::clone(hooks);
-        realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-            hooks.rejections.track(&reason, is_handled, hooks.now_ms());
-        })));
-    }
     realm.set_module_loader(Rc::new(ModuleLoader {
         hooks: Rc::clone(hooks),
         net: Rc::clone(net),
@@ -2013,7 +2022,10 @@ impl Page {
             tree.set_document_url(url);
         }
         let dom = Rc::new(RefCell::new(tree));
-        let hooks = Rc::new(LoopHooks::default());
+        let hooks = Rc::new(LoopHooks {
+            script_budget: Rc::clone(&script_budget),
+            ..LoopHooks::default()
+        });
         *hooks.dialog_handler.borrow_mut() = dialog_handler;
         *hooks.open_window_handler.borrow_mut() = open_window_handler;
         if let Some(local_storage) = local_storage {
@@ -2445,11 +2457,11 @@ impl Page {
                 ));
                 continue;
             };
-            if let Some(Err(error)) = self.with_cx_in(world, |cx| {
-                cx.scope.eval(&script.source, "oxidepage:initScript")
-            }) {
-                self.report_script_error(&error);
-            }
+            self.with_cx_in(world, |cx| {
+                if let Err(error) = cx.scope.eval(&script.source, "oxidepage:initScript") {
+                    report_own_script(cx, &error, "oxidepage:initScript");
+                }
+            });
         }
     }
 
@@ -2905,12 +2917,9 @@ impl Page {
     /// goes to the sink *or* to its stream, never both. `None` restores the
     /// pull-only behavior, which is what the CLI and every direct embedder use.
     ///
-    /// Promise rejections are the one thing not pushed at the moment they
-    /// happen — a rejection with a handler attached later is retracted, so it
-    /// is not an error yet. They are forwarded by
-    /// [`Page::flush_unhandled_rejections`] once the page reaches
-    /// [idle](Page::is_idle), or after a grace period on a page that never
-    /// does.
+    /// A rejected promise is pushed once the task that rejected it is over, for
+    /// until then it may get a handler. Nothing is that the page says it handled
+    /// itself (ADR-0057).
     pub fn set_event_sink(&self, sink: Option<EventSink>) {
         *self.hooks.event_sink.borrow_mut() = sink;
         // The net stack reports through the same bus, so its observer is
@@ -2932,38 +2941,19 @@ impl Page {
             });
     }
 
-    /// Forwards promise rejections still unhandled to the installed
-    /// [`EventSink`], if any. A no-op without a sink (the pull API's
-    /// `drain_errors` reports them instead).
-    ///
-    /// Called at every quiescent point of the loop. A rejection is reported
-    /// once the page is idle, or once it has gone unhandled for
-    /// [`rejections::UNHANDLED_REJECTION_GRACE`]. See
-    /// [`rejections`](crate::rejections) for why neither condition alone is
-    /// enough.
-    fn flush_unhandled_rejections(&self) {
-        if self.hooks.event_sink.borrow().is_none()
-            // Cheap emptiness check *before* `is_idle`, which walks the whole
-            // timer heap. A driver always installs a sink, so the guard above
-            // never fires under `engine` — and a polling app with thousands of
-            // live timers would otherwise pay that scan on every loop turn to
-            // discover there was nothing to report.
-            || self.hooks.rejections.is_empty()
-        {
-            return;
+    /// Tells each window of its promises that were rejected and have no handler
+    /// still, and of those that got one late (ADR-0057). The embedder hears of
+    /// whatever the page leaves unhandled.
+    fn notify_rejections(&self) -> bool {
+        let mut told = false;
+        for world in self.worlds.all() {
+            if has_rejections(&world) {
+                told |= self
+                    .with_cx_in(world.id, oxidepage_bindings::notify_rejections)
+                    .unwrap_or(false);
+            }
         }
-        let idle = self.is_idle();
-        for error in self.hooks.rejections.take_ripe(idle) {
-            self.hooks.emit(PageRecord::Error(error));
-        }
-    }
-
-    /// When [`Self::flush_unhandled_rejections`] will next have something to
-    /// report on a page that does not go idle.
-    fn next_rejection_flush(&self) -> Option<Instant> {
-        // Without a sink nothing is flushed, and there is nothing to wake for.
-        self.hooks.event_sink.borrow().as_ref()?;
-        self.hooks.rejections.next_ripe()
+        told
     }
 
     /// Resolves a possibly-relative URL against the current document URL.
@@ -3102,25 +3092,20 @@ impl Page {
     /// embedder-driven request, and this path issues none — the replacement
     /// document is the script's own return value.
     fn run_javascript_url(&self, source: &str, wait_until: WaitUntil) -> Result<(), JsError> {
-        let result = self.with_cx(|cx| {
+        let html = self.with_cx(|cx| {
             let value = cx.scope.eval(source, "oxidepage:javascript-url");
+            if let Err(error) = &value {
+                // A throwing `javascript:` URL reports and navigates nowhere.
+                report_own_script(cx, error, "oxidepage:javascript-url");
+            }
             oxidepage_bindings::microtask_checkpoint(cx);
             match value {
                 // Only a string navigates; everything else is discarded.
-                Ok(JsValue::String(s)) => Ok(Some(s)),
-                Ok(_) => Ok(None),
-                Err(e) => Err(e),
+                Ok(JsValue::String(s)) => Some(s),
+                _ => None,
             }
         });
         self.process_finalized();
-        let html = match result {
-            Ok(html) => html,
-            Err(error) => {
-                // A throwing `javascript:` URL reports and navigates nowhere.
-                self.report_script_error(&error);
-                return Ok(());
-            }
-        };
         let Some(html) = html else {
             return Ok(());
         };
@@ -4000,10 +3985,11 @@ impl Page {
             // script must see it (CSSOM) before running.
             self.await_pending_stylesheets(SUBRESOURCE_BUDGET);
             let url = self.shared.dom.borrow().document_url().to_owned();
-            self.eval_classic(&source, &url, Some(node));
+            let source = ScriptSource::own(source);
+            self.eval_classic_in(&self.shared, MAIN_WORLD, &source, &url, Some(node));
             return;
         };
-        let Some(url) = self.resolve_url_for(node, &src) else {
+        let Some(url) = self.script_url(node, &src) else {
             self.hooks
                 .report_resource_error(format!("cannot resolve script src `{src}`"));
             return;
@@ -4063,10 +4049,7 @@ impl Page {
         dispatch_events: bool,
         ordered: Option<u64>,
     ) {
-        let id = self.net.start_resource(self.tag_frame(
-            NetRequest::subresource(&url, &self.initiator_for(node)).of_type(ResourceType::Script),
-            node,
-        ));
+        let id = self.net.start_resource(self.classic_request(&url, node));
         self.in_flight.set(self.in_flight.get() + 1);
         self.pending_async.borrow_mut().insert(
             id,
@@ -4075,6 +4058,7 @@ impl Page {
                 url,
                 content_type: None,
                 status: 0,
+                muted: false,
                 buffer: Vec::new(),
                 dispatch_events,
                 ordered,
@@ -4106,19 +4090,57 @@ impl Page {
         }
     }
 
+    /// The address of the external script of `node`. An empty `src` names none,
+    /// and not the document, which it would resolve to.
+    fn script_url(&self, node: NodeId, src: &str) -> Option<String> {
+        if src.trim_ascii().is_empty() {
+            return None;
+        }
+        self.resolve_url_for(node, src)
+    }
+
+    /// The request for the external classic script of `node`.
+    ///
+    /// `crossorigin` has it made with CORS, so that it fails where the page may
+    /// not read the script. Without it any script runs, and one the page may
+    /// not read keeps its errors to itself ([`ScriptSource::muted`]).
+    fn classic_request(&self, url: &str, node: NodeId) -> NetRequest {
+        let cors = {
+            let dom = self.shared.dom.borrow();
+            dom.get(node)
+                .and_then(|node| node.as_element())
+                .and_then(|el| {
+                    el.attrs()
+                        .iter()
+                        .find(|a| a.name.ns.is_empty() && &*a.name.local == "crossorigin")
+                })
+                .map(|a| a.value.eq_ignore_ascii_case("use-credentials"))
+        };
+        let mut request =
+            NetRequest::subresource(url, &self.initiator_for(node)).of_type(ResourceType::Script);
+        if let Some(with_credentials) = cors {
+            request.mode = RequestMode::Cors;
+            request.credentials = if with_credentials {
+                Credentials::Include
+            } else {
+                Credentials::SameOrigin
+            };
+        }
+        // The frame the `<script>` is in, so the fetch is reported as that
+        // frame's (ADR-0044) rather than the top-level document's.
+        self.tag_frame(request, node)
+    }
+
     /// Fetches the classic script of `node` synchronously (blocking the parse)
     /// and evaluates it. The caller has waited for the sheets it must see.
     fn fetch_and_eval_classic(&self, url: &str, node: NodeId) {
-        // The frame the `<script>` is in, so the fetch is reported as that
-        // frame's (ADR-0044) rather than the top-level document's.
-        let request = self.tag_frame(
-            NetRequest::subresource(url, &self.initiator_for(node)).of_type(ResourceType::Script),
-            node,
-        );
-        match self.net.fetch_blocking(request) {
+        match self.net.fetch_blocking(self.classic_request(url, node)) {
             Ok(out) if out.head.wire_status() < 400 => {
                 let ct = header_content_type(out.head.wire_headers());
-                let source = decode_charset(&out.body, ct.as_deref());
+                let source = ScriptSource {
+                    text: decode_charset(&out.body, ct.as_deref()),
+                    muted: out.head.response_type == ResponseType::Opaque,
+                };
                 let _ = self.eval_classic_for(node, &source, url);
             }
             // An error page is not a script.
@@ -4143,7 +4165,7 @@ impl Page {
     /// so a loader inside an iframe saw the embedder's globals, and appending a
     /// `<script>` into a sandboxed frame's document ran it despite the missing
     /// `allow-scripts` (ADR-0035 D11).
-    fn eval_classic_for(&self, node: NodeId, source: &str, url: &str) -> bool {
+    fn eval_classic_for(&self, node: NodeId, source: &ScriptSource, url: &str) -> bool {
         let Some(frame) = self.frame_of(node) else {
             // No rendered context — an inert document. Nothing runs there.
             return false;
@@ -4152,7 +4174,8 @@ impl Page {
             return false;
         }
         let world = frame.shared().default_world();
-        self.eval_classic_in(frame.shared(), world, source, url, Some(node))
+        self.eval_classic_in(frame.shared(), world, source, url, Some(node));
+        true
     }
 
     /// Whether the document of `frame` may run script of its own. A sandbox
@@ -4168,10 +4191,6 @@ impl Page {
         may
     }
 
-    fn eval_classic(&self, source: &str, url: &str, node: Option<NodeId>) -> bool {
-        self.eval_classic_in(&self.shared, MAIN_WORLD, source, url, node)
-    }
-
     /// Evaluates a classic script in one browsing context's world.
     ///
     /// `frame` and `world` travel together: `current_script` is that frame's
@@ -4182,49 +4201,39 @@ impl Page {
         &self,
         frame: &Rc<oxidepage_bindings::FrameShared>,
         world: oxidepage_bindings::WorldId,
-        source: &str,
+        source: &ScriptSource,
         url: &str,
         node: Option<NodeId>,
-    ) -> bool {
+    ) {
         let previous = frame.current_script.replace(node);
         self.with_cx_in(world, |cx| {
-            let result = cx.scope.eval(source, url);
+            let result = oxidepage_bindings::eval_script(cx, &source.text, url, source.muted);
             // `document.currentScript` is null in promise reactions and other
             // microtasks queued by the script, so restore before the checkpoint.
             cx.state.frame.current_script.set(previous);
-            let succeeded = match result {
-                Ok(_) => true,
-                Err(error) => {
-                    self.report_script_error(&error);
-                    false
-                }
-            };
+            if let Err(error) = result {
+                let kind = ScriptErrorKind::Uncaught;
+                oxidepage_bindings::report_script_exception(cx, kind, &error, url, source.muted);
+            }
             oxidepage_bindings::microtask_checkpoint(cx);
-            succeeded
-        })
-        .unwrap_or(false)
+        });
     }
 
     /// Evaluates a module in the default world of `frame`.
     fn eval_module(&self, frame: &oxidepage_bindings::FrameShared, source: &str, url: &str) {
         self.with_cx_in(frame.default_world(), |cx| {
-            match cx.scope.eval_module(source, url) {
+            // A module that throws rejects its promise; one that gives no
+            // promise did not load, or not parse.
+            let evaluated = cx.scope.eval_module(source, url);
+            match evaluated {
                 Ok(promise) => {
-                    oxidepage_bindings::microtask_checkpoint(cx);
-                    if cx.scope.promise_state(&promise) == Some(PromiseState::Rejected) {
-                        // Report the rejection reason, not just the fact of it: a
-                        // module that throws is otherwise indistinguishable from
-                        // one that failed to load.
-                        match cx.scope.promise_rejection(&promise) {
-                            Some(error) => self.report_script_error(&error),
-                            None => self.hooks.report_resource_error(format!(
-                                "module `{url}` evaluation rejected"
-                            )),
-                        }
+                    if let Err(throw) = cx.report_rejection_of(&promise) {
+                        report_throw(&self.hooks, throw);
                     }
                 }
-                Err(error) => self.report_script_error(&error),
+                Err(error) => report_own_script(cx, &error, url),
             }
+            oxidepage_bindings::microtask_checkpoint(cx);
         });
     }
 
@@ -4414,12 +4423,12 @@ impl Page {
         let Some(src) = src else {
             if !source.is_empty() {
                 let url = self.document_url_for(node);
-                let _ = self.eval_classic_for(node, &source, &url);
+                let _ = self.eval_classic_for(node, &ScriptSource::own(source), &url);
             }
             return;
         };
 
-        let Some(url) = self.resolve_url_for(node, &src) else {
+        let Some(url) = self.script_url(node, &src) else {
             self.hooks
                 .report_resource_error(format!("cannot resolve dynamic script src `{src}`"));
             self.fire_element_event(node, "error");
@@ -4472,6 +4481,7 @@ impl Page {
 
     fn finish_dynamic_script(&self, completed: CompletedDynamicScript) {
         match completed.result {
+            // A script that throws has been loaded all the same.
             Ok(source) => {
                 if self.eval_classic_for(completed.node, &source, &completed.url) {
                     self.fire_element_event(completed.node, "load");
@@ -5016,6 +5026,7 @@ impl Page {
             && !self.hooks.has_pending_raf()
             && self.in_flight.get() == 0
             && !self.script_net_pending()
+            && !self.worlds.any(has_rejections)
             && self.hooks.workers.is_idle()
             && self.owed_load.get().is_none()
     }
@@ -5076,7 +5087,6 @@ impl Page {
             if self.closing.get() {
                 break;
             }
-            self.flush_unhandled_rejections();
             let quiet_at = self.note_quiet_network();
             // Park until something happens. With no timer, no pending frame and
             // no network, `None` is an indefinite park — the page sleeps until
@@ -5090,13 +5100,10 @@ impl Page {
             let deadline = if self.suspended.get() {
                 self.next_await_deadline()
             } else {
-                // The last two are not in `next_wakeup`, which the budgeted
-                // waits share: they do neither, so a moment that has passed
-                // would stay the earliest one and they would spin on it.
-                [self.next_wakeup(), self.next_rejection_flush(), quiet_at]
-                    .into_iter()
-                    .flatten()
-                    .min()
+                // The last is not in `next_wakeup`, which the budgeted waits
+                // share: they do not note it, so a moment that has passed would
+                // stay the earliest one and they would spin on it.
+                [self.next_wakeup(), quiet_at].into_iter().flatten().min()
             };
             if !self.wait_for_work(deadline) {
                 break;
@@ -5356,6 +5363,10 @@ impl Page {
                 self.dispatch_net_event(event);
                 progressed = true;
             }
+            // Rejections that the tasks above left without a handler. Before the
+            // next timer, which must find the page told: a handler that comes by
+            // a timer comes late (ADR-0057).
+            progressed |= self.notify_rejections();
             if let Some(timer) = self.hooks.timers.pop_due(Instant::now()) {
                 self.fire_timer(timer);
                 progressed = true;
@@ -5795,6 +5806,7 @@ impl Page {
                 oxidepage_bindings::PendingNavigation::JavaScriptUrl { source } => {
                     if self.may_run_script(&frame) {
                         let world = frame.shared().default_world();
+                        let source = ScriptSource::own(source);
                         self.eval_classic_in(frame.shared(), world, &source, &current, None);
                     }
                 }
@@ -6200,6 +6212,7 @@ impl Page {
         }
         let Some(src) = src else {
             let world = frame.shared().default_world();
+            let source = ScriptSource::own(source);
             self.eval_classic_in(frame.shared(), world, &source, doc_url, Some(node));
             return None;
         };
@@ -7512,11 +7525,13 @@ impl Page {
                 status,
                 headers,
                 internal,
+                response_type,
                 ..
             } => {
                 if let Some(script) = self.pending_async.borrow_mut().get_mut(&id) {
                     let (status, headers) = wire_head(status, &headers, internal.as_deref());
                     script.status = status;
+                    script.muted = response_type == ResponseType::Opaque;
                     script.content_type = header_content_type(headers);
                 }
             }
@@ -7533,10 +7548,10 @@ impl Page {
                     let result = if script.status >= 400 {
                         Err(format!("script `{}`: HTTP {}", script.url, script.status))
                     } else {
-                        Ok(decode_charset(
-                            &script.buffer,
-                            script.content_type.as_deref(),
-                        ))
+                        Ok(ScriptSource {
+                            text: decode_charset(&script.buffer, script.content_type.as_deref()),
+                            muted: script.muted,
+                        })
                     };
                     if script.dispatch_events {
                         let completed = CompletedDynamicScript {
@@ -8534,29 +8549,6 @@ impl Page {
         }
     }
 
-    /// Reports a JS error, naming the script budget when it caused the abort.
-    /// The engine surfaces an interrupt as an opaque `InternalError`, which
-    /// says nothing about why the script stopped.
-    fn report_script_error(&self, error: &JsError) {
-        let now = self.shared.epoch_now_ms();
-        if self.script_budget.tripped() {
-            // The aborted script's own frames still name the function that
-            // looped, which the opaque `InternalError` never did.
-            let ms = self.script_budget.limit.as_millis();
-            self.hooks.report_error(ScriptError {
-                // Not the engine's placeholder `InternalError`: the frames are
-                // the new information, and a driver reading `name` must not be
-                // told the abort was an internal error.
-                name: None,
-                message: format!("script exceeded the {ms} ms execution budget"),
-                ..ScriptError::from_js(ScriptErrorKind::ScriptBudget, error, now)
-            });
-        } else {
-            self.hooks
-                .report_error(ScriptError::from_js(ScriptErrorKind::Uncaught, error, now));
-        }
-    }
-
     /// Runs a GC cycle and processes wrapper finalizations (pin bookkeeping).
     pub fn collect_garbage(&self) {
         // Every runtime first, then every finalizer queue: no value can cross
@@ -8603,14 +8595,19 @@ impl Page {
         drain_stream(&self.hooks.console)
     }
 
-    /// Drains reported script errors (uncaught exceptions in scripts,
-    /// listeners, and timer callbacks), plus every promise rejection still
-    /// unhandled at this point — the last moment a handler could have attached.
+    /// Drains reported script errors: uncaught exceptions in scripts, listeners
+    /// and timer callbacks, and promise rejections that nothing handled. What
+    /// the page said it handled itself is not among them (ADR-0057).
+    ///
+    /// Rejections that the page has yet to be told of it is told of now, so this
+    /// can run its `unhandledrejection` listeners: whoever runs no event loop
+    /// would otherwise never learn of them.
     #[must_use]
     pub fn drain_errors(&self) -> Vec<ScriptError> {
-        let mut errors = drain_stream(&self.hooks.errors);
-        errors.extend(self.hooks.rejections.take_ripe(true));
-        errors
+        if !self.suspended.get() {
+            self.notify_rejections();
+        }
+        drain_stream(&self.hooks.errors)
     }
 
     /// Drains the dialog stream: every `alert`/`confirm`/`prompt` the page
@@ -9318,6 +9315,18 @@ fn content_type_charset(content_type: &str) -> Option<String> {
             .strip_prefix("charset=")
             .map(|c| c.trim().trim_matches('"').to_owned())
     })
+}
+
+/// Whether [`Page::notify_rejections`] has anything to do in `world`.
+fn has_rejections(world: &worlds::World) -> bool {
+    world.state().is_some_and(|state| state.has_rejections())
+}
+
+/// Reports what a script of the page's own threw, or one that a driver has the
+/// page run, under the name `url`.
+fn report_own_script(cx: &BindCx<'_>, error: &JsError, url: &str) {
+    let kind = ScriptErrorKind::Uncaught;
+    oxidepage_bindings::report_script_exception(cx, kind, error, url, /* muted */ false);
 }
 
 /// Reports a throw escaping a lifecycle-event dispatch (`load`, `popstate`,

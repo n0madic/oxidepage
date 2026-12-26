@@ -26,6 +26,7 @@
     const weakMapSet = WeakMap.prototype.set;
     const weakSetAdd = WeakSet.prototype.add;
     const weakSetHas = WeakSet.prototype.has;
+    const weakSetDelete = WeakSet.prototype.delete;
     const promiseThen = Promise.prototype.then;
     const reflectGet = Reflect.get;
     const reflectSet = Reflect.set;
@@ -168,14 +169,20 @@
     }
     globalThis.DOMException = DOMException;
 
-    // === queueMicrotask (rides the engine's promise-job queue so ordering
+    // === Microtasks (they ride the engine's promise-job queue so ordering
     // with promise reactions is exact) ===
     const resolved = Promise.resolve();
-    globalThis.queueMicrotask = function queueMicrotask(callback) {
-        if (typeof callback !== "function") {
-            throw new TypeError("queueMicrotask: callback is not a function");
-        }
-        resolved.then(callback);
+
+    // `queueMicrotask`: a callback of the page's, and what it throws is an
+    // exception like any other, not the rejection of a promise.
+    const queueCallback = (callback, report) => {
+        promiseThen.call(resolved, () => {
+            try {
+                callback();
+            } catch (error) {
+                report(error);
+            }
+        });
     };
 
     // The engine's own microtask enqueuer, over the *pristine* resolved promise
@@ -786,6 +793,12 @@
     // `postMessage(message, transfer)` and `postMessage(message, { transfer })`
     // are two overloads; WebIDL picks the list for whatever is iterable.
     const throwValue = (value) => { throw value; };
+    const whenRejected = (promise, callback = () => {}) => {
+        promiseThen.call(promise, undefined, callback);
+    };
+    const toldRejections = new WeakSet();
+    const addTold = (promise) => { weakSetAdd.call(toldRejections, promise); };
+    const takeTold = (promise) => weakSetDelete.call(toldRejections, promise);
 
     // HTML's `lastModified`: the date in the page's own time zone.
     const formatLastModified = (header) => {
@@ -2249,6 +2262,7 @@
         makePromise, resolvedPromise, recordPairs, installParamsIterable,
         freeze, initStyleProps, styleProxy, datasetProxy, deleteProperty,
         blobParts, bufferSource, isReadableStream, throwValue, formatLastModified,
+        whenRejected, addTold, takeTold, queueCallback,
         ceConstruct, installLateGlobals, enqueueMicrotask, newStorageEvent,
         setStorageKeys, performanceNotification,
         objectPrototype: Object.prototype,

@@ -17,11 +17,10 @@ use oxidepage_bindings::{
     BindCx, ConsoleMessage, DialogRequest, DialogResponse, FrameShared, HostHooks, ImportedScript,
     NavigatorData, PrivateStorageAreas, ScriptError, ScriptErrorKind, SerializedValue,
     SharedStorage, StorageAreaKind, WorkerScope, WorkerScopeHost, WorkerType, WorldId, WorldState,
-    install_worker, microtask_checkpoint, report_exception,
+    install_worker, microtask_checkpoint, report_script_exception,
 };
 use oxidepage_js::{
-    JsEngine, JsRealm, JsValue, ModuleSource, PromiseState, QuickJsEngine, QuickJsRealm,
-    RealmOptions,
+    JsEngine, JsRealm, JsValue, ModuleSource, QuickJsEngine, QuickJsRealm, RealmOptions,
 };
 use oxidepage_net::{
     BlobCapture, BlobUrlStore, Credentials, Initiator, NetRequest, ResourceTiming, ResourceType,
@@ -31,7 +30,6 @@ use url::Origin;
 
 use super::link::{FromWorker, PageLink, ToWorker};
 use super::{Script, ScriptLoad};
-use crate::rejections::PendingRejections;
 use crate::timers::{Timer, TimerQueue};
 
 /// A worker thread's native stack beyond what its script may use: the engine's
@@ -150,7 +148,6 @@ fn run(launch: Launch, then: impl FnOnce(&Worker)) -> Result<(), String> {
         inbox,
         backlog: RefCell::new(VecDeque::new()),
         timers: TimerQueue::default(),
-        rejections: PendingRejections::default(),
         closing: Cell::new(false),
         last_request: Cell::new(0),
         credentials,
@@ -238,13 +235,6 @@ impl Worker {
         });
         self.realm
             .set_module_loader(Rc::clone(&modules) as Rc<dyn ModuleSource>);
-        let hooks = Rc::clone(&self.hooks);
-        self.realm
-            .set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-                hooks
-                    .rejections
-                    .track(&reason, is_handled, crate::epoch_ms());
-            })));
         modules
     }
 
@@ -272,32 +262,35 @@ impl Worker {
         modules: &Modules,
     ) -> Result<(), String> {
         self.with_cx(|cx| {
-            let thrown = match worker_type {
+            match worker_type {
                 WorkerType::Classic => match cx.scope.eval(&script.source, &script.url) {
                     Err(error) if error.is_unparsed_script() => return Err(error.rendered()),
-                    result => result.err(),
-                },
-                WorkerType::Module => match cx.scope.eval_module(&script.source, &script.url) {
-                    Ok(promise) => {
-                        // The static imports are in. A dynamic one is loaded by
-                        // a job, and none has run yet.
-                        modules.owner.take();
-                        microtask_checkpoint(cx);
-                        // A module still waiting at its top level goes on by
-                        // itself; messages are delivered meanwhile, as in a
-                        // browser.
-                        if cx.scope.promise_state(&promise) == Some(PromiseState::Rejected) {
-                            cx.scope.promise_rejection(&promise)
-                        } else {
-                            None
-                        }
+                    Err(error) => {
+                        report_script_exception(
+                            cx,
+                            ScriptErrorKind::Uncaught,
+                            &error,
+                            &script.url,
+                            false,
+                        );
                     }
-                    // What the module itself throws rejects the promise.
-                    Err(error) => return Err(error.rendered()),
+                    Ok(_) => {}
                 },
-            };
-            if let Some(error) = thrown {
-                report_exception(cx, ScriptErrorKind::Uncaught, &error);
+                WorkerType::Module => {
+                    // What the module itself throws rejects the promise. One
+                    // still waiting at its top level goes on by itself; messages
+                    // are delivered meanwhile, as in a browser.
+                    let promise = cx
+                        .scope
+                        .eval_module(&script.source, &script.url)
+                        .map_err(|error| error.rendered())?;
+                    // The static imports are in. A dynamic one is loaded by a
+                    // job, and none has run yet.
+                    modules.owner.take();
+                    if let Err(throw) = cx.report_rejection_of(&promise) {
+                        return Err(format!("{throw:?}"));
+                    }
+                }
             }
             microtask_checkpoint(cx);
             Ok(())
@@ -310,13 +303,9 @@ impl Worker {
             if self.turn() {
                 continue;
             }
-            // Nothing left to do now. Whether anything is coming decides both
-            // what the page is told and whether a rejection can still be
-            // handled.
+            // Nothing left to do now. The page is told if nothing is coming
+            // either.
             let waiting = self.hooks.timers.has_live() || self.state.net_pending() != 0;
-            for error in self.hooks.rejections.take_ripe(!waiting) {
-                self.hooks.link.send(FromWorker::Report(error));
-            }
             if !waiting
                 && self.reported.replace(Some(self.handled.get())) != Some(self.handled.get())
             {
@@ -324,14 +313,7 @@ impl Worker {
                     handled: self.handled.get(),
                 });
             }
-            let deadline = [
-                self.hooks.timers.next_deadline(),
-                self.hooks.rejections.next_ripe(),
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            self.hooks.park(deadline);
+            self.hooks.park(self.hooks.timers.next_deadline());
         }
     }
 
@@ -364,6 +346,10 @@ impl Worker {
             if self.has_ended() {
                 return true;
             }
+        }
+        // Before a timer, as on the page.
+        if self.state.has_rejections() {
+            progressed |= self.with_cx(oxidepage_bindings::notify_rejections);
         }
         if let Some(timer) = self.hooks.timers.pop_due(Instant::now()) {
             self.fire(timer);
@@ -417,7 +403,6 @@ struct WorkerHooks {
     /// What arrived while the script was waiting for something else, in order.
     backlog: RefCell<VecDeque<ToWorker>>,
     timers: TimerQueue,
-    rejections: PendingRejections,
     /// `close()` was called: the current task is the last.
     closing: Cell<bool>,
     last_request: Cell<u32>,

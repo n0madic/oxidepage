@@ -47,6 +47,24 @@ pub enum PromiseState {
     Rejected,
 }
 
+/// What the engine says of a rejected promise ([`JsRealm::set_rejection_tracker`]).
+#[derive(Debug)]
+pub struct Rejection {
+    pub promise: JsValue,
+    /// What it was rejected with.
+    pub reason: JsValue,
+    /// `false` when it was rejected with nothing to handle it, `true` when a
+    /// handler has come for one that this was said of.
+    pub is_handled: bool,
+    /// The file name of the script that did either, innermost first. `None`
+    /// when none was running: an `async` function that goes on after an `await`
+    /// rejects its promise by itself.
+    pub script: Option<String>,
+    /// Whether the realm this is about is gone, and the one being told stands
+    /// in for it.
+    pub stands_in: bool,
+}
+
 /// The engine-neutral shape of a value.
 ///
 /// Richer than `typeof`, because the *subtype* is what an inspector needs: a
@@ -164,6 +182,20 @@ pub trait JsScope {
     fn is_outermost(&self) -> bool;
 
     fn eval(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
+
+    /// [`JsScope::eval`] of a script whose errors the page may not see, because
+    /// it is another site's and never allowed that.
+    ///
+    /// Whatever it fails with, before or after it begins to run, is told to
+    /// nobody but the caller: `Error.prepareStackTrace`, which the engine calls
+    /// with every error it makes, is out of its sight meanwhile, and no getter
+    /// is called to describe the error. The error has no `value`.
+    fn eval_muted(&self, source: &str, filename: &str) -> Result<JsValue, JsError>;
+
+    /// Describes what script has thrown without calling anything that script
+    /// has defined, for a caller that has yet to decide whether script may know
+    /// of it. The error has no `value`.
+    fn describe_unseen(&self, thrown: &JsValue) -> JsError;
 
     /// Does what [`JsScope::eval`] of the source `script` was compiled from
     /// does, without parsing it.
@@ -371,13 +403,12 @@ pub trait JsRealm: 'static {
     /// `true` aborts the running script.
     fn set_interrupt(&self, callback: Option<Box<dyn FnMut() -> bool>>);
 
-    /// Installs a promise-rejection tracker. The callback receives the
-    /// rejection reason (structured like any other exception, but with no
-    /// `value`: the tracker fires outside any scope the reason could be
-    /// imported into) and `is_handled` (`false` when a rejection becomes
-    /// unhandled, `true` when a previously-unhandled rejection gets a handler
-    /// attached after the fact).
-    fn set_rejection_tracker(&self, callback: Option<Box<dyn Fn(JsError, bool)>>);
+    /// Installs a promise-rejection tracker, which hears of the promises made in
+    /// this realm.
+    ///
+    /// It is called in the middle of whatever settles or handles the promise,
+    /// outside of any scope, and must do no more than take note.
+    fn set_rejection_tracker(&self, callback: Option<Box<dyn Fn(Rejection)>>);
 
     fn set_memory_limit(&self, bytes: usize);
 

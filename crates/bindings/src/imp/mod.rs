@@ -100,6 +100,7 @@ pub(crate) mod pointer_event;
 pub(crate) mod pop_state_event;
 pub(crate) mod processing_instruction;
 pub(crate) mod progress_event;
+pub(crate) mod promise_rejection_event;
 pub(crate) mod reflect;
 pub(crate) mod request;
 pub(crate) mod resize_observer;

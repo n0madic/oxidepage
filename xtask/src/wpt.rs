@@ -49,6 +49,16 @@ const VENDOR_DIRS: &[&str] = &[
     "css/css-flexbox",
     "css/css-flexbox/support",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/webappapis/scripting",
+    "html/webappapis/scripting/events",
+    "html/webappapis/scripting/events/event-handler-processing-algorithm-error",
+    "html/webappapis/scripting/events/resources",
+    "html/webappapis/scripting/processing-model-2",
+    "html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue",
+    "html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/resources",
+    "html/webappapis/scripting/processing-model-2/support",
+    "html/webappapis/scripting/processing-model-2/unhandled-promise-rejections",
+    "html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/support",
     "html/webappapis/structured-clone",
     "performance-timeline",
     "performance-timeline/resources",
@@ -105,6 +115,12 @@ const RUN_DIRS: &[&str] = &[
     "css/cssom-view",
     "css/css-flexbox",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/webappapis/scripting",
+    "html/webappapis/scripting/events",
+    "html/webappapis/scripting/events/event-handler-processing-algorithm-error",
+    "html/webappapis/scripting/processing-model-2",
+    "html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue",
+    "html/webappapis/scripting/processing-model-2/unhandled-promise-rejections",
     "html/webappapis/structured-clone",
     "performance-timeline",
     "user-timing",
@@ -192,6 +208,12 @@ const SKIP_SUBSTRINGS: &[&str] = &[
     // browser-side driver the runner does not implement — so it waits forever.
     // `mouseEvent.html` itself needs no driver and runs.
     "mouseEvent-offsetXY-svg",
+    // The same through a button's `onclick`, next to a frame that navigates
+    // itself again from every `load`: the page's own never fires, and the
+    // runner gives up on it before the file's budget has even begun.
+    "compile-event-handler-settings-objects",
+    // Waits for a person at the mouse.
+    "-manual.htm",
     // Whole files about an interface that is absent on purpose (ADR-0049): each
     // would be one `ReferenceError`, and there are dozens.
     "SharedWorker",
@@ -238,12 +260,19 @@ add_completion_callback(function (tests, harness_status) {
             : code === 3 ? "NOTRUN"
             : "PRECONDITION_FAILED";
     };
-    var lines = [];
+    var lines = [], reasons = [];
+    if (harness_status.message) {
+        reasons.push("HARNESS: " + clean(harness_status.message));
+    }
     lines.push("HARNESS\t" + (harness_status.status === 0 ? "OK"
         : harness_status.status === 1 ? "ERROR" : "TIMEOUT"));
     for (var i = 0; i < tests.length; i++) {
         lines.push(status_name(tests[i].status) + "\t" + clean(tests[i].name));
+        if (tests[i].message) {
+            reasons.push(clean(tests[i].name) + ": " + clean(tests[i].message));
+        }
     }
+    globalThis.__wpt_reasons = reasons.join("\n");
     globalThis.__wpt_output = lines.join("\n");
 });
 "#;
@@ -874,6 +903,11 @@ fn run_over_test_server(vendor: &Path, rel: &str, variant: &str) -> ExitCode {
         page.settle(Duration::from_secs(2));
         output = read_wpt_output(&page);
     }
+    // For whoever runs one file to see why it fails; the report itself has no
+    // room for it, and the runner's own children have no stderr.
+    if let Some(reasons) = read_string(&page, "globalThis.__wpt_reasons") {
+        eprintln!("{reasons}");
+    }
     print_output(output)
 }
 
@@ -944,7 +978,11 @@ fn print_output(output: Option<String>) -> ExitCode {
 }
 
 fn read_wpt_output(page: &oxidepage_page::Page) -> Option<String> {
-    match page.eval("globalThis.__wpt_output") {
+    read_string(page, "globalThis.__wpt_output")
+}
+
+fn read_string(page: &oxidepage_page::Page, expression: &str) -> Option<String> {
+    match page.eval(expression) {
         Ok(oxidepage_js::JsValue::String(s)) => Some(s),
         _ => None,
     }

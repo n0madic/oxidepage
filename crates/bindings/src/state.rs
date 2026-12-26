@@ -50,6 +50,11 @@ pub trait HostHooks {
     /// Reports an error that must not break control flow (listener throws,
     /// observer callback throws).
     fn report_error(&self, error: ScriptError);
+    /// How long a script may run, if the one that is being reported on has been
+    /// stopped for taking longer.
+    fn script_overran(&self) -> Option<std::time::Duration> {
+        None
+    }
 
     /// Runs a `window.alert` / `confirm` / `prompt` and answers it.
     ///
@@ -866,6 +871,20 @@ pub(crate) struct JsRefs {
     /// Throws its argument: how a value script hands over becomes the same
     /// structured exception an uncaught one is.
     pub throw_value: JsValue,
+    /// `(promise, callback) => void`: calls it with what the promise is
+    /// rejected with, which handles the rejection. So does no callback.
+    pub when_rejected: JsValue,
+    /// `reportError`, for `when_rejected`.
+    pub report_error: JsValue,
+    /// `(callback, report) => void`: calls the first in a microtask, and the
+    /// second, which is [`Self::report_callback`], with what it throws.
+    pub queue_callback: JsValue,
+    pub report_callback: JsValue,
+    /// `(promise) => void` and `(promise) => boolean`: the promises that this
+    /// window has had an `unhandledrejection` for, held weakly. The second
+    /// takes one out, if it is there.
+    pub add_told: JsValue,
+    pub take_told: JsValue,
     /// Formats what `document.lastModified` reads, in the page's time zone.
     pub format_last_modified: JsValue,
     /// Pristine `JSON.parse`, for `json()` bodies and for a serialized value
@@ -2057,8 +2076,9 @@ pub struct WorldState {
     /// What makes this the world of a worker rather than of a document.
     pub(crate) worker_scope: Option<WorkerScope>,
     /// HTML's "in error reporting mode": an `error` event for an uncaught
-    /// exception is being dispatched at this worker's global object.
+    /// exception is being dispatched at this global object.
     pub(crate) reporting_exception: Cell<bool>,
+    pub(crate) rejections: crate::errors::Rejections,
     /// Events whose subinterface payload holds a `JsValue` **of this world**,
     /// held weakly (ADR-0033 D5).
     ///
@@ -2926,6 +2946,7 @@ impl WorldState {
             workers: RefCell::new(HashMap::new()),
             worker_scope,
             reporting_exception: Cell::new(false),
+            rejections: crate::errors::Rejections::default(),
         }
     }
 
@@ -3019,6 +3040,7 @@ impl WorldState {
         // the runtime dies.
         self.group.leave(self);
         self.observers.borrow_mut().clear();
+        self.rejections.clear();
         self.pending_net.borrow_mut().clear();
         self.frame_proxies.borrow_mut().clear();
         self.font_ready_resolvers.borrow_mut().clear();

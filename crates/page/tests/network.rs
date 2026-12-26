@@ -597,12 +597,17 @@ fn dynamic_external_scripts_dispatch_load_and_error_and_do_not_repeat() {
          good.src = '/dynamic.js';
          document.body.appendChild(good);
 
-         const bad = document.createElement('script');
-         bad.onload = () => dynamicEvents.push('load-unexpected');
-         bad.onerror = () => dynamicEvents.push('property-error');
-         bad.addEventListener('error', () => dynamicEvents.push('listener-error'));
-         bad.src = '/dynamic-syntax-error.js';
-         document.body.appendChild(bad);",
+         // One that does not parse has been loaded; one that is not there, or
+         // names no address, has not.
+         for (const [name, src] of [['broken', '/dynamic-syntax-error.js'],
+                                    ['missing', '/no-such-script.js'], ['empty', ' ']]) {
+             const bad = document.createElement('script');
+             bad.onload = () => dynamicEvents.push(name + '-load');
+             bad.onerror = () => dynamicEvents.push(name + '-error');
+             bad.addEventListener('error', () => dynamicEvents.push(name + '-listener'));
+             bad.src = src;
+             document.body.appendChild(bad);
+         }",
     )
     .unwrap();
     page.settle(Duration::from_secs(5));
@@ -619,7 +624,8 @@ fn dynamic_external_scripts_dispatch_load_and_error_and_do_not_repeat() {
     assert_eq!(
         page.eval_to_string("dynamicEvents.sort().join(',')")
             .unwrap(),
-        "listener-error,listener-load,property-error,property-load"
+        "broken-load,empty-error,empty-listener,listener-load,missing-error,missing-listener,\
+         property-load"
     );
 
     page.eval(

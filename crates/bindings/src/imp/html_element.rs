@@ -279,7 +279,7 @@ pub(crate) fn tab_index(cx: &BindCx<'_>, this: NodeId) -> Result<f64, JsThrow> {
     };
     if let Some(value) = el
         .attr(&oxidepage_dom::node::attr_name(LocalName::from("tabindex")))
-        .and_then(|v| parse_html_integer(v))
+        .and_then(|v| oxidepage_dom::node::parse_integer(v))
     {
         return Ok(f64::from(value));
     }
@@ -307,25 +307,6 @@ pub(crate) fn tab_index(cx: &BindCx<'_>, this: NodeId) -> Result<f64, JsThrow> {
 pub(crate) fn set_tab_index(cx: &BindCx<'_>, this: NodeId, value: i32) -> Result<(), JsThrow> {
     crate::imp::reflect::set_string(cx, this, "tabindex", value.to_string());
     Ok(())
-}
-
-/// HTML "rules for parsing integers": optional leading ASCII whitespace, an
-/// optional sign, then digits; trailing garbage is ignored. `None` on no
-/// digits or an `i32` overflow.
-pub(crate) fn parse_html_integer(input: &str) -> Option<i32> {
-    let s = input.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
-    let (negative, rest) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return None;
-    }
-    let magnitude: i64 = rest[..digits].parse().ok()?;
-    let value = if negative { -magnitude } else { magnitude };
-    i32::try_from(value).ok()
 }
 
 /// `element.dataset` — the live `DOMStringMap` over the element's `data-*`

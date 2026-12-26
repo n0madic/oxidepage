@@ -17,6 +17,7 @@ mod customreg;
 pub mod cx;
 pub mod dialog;
 mod engine_scripts;
+pub mod errors;
 pub mod events;
 mod filedata;
 mod generated;
@@ -47,6 +48,7 @@ pub use clone::SerializedValue;
 pub use console::{ConsoleLevel, ConsoleMessage, ScriptError, ScriptErrorKind};
 pub use cx::BindCx;
 pub use dialog::{DialogEvent, DialogHandler, DialogKind, DialogRequest, DialogResponse};
+pub use errors::{eval_script, notify_rejections, report_exception, report_script_exception};
 pub use events::{
     EventTargetKey, Modifiers, deliver_message, dispatch_event, dispatch_event_in_this_world,
     dispatch_event_with, fire_pop_state, fire_simple_event,
@@ -81,7 +83,7 @@ pub use window_open::{OpenWindowRequest, OpenedWindow, WindowOp, target_is_curre
 pub use worker::{
     ImportedScript, MessageQueueFull, WorkerHost, WorkerId, WorkerRequest, WorkerScope,
     WorkerScopeHost, WorkerType, deliver_from_worker, deliver_to_worker, deliver_worker_error,
-    deliver_worker_failure, forget_worker, install_worker, report_exception,
+    deliver_worker_failure, forget_worker, install_worker,
 };
 
 use netdata::{HeadersData, PendingNet, PendingResponse, ResponseData};
@@ -237,6 +239,13 @@ fn install_realm<R: JsRealm>(
     install_globals: impl FnOnce(&BindCx<'_>) -> Result<(), JsThrow>,
 ) -> Result<Rc<WorldState>, JsError> {
     realm.set_state(Rc::clone(&state) as Rc<dyn std::any::Any>);
+    // Weak: the realm holds the state, which holds values of the realm.
+    let told = Rc::downgrade(&state);
+    realm.set_rejection_tracker(Some(Box::new(move |rejection| {
+        if let Some(state) = told.upgrade() {
+            state.rejections.note(rejection, &state.group.muted);
+        }
+    })));
     realm.with_scope(|scope| -> Result<(), JsError> {
         install_bootstrap(scope, &state)?;
         let cx = BindCx {
@@ -301,6 +310,7 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         ));
     };
 
+    let native = |name, f| scope.new_function(name, 1, cx::native(f));
     *state.js.borrow_mut() = Some(JsRefs {
         global: scope.global(),
         kin: get("kin")?,
@@ -312,7 +322,6 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         give_to_hold: get("giveToHold")?,
         collection_proxy: get("collectionProxy")?,
         window_proxy: {
-            let native = |name, f| scope.new_function(name, 1, cx::native(f));
             let reach = native("reach", imp::window_proxy::reach_glue)?;
             let child = native("child", imp::window_proxy::child_glue)?;
             scope.call(
@@ -332,6 +341,18 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         deserialize: get("deserialize")?,
         transfer_of: get("transferOf")?,
         throw_value: get("throwValue")?,
+        when_rejected: get("whenRejected")?,
+        report_error: JsValue::Object(native("reportError", |cx, call| {
+            cx.report_thrown(&call.arg(0));
+            Ok(JsValue::Undefined)
+        })?),
+        queue_callback: get("queueCallback")?,
+        report_callback: JsValue::Object(native("reportCallback", |cx, call| {
+            cx.report_thrown_by_callback(&call.arg(0));
+            Ok(JsValue::Undefined)
+        })?),
+        add_told: get("addTold")?,
+        take_told: get("takeTold")?,
         format_last_modified: get("formatLastModified")?,
         json_parse: get("jsonParse")?,
         make_promise: get("makePromise")?,
@@ -738,7 +759,19 @@ fn install_shared_globals(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsTh
     })?;
     define_fn(cx, global, "reportError", 1, |cx, call| {
         cx.require_args(call, 1, "reportError")?;
-        cx.report_thrown(&call.arg(0))?;
+        cx.report_thrown(&call.arg(0));
+        Ok(JsValue::Undefined)
+    })?;
+    define_fn(cx, global, "queueMicrotask", 1, |cx, call| {
+        let callback = call.arg(0);
+        if !cx.scope.is_function(&callback) {
+            return Err(JsThrow::Type(
+                "queueMicrotask: callback is not a function".into(),
+            ));
+        }
+        let (queue, report) =
+            cx.with_js(|js| (js.queue_callback.clone(), js.report_callback.clone()))?;
+        cx.call_helper(&queue, &[callback, report])?;
         Ok(JsValue::Undefined)
     })?;
     install_console(cx, global)?;
@@ -3525,8 +3558,15 @@ pub fn resolve_font_ready(cx: &BindCx<'_>) {
 /// Fires a timer callback: a function is called; a string is evaluated
 /// (legacy `setTimeout("code", ms)` behavior).
 pub fn fire_timer_callback(cx: &BindCx<'_>, callback: &JsValue, args: &[JsValue]) {
+    const NAME: &str = "oxidepage:timer";
     let result = match callback {
-        JsValue::String(code) => cx.scope.eval(code, "oxidepage:timer"),
+        JsValue::String(code) => {
+            if let Err(error) = cx.scope.eval(code, NAME) {
+                // A script of the page's own, whoever set the timer.
+                report_script_exception(cx, ScriptErrorKind::Callback, &error, NAME, false);
+            }
+            Ok(JsValue::Undefined)
+        }
         value if cx.scope.is_function(value) => cx.scope.call(value, &JsValue::Undefined, args),
         _ => Ok(JsValue::Undefined),
     };

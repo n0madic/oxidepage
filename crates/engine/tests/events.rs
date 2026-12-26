@@ -94,7 +94,7 @@ fn navigation_milestones_arrive_on_the_bus() {
 }
 
 #[test]
-fn a_rejection_handled_a_tick_later_is_never_reported() {
+fn a_rejection_handled_within_the_task_is_never_reported() {
     let browser = Browser::new(test_options()).unwrap();
     let page = browser
         .default_context()
@@ -105,7 +105,7 @@ fn a_rejection_handled_a_tick_later_is_never_reported() {
     page.set_content(
         r"<script>
           const p = Promise.reject(new Error('late handler'));
-          setTimeout(() => p.catch(() => {}), 10);
+          Promise.resolve().then(() => 0).then(() => p.catch(() => {}));
         </script>",
     )
     .unwrap()
@@ -120,7 +120,7 @@ fn a_rejection_handled_a_tick_later_is_never_reported() {
         .collect();
     assert!(
         reported.is_empty(),
-        "a rejection with a handler attached later is not an error: {reported:?}"
+        "a rejection with a handler attached in time is not an error: {reported:?}"
     );
 
     browser.close();
@@ -172,8 +172,6 @@ fn an_unhandled_rejection_is_reported_on_a_page_that_never_goes_idle() {
     .unwrap()
     .unwrap();
 
-    // Longer than `UNHANDLED_REJECTION_GRACE`: on a page that never goes idle
-    // the report is deliberately delayed, not immediate.
     let event = wait_for(&events, Duration::from_secs(15), |e| {
         matches!(e, PageEvent::Error(error) if error.kind == ScriptErrorKind::UnhandledRejection)
     })

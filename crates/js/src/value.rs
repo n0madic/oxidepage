@@ -127,11 +127,33 @@ impl<T: Into<JsValue>> From<Option<T>> for JsValue {
 /// own state holds is let go of with the realm, and a host function must
 /// capture none: a heap that holds itself is never freed.
 #[derive(Clone)]
-pub struct JsObject(pub(crate) Rc<dyn Any>);
+pub struct JsObject(Rc<dyn ObjectRef>);
+
+/// What a backend's reference to a value can do without a scope.
+pub(crate) trait ObjectRef: Any {
+    /// Whether both refer to the same value.
+    fn is(&self, other: &JsObject) -> bool;
+    fn as_any(&self) -> &dyn Any;
+}
 
 impl JsObject {
-    pub(crate) fn new(inner: Rc<dyn Any>) -> Self {
+    pub(crate) fn new(inner: Rc<dyn ObjectRef>) -> Self {
         Self(inner)
+    }
+
+    pub(crate) fn downcast<T: 'static>(&self) -> Option<&T> {
+        self.0.as_any().downcast_ref()
+    }
+
+    /// Whether both refer to the same object. Unlike
+    /// [`JsScope::strict_equals`] it needs no scope and runs nothing, so it is
+    /// there for a callback of the engine's; for a BigInt it may answer `false`
+    /// where that says `true`.
+    ///
+    /// [`JsScope::strict_equals`]: crate::JsScope::strict_equals
+    #[must_use]
+    pub fn is(&self, other: &Self) -> bool {
+        self.0.is(other)
     }
 }
 

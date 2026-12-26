@@ -247,6 +247,8 @@ interface HTMLIFrameElement : HTMLElement {
   readonly attribute WindowProxy? contentWindow;
 };
 interface HTMLCanvasElement : HTMLElement {
+  [CEReactions] attribute unsigned long width;
+  [CEReactions] attribute unsigned long height;
   // No rendering context (2d/webgl) is implemented; per the HTML spec the
   // method must exist and returns null for an unsupported contextId, which
   // lets pages take their graceful-degradation path instead of throwing.

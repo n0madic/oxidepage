@@ -22,9 +22,10 @@ use oxidepage_net::{BlobCapture, Credentials, Initiator};
 use oxidepage_style::Viewport;
 
 use crate::clone::SerializedValue;
-use crate::console::{ScriptError, ScriptErrorKind};
+use crate::console::ScriptError;
 use crate::cx::BindCx;
-use crate::events::{self, ErrorPayload, EventData, EventDetail, EventTargetKey};
+use crate::errors;
+use crate::events::{self, EventTargetKey};
 use crate::state::{
     GlobalKind, HostHooks, MAIN_WORLD, NavigatorData, PageGlobal, ScreenData, WorldId, WorldState,
 };
@@ -225,7 +226,7 @@ pub fn deliver_worker_error(cx: &BindCx<'_>, worker: WorkerId, error: &ScriptErr
     };
     // The exception stayed in the worker's runtime, so there is none to show.
     [target, cx.window_key()].into_iter().any(|target| {
-        let event = fire_error(cx, target, error, JsValue::Null);
+        let event = errors::fire_error(cx, target, error, None, JsValue::Null);
         // Nothing of the page's is on the stack, so what a listener left to a
         // promise runs before anyone asks whether the event was handled.
         crate::microtask_checkpoint(cx);
@@ -260,62 +261,4 @@ fn event_target(cx: &BindCx<'_>, worker: WorkerId) -> Option<EventTargetKey> {
 /// Fires `message` at the worker's global object for something the page posted.
 pub fn deliver_to_worker(cx: &BindCx<'_>, data: &Arc<SerializedValue>) {
     events::fire_message(cx, cx.window_key(), data, String::new(), None);
-}
-
-/// HTML's "report an exception" for a global object: an `error` event there
-/// first, and only what it leaves unhandled goes on to the embedder, which for
-/// a worker's takes it to the `Worker`.
-///
-/// A worker's every exception comes here, a page's only through `reportError()`:
-/// the ones its own scripts leave uncaught go to the embedder alone (ADR-0025).
-///
-/// An exception thrown while one is being reported skips the event, or a
-/// handler that throws would report itself forever.
-pub fn report_exception(cx: &BindCx<'_>, kind: ScriptErrorKind, error: &JsError) {
-    let report = ScriptError::from_js(kind, error, cx.state.epoch_now_ms());
-    if !cx.state.reporting_exception.replace(true) {
-        let value = match error {
-            JsError::Exception {
-                value: Some(value), ..
-            } => value.clone(),
-            _ => JsValue::Undefined,
-        };
-        let event = fire_error(cx, cx.window_key(), &report, value);
-        cx.state.reporting_exception.set(false);
-        if event.borrow().canceled {
-            return;
-        }
-    }
-    cx.state.hooks.report_error(report);
-}
-
-/// Dispatches a cancelable `ErrorEvent` describing `error`. A listener that
-/// handled it has canceled the event.
-fn fire_error(
-    cx: &BindCx<'_>,
-    target: EventTargetKey,
-    error: &ScriptError,
-    value: JsValue,
-) -> Rc<RefCell<EventData>> {
-    let mut data = EventData::new("error".to_owned(), false, true, false);
-    data.is_trusted = true;
-    data.time_stamp = cx.now_ms();
-    data.detail = EventDetail::Value {
-        world: cx.state.id,
-        value,
-    };
-    let location = error.location();
-    data.error = Some(Box::new(ErrorPayload {
-        message: format!("Uncaught {error}"),
-        filename: location.map(|at| at.url.clone()).unwrap_or_default(),
-        lineno: location.map_or(0, |at| at.line),
-        colno: location.map_or(0, |at| at.column),
-    }));
-    let data = cx.new_event_data("ErrorEvent", data);
-    cx.own_event_value(&data);
-    // At the window too it is this world's alone: the worker is.
-    if let Err(thrown) = events::dispatch_event_in_this_world(cx, target, &data, None) {
-        cx.report_engine_error(format!("error event: {thrown:?}"));
-    }
-    data
 }

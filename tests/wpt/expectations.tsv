@@ -145,7 +145,6 @@ css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html	__harne
 css/css-flexbox/align-self-014.html	__harness__	OK
 css/css-flexbox/box-sizing-001.html	__harness__	OK
 css/css-flexbox/box-sizing-min-max-sizes-001.html	__harness__	OK
-css/css-flexbox/canvas-dynamic-change-001.html	.flexbox 1	FAIL
 css/css-flexbox/canvas-dynamic-change-001.html	__harness__	OK
 css/css-flexbox/change-column-flex-width.html	__harness__	OK
 css/css-flexbox/checkbox-percentage-width-in-flex.html	__harness__	OK
@@ -160,26 +159,6 @@ css/css-flexbox/flex-aspect-ratio-img-row-013.html	__harness__	OK
 css/css-flexbox/flex-baseline-overflow-hidden.html	__harness__	OK
 css/css-flexbox/flex-basis-009.html	#flexbox 1	FAIL
 css/css-flexbox/flex-basis-009.html	__harness__	OK
-css/css-flexbox/flex-basis-013.html	.container 1	FAIL
-css/css-flexbox/flex-basis-013.html	.container 10	FAIL
-css/css-flexbox/flex-basis-013.html	.container 11	FAIL
-css/css-flexbox/flex-basis-013.html	.container 12	FAIL
-css/css-flexbox/flex-basis-013.html	.container 13	FAIL
-css/css-flexbox/flex-basis-013.html	.container 14	FAIL
-css/css-flexbox/flex-basis-013.html	.container 15	FAIL
-css/css-flexbox/flex-basis-013.html	.container 16	FAIL
-css/css-flexbox/flex-basis-013.html	.container 17	FAIL
-css/css-flexbox/flex-basis-013.html	.container 18	FAIL
-css/css-flexbox/flex-basis-013.html	.container 19	FAIL
-css/css-flexbox/flex-basis-013.html	.container 2	FAIL
-css/css-flexbox/flex-basis-013.html	.container 20	FAIL
-css/css-flexbox/flex-basis-013.html	.container 3	FAIL
-css/css-flexbox/flex-basis-013.html	.container 4	FAIL
-css/css-flexbox/flex-basis-013.html	.container 5	FAIL
-css/css-flexbox/flex-basis-013.html	.container 6	FAIL
-css/css-flexbox/flex-basis-013.html	.container 7	FAIL
-css/css-flexbox/flex-basis-013.html	.container 8	FAIL
-css/css-flexbox/flex-basis-013.html	.container 9	FAIL
 css/css-flexbox/flex-basis-013.html	__harness__	OK
 css/css-flexbox/flex-basis-content-percentage-height.html	__harness__	OK
 css/css-flexbox/flex-basis-intrinsics-001.html	.flex-item 10	FAIL
@@ -801,7 +780,7 @@ css/cssom-view/elementsFromPoint-table.html	elementsFromPoint for points inside 
 css/cssom-view/elementsFromPoint-table.html	elementsFromPoint for points inside table cells	FAIL
 css/cssom-view/elementsFromPoint.html	__harness__	OK
 css/cssom-view/elementsFromPoint.html	transformed element at x,y	FAIL
-css/cssom-view/getBoundingClientRect-content-visibility-hidden.html	__harness__	TIMEOUT
+css/cssom-view/getBoundingClientRect-content-visibility-hidden.html	__harness__	ERROR
 css/cssom-view/getBoundingClientRect-empty-inline-002.html	__harness__	OK
 css/cssom-view/getBoundingClientRect-empty-inline-002.html	x	FAIL
 css/cssom-view/getBoundingClientRect-empty-inline-002.html	y	FAIL
@@ -1274,7 +1253,7 @@ css/cssom/CSSGroupingRule-insertRule.html	index after final	FAIL
 css/cssom/CSSGroupingRule-insertRule.html	index before first	FAIL
 css/cssom/CSSGroupingRule-insertRule.html	index exceeds length	FAIL
 css/cssom/CSSGroupingRule-insertRule.html	index not specified	FAIL
-css/cssom/CSSKeyframeRule.html	__harness__	TIMEOUT
+css/cssom/CSSKeyframeRule.html	__harness__	ERROR
 css/cssom/CSSKeyframesRule.html	__harness__	OK
 css/cssom/CSSKeyframesRule.html	indexed getter, length	FAIL
 css/cssom/CSSKeyframesRule.html	name, cssRules, appendRule, findRule, deleteRule	FAIL
@@ -1388,7 +1367,7 @@ css/cssom/computed-style-002.html	Check that a percent width in an iframe is res
 css/cssom/computed-style-002.html	__harness__	OK
 css/cssom/computed-style-003.html	Check that a percent width in an iframe is the resolved width when the iframe is displayed.	FAIL
 css/cssom/computed-style-003.html	__harness__	OK
-css/cssom/computed-style-004.html	__harness__	TIMEOUT
+css/cssom/computed-style-004.html	__harness__	ERROR
 css/cssom/computed-style-005.html	__harness__	OK
 css/cssom/computed-style-set-property.html	__harness__	OK
 css/cssom/css-style-attr-decl-block.html	Changes to CSS declaration block after a base URL change	FAIL
@@ -1478,7 +1457,7 @@ css/cssom/flex-serialization.html	__harness__	OK
 css/cssom/font-family-serialization-001.html	Serialization of <generic-family>	FAIL
 css/cssom/font-family-serialization-001.html	Serialization of prefixed -webkit-<generic-family>	FAIL
 css/cssom/font-family-serialization-001.html	Serialization of quoted "<generic-family>"	FAIL
-css/cssom/font-family-serialization-001.html	__harness__	OK
+css/cssom/font-family-serialization-001.html	__harness__	ERROR
 css/cssom/font-shorthand-serialization.html	__harness__	OK
 css/cssom/font-variant-shorthand-serialization.html	__harness__	OK
 css/cssom/font-variant-shorthand-serialization.html	font: menu serialization	FAIL
@@ -1992,57 +1971,7 @@ custom-elements/Document-createElementNS-prefix-timing.html	Autonomous custom el
 custom-elements/Document-createElementNS-prefix-timing.html	Reentrant construction does not leak prefix between instances	FAIL
 custom-elements/Document-createElementNS-prefix-timing.html	__harness__	OK
 custom-elements/Document-createElementNS.html	__harness__	OK
-custom-elements/ElementInternals-accessibility.html	__harness__	OK
-custom-elements/ElementInternals-accessibility.html	ariaActiveDescendantElement is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaAtomic is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaAutoComplete is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaBrailleLabel is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaBrailleRoleDescription is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaBusy is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaChecked is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaColCount is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaColIndex is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaColSpan is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaControlsElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaCurrent is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaDescribedByElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaDetailsElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaDisabled is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaErrorMessageElement is not defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaErrorMessageElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaExpanded is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaFlowToElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaHasPopup is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaHidden is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaInvalid is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaKeyShortcuts is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaLabel is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaLabelledByElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaLevel is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaLive is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaModal is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaMultiLine is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaMultiSelectable is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaOrientation is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaOwnsElements is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaPlaceholder is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaPosInSet is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaPressed is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaReadOnly is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRelevant is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRequired is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRoleDescription is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRowCount is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRowIndex is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaRowSpan is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaSelected is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaSetSize is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaSort is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaValueMax is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaValueMin is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaValueNow is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	ariaValueText is defined in ElementInternals	FAIL
-custom-elements/ElementInternals-accessibility.html	role is defined in ElementInternals	FAIL
+custom-elements/ElementInternals-accessibility.html	__harness__	ERROR
 custom-elements/ElementInternals-role.html	Applies "alert" via Element Internals	FAIL
 custom-elements/ElementInternals-role.html	Applies "alertdialog" via Element Internals	FAIL
 custom-elements/ElementInternals-role.html	Applies "application" via Element Internals	FAIL
@@ -2111,7 +2040,7 @@ custom-elements/ElementInternals-role.html	Applies parent/child relationship of 
 custom-elements/ElementInternals-role.html	Applies parent/child relationship of "table"/"rowgroup" via Element Internals	FAIL
 custom-elements/ElementInternals-role.html	Applies parent/child relationship of "tablist"/"tab" via Element Internals	FAIL
 custom-elements/ElementInternals-role.html	Applies parent/child relationship of "tree"/"treeitem" via Element Internals	FAIL
-custom-elements/ElementInternals-role.html	__harness__	OK
+custom-elements/ElementInternals-role.html	__harness__	ERROR
 custom-elements/HTMLElement-attachInternals.html	If a custom element definition for the local name of the element doesn't exist, throw an NotSupportedError	FAIL
 custom-elements/HTMLElement-attachInternals.html	If a custom element definition for the local name of the element has disable internals flag, throw a NotSupportedError	FAIL
 custom-elements/HTMLElement-attachInternals.html	Successful attachInternals() and the second call.	FAIL
@@ -2557,16 +2486,7 @@ custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom
 custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from aan HTML document created by createDocument must enqueue and invoke disconnectedCallback	FAIL
 custom-elements/disconnected-callbacks.html	Removing the shadow host of a custom element from aan HTML document fetched by XHR must enqueue and invoke disconnectedCallback	FAIL
 custom-elements/disconnected-callbacks.html	__harness__	OK
-custom-elements/element-internals-aria-element-reflection.html	Caching invariant different attributes.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Caching invariant different elements.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Getting ARIA element reflection properties on ElementInternals should return the value that was set.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Getting previously-unset ARIA element reflection properties on ElementInternals should return null.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Reading an ARIA element reflection array property that was set to an empty array, on an ElementInternals with no previously cached value, should return an empty array.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Setting ARIA element reflection properties on ElementInternals to null should delete any previous value, and not crash	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Setting ARIA element reflection properties to an empty array should work as expected.	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Setting aria-labelledby or ariaLabelledByElements on the custom element should supersede the value of ariaLabelledByElements on ElementInternals	FAIL
-custom-elements/element-internals-aria-element-reflection.html	Setting ariaLabelledByElements on ElementInternals should change the accessible name of the custom element	FAIL
-custom-elements/element-internals-aria-element-reflection.html	__harness__	OK
+custom-elements/element-internals-aria-element-reflection.html	__harness__	ERROR
 custom-elements/element-internals-shadowroot.html	ElementInternals *can* be called after constructor, upgrade case	FAIL
 custom-elements/element-internals-shadowroot.html	ElementInternals cannot be called after constructor calls it, create case	FAIL
 custom-elements/element-internals-shadowroot.html	ElementInternals cannot be called before constructor, upgrade case	FAIL
@@ -2574,7 +2494,7 @@ custom-elements/element-internals-shadowroot.html	ElementInternals disabled by d
 custom-elements/element-internals-shadowroot.html	ElementInternals.shadowRoot allows access to closed shadow root	FAIL
 custom-elements/element-internals-shadowroot.html	ElementInternals.shadowRoot allows access to open shadow root	FAIL
 custom-elements/element-internals-shadowroot.html	ElementInternals.shadowRoot doesn't reveal pre-attached closed shadowRoot	FAIL
-custom-elements/element-internals-shadowroot.html	__harness__	OK
+custom-elements/element-internals-shadowroot.html	__harness__	ERROR
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Adopting an element with adoptingCallback while it has a connectedCallback in its custom element reaction queue must result in connectedCallback getting invoked before the adoption completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Connecting a element with connectedCallback while it has a disconnectedCallback in its custom element reaction queue must result in disconnectedCallback getting invoked before the insertion completes	FAIL
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	Disconnecting an element with disconnectedCallback while it has a connectedCallback in its custom element reaction queue must result in connectedCallback getting invoked before the removal completes	FAIL
@@ -2660,7 +2580,7 @@ dom/events/AddEventListenerOptions-signal.any.worker.html	__harness__	OK
 dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onblur to Window	FAIL
 dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onblur	FAIL
 dom/events/Body-FrameSet-Event-Handlers.html	Set HTMLFrameSetElement.onblur	FAIL
-dom/events/Body-FrameSet-Event-Handlers.html	__harness__	OK
+dom/events/Body-FrameSet-Event-Handlers.html	__harness__	ERROR
 dom/events/CustomEvent.html	__harness__	OK
 dom/events/CustomEvent.html	initCustomEvent's default parameter values.	FAIL
 dom/events/Event-cancelBubble.html	__harness__	OK
@@ -2748,14 +2668,12 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <F
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=reset></INPUT></FORM> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	__harness__	OK
+dom/events/Event-dispatch-single-activation-behavior.html	__harness__	ERROR
 dom/events/Event-dispatch-target-moved.html	__harness__	OK
 dom/events/Event-dispatch-target-removed.html	__harness__	OK
-dom/events/Event-dispatch-throwing-multiple-globals.html	__harness__	TIMEOUT
-dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	TIMEOUT
-dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	NOTRUN
-dom/events/Event-dispatch-throwing.html	Throwing in event listener with a single listeners	FAIL
-dom/events/Event-dispatch-throwing.html	Throwing in event listener with multiple listeners	FAIL
+dom/events/Event-dispatch-throwing-multiple-globals.html	__harness__	ERROR
+dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	FAIL
+dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	FAIL
 dom/events/Event-dispatch-throwing.html	__harness__	OK
 dom/events/Event-init-while-dispatching.html	__harness__	OK
 dom/events/Event-initEvent.html	__harness__	OK
@@ -2767,7 +2685,7 @@ dom/events/Event-propagation.html	__harness__	OK
 dom/events/Event-returnValue.html	__harness__	OK
 dom/events/Event-stopImmediatePropagation.html	__harness__	OK
 dom/events/Event-stopPropagation-cancel-bubbling.html	Event-stopPropagation-cancel-bubbling	FAIL
-dom/events/Event-stopPropagation-cancel-bubbling.html	__harness__	OK
+dom/events/Event-stopPropagation-cancel-bubbling.html	__harness__	ERROR
 dom/events/Event-subclasses-constructors.html	__harness__	OK
 dom/events/Event-timestamp-cross-realm-getter.html	__harness__	OK
 dom/events/Event-timestamp-high-resolution.html	__harness__	OK
@@ -2784,7 +2702,6 @@ dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-rea
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm plain object without 'handleEvent' property	FAIL
 dom/events/EventListener-handleEvent-cross-realm.html	__harness__	OK
 dom/events/EventListener-handleEvent.html	__harness__	OK
-dom/events/EventListener-handleEvent.html	rethrows errors when getting `handleEvent`	FAIL
 dom/events/EventListener-handleEvent.html	throws if `handleEvent` is falsy and not callable	FAIL
 dom/events/EventListener-handleEvent.html	throws if `handleEvent` is thruthy and not callable	FAIL
 dom/events/EventListener-incumbent-global-1.sub.html	Check the incumbent global EventListeners  are called with	TIMEOUT
@@ -4276,8 +4193,8 @@ dom/nodes/Element-closest.html	__harness__	OK
 dom/nodes/Element-firstElementChild-namespace.html	__harness__	OK
 dom/nodes/Element-firstElementChild.html	__harness__	OK
 dom/nodes/Element-getElementsByClassName.html	__harness__	OK
-dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html	Element-getElementsByTagName-change-document-HTMLNess	NOTRUN
-dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html	__harness__	TIMEOUT
+dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html	Element-getElementsByTagName-change-document-HTMLNess	FAIL
+dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html	__harness__	OK
 dom/nodes/Element-getElementsByTagName.html	__harness__	OK
 dom/nodes/Element-getElementsByTagName.html	hasOwnProperty, getOwnPropertyDescriptor, getOwnPropertyNames	FAIL
 dom/nodes/Element-getElementsByTagNameNS.html	__harness__	OK
@@ -4362,8 +4279,8 @@ dom/nodes/Node-cloneNode-document-with-doctype.html	Created with DOMParser	FAIL
 dom/nodes/Node-cloneNode-document-with-doctype.html	Created with the createDocument/createDocumentType	FAIL
 dom/nodes/Node-cloneNode-document-with-doctype.html	Created with the createHTMLDocument	FAIL
 dom/nodes/Node-cloneNode-document-with-doctype.html	__harness__	OK
-dom/nodes/Node-cloneNode-external-stylesheet-no-bc.sub.html	__harness__	TIMEOUT
-dom/nodes/Node-cloneNode-external-stylesheet-no-bc.sub.html	cloneNode on a stylesheet link in a browsing-context-less document	NOTRUN
+dom/nodes/Node-cloneNode-external-stylesheet-no-bc.sub.html	__harness__	OK
+dom/nodes/Node-cloneNode-external-stylesheet-no-bc.sub.html	cloneNode on a stylesheet link in a browsing-context-less document	FAIL
 dom/nodes/Node-cloneNode-svg.html	__harness__	OK
 dom/nodes/Node-cloneNode.html	Node with custom prototype	FAIL
 dom/nodes/Node-cloneNode.html	__harness__	OK
@@ -4386,7 +4303,7 @@ dom/nodes/Node-isConnected.html	__harness__	OK
 dom/nodes/Node-isEqualNode.html	__harness__	OK
 dom/nodes/Node-isSameNode.html	__harness__	OK
 dom/nodes/Node-isSameNode.html	attributes should be compared on reference	FAIL
-dom/nodes/Node-lookupNamespaceURI.html	__harness__	OK
+dom/nodes/Node-lookupNamespaceURI.html	__harness__	ERROR
 dom/nodes/Node-mutation-adoptNode.html	Adopting an element into a different document update's the element's owner doc as well as the owner docs of it's attributes	FAIL
 dom/nodes/Node-mutation-adoptNode.html	__harness__	OK
 dom/nodes/Node-nodeName.html	__harness__	OK
@@ -4552,7 +4469,7 @@ dom/nodes/query-target-in-load-event.html	document.querySelector(":target") must
 dom/nodes/querySelector-mixed-case.html	__harness__	OK
 dom/nodes/remove-and-adopt-thcrash.html	Check that removing a node and then adopting its parent into a different window/document doesn't crash.	FAIL
 dom/nodes/remove-and-adopt-thcrash.html	__harness__	OK
-dom/nodes/remove-next-sibling-during-replace-with.html	__harness__	OK
+dom/nodes/remove-next-sibling-during-replace-with.html	__harness__	ERROR
 dom/nodes/remove-unscopable.html	__harness__	OK
 dom/nodes/rootNode.html	__harness__	OK
 dom/nodes/svg-template-querySelector.html	__harness__	OK
@@ -4581,6 +4498,227 @@ html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-sp
 html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=true	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html	__harness__	OK
+html/webappapis/scripting/events/body-onload.html	__harness__	OK
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	<img> has a form owner	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	<input> has a form owner	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	__harness__	OK
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	form-associated <x-foo> has a form owner	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	The EventHandler is an element's event handler and has a form owner.	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	The EventHandler is an element's event handler and has no form owner.	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	The EventHandler is not an element's event handler (i.e. Window's event handler) and has no form owner.	FAIL
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	__harness__	OK
+html/webappapis/scripting/events/compile-event-handler-symbol-unscopables.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-all-global-events.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-body-alt.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-body-window.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-frameset-alt.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-frameset-window.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-window-frameset.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-window.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-attributes-windowless-body.html	__harness__	ERROR
+html/webappapis/scripting/events/event-handler-handleEvent-ignored.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js	Event handler IDL attributes must return a function from the element's document's realm	FAIL
+html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js	__harness__	OK
+html/webappapis/scripting/events/event-handler-javascript.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-non-content-document-idl-attributes.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-onresize.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/body-element-synthetic-errorevent.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/body-element-synthetic-event.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/document-synthetic-errorevent.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/document-synthetic-event.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/frameset-element-synthetic-errorevent.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/frameset-element-synthetic-errorevent.html	error event has the right 5 args on Window, with a synthetic ErrorEvent	FAIL
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/frameset-element-synthetic-errorevent.html	error event is weird (return true cancels; many args) on Window, with a synthetic ErrorEvent	FAIL
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/frameset-element-synthetic-event.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/frameset-element-synthetic-event.html	error event is normal (return true does not cancel; one arg) on Window, with a synthetic Event	FAIL
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/script-element.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/synthetic-errorevent-click.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/synthetic-errorevent-click.worker.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/window-runtime-error.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/window-synthetic-errorevent.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/window-synthetic-event.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/worker.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/workerglobalscope-runtime-error.worker.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/workerglobalscope-synthetic-errorevent.worker.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm-error/workerglobalscope-synthetic-event.worker.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-processing-algorithm.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-removal.window.js	Event handler set through IDL should NOT be deactivated when the content attribute is removed.	FAIL
+html/webappapis/scripting/events/event-handler-removal.window.js	Event handler set through IDL should be deactivated when the IDL attribute is set to null.	FAIL
+html/webappapis/scripting/events/event-handler-removal.window.js	Event handler set through content attribute should be deactivated when the content attribute is removed.	FAIL
+html/webappapis/scripting/events/event-handler-removal.window.js	Event handler set through content attribute should be re-activated even if content is the same.	FAIL
+html/webappapis/scripting/events/event-handler-removal.window.js	Event handler set through content attribute should be removed when they are set to null.	FAIL
+html/webappapis/scripting/events/event-handler-removal.window.js	__harness__	OK
+html/webappapis/scripting/events/event-handler-sourcetext.html	__harness__	OK
+html/webappapis/scripting/events/event-handler-sourcetext.html	error event handler not on body	FAIL
+html/webappapis/scripting/events/event-handler-sourcetext.html	error event handler on connected body, reflected to Window	FAIL
+html/webappapis/scripting/events/event-handler-sourcetext.html	error event handler on disconnected body	FAIL
+html/webappapis/scripting/events/event-handler-sourcetext.html	error event handler on disconnected frameset	FAIL
+html/webappapis/scripting/events/event-handler-sourcetext.html	non-error event handler	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value ("").	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (42).	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (function "function() {}").	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (null).	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (object "").	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (object "42").	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (object "[object Object]").	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value (undefined).	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	Event handler listeners should be registered when they are first set to an object value.	FAIL
+html/webappapis/scripting/events/event-handler-spec-example.window.js	__harness__	OK
+html/webappapis/scripting/events/eventhandler-cancellation.html	Returning true from [object Window]'s onerror event handler while ErrorEvent is firing should cancel the event	FAIL
+html/webappapis/scripting/events/eventhandler-cancellation.html	__harness__	OK
+html/webappapis/scripting/events/inline-event-handler-ordering.html	Inline event handlers retain their ordering when invalid and force-compiled	FAIL
+html/webappapis/scripting/events/inline-event-handler-ordering.html	Inline event handlers retain their ordering when invalid and force-compiled via dispatch	FAIL
+html/webappapis/scripting/events/inline-event-handler-ordering.html	Inline event handlers retain their ordering when invalid and lazy-compiled	FAIL
+html/webappapis/scripting/events/inline-event-handler-ordering.html	__harness__	OK
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.js	Invalid uncompiled raw handlers should only be compiled when about to call them	FAIL
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.js	__harness__	OK
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.window.js	__harness__	OK
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.js	Compiling invalid uncompiled raw handlers should keep the position in event listener list	FAIL
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.js	__harness__	OK
+html/webappapis/scripting/events/messageevent-constructor.https.html	Default event values	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	MessageEventInit dictionary	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	Passing ServiceWorker for source member	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	Passing null for ports member	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	Passing null for ports parameter to initMessageEvent	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	__harness__	OK
+html/webappapis/scripting/events/messageevent-constructor.https.html	initMessageEvent operation	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	initMessageEvent operation default parameter values	FAIL
+html/webappapis/scripting/events/messageevent-constructor.https.html	ports attribute should be a FrozenArray	FAIL
+html/webappapis/scripting/events/onerroreventhandler.html	__harness__	OK
+html/webappapis/scripting/events/uncompiled_event_handler_with_scripting_disabled.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/addEventListener.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/body-onerror-compile-error-data-url.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/body-onerror-compile-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/body-onerror-runtime-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setInterval.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setInterval.html	window.onerror - compile error in cross-origin setInterval	NOTRUN
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setTimeout.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setTimeout.html	window.onerror - compile error in cross-origin setTimeout	NOTRUN
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	window.onerror - compile error in <script src=//www1...>	FAIL
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	window.onerror - compile error in <script src=//www1...> (column)	FAIL
+html/webappapis/scripting/processing-model-2/compile-error-data-url.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-in-attribute.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-in-body-onerror.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-in-setInterval.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-in-setTimeout.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-same-origin-with-hash.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error-same-origin.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/compile-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Reaction job should be skipped if onFulfilled handler belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Reaction job should be skipped if onRejected handler belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by Promise.all should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by Promise.allSettled should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by Promise.any should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by Promise.race should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by reaction job for fulfillment should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job created by reaction job for rejection should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job for fulfilled promise should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	Thenable job for rejected promise should be skipped if it belongs to detached iframe	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-detached-iframe.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	Fulfillment handler on fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	Fulfillment handler on pending-then-fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	Rejection handler on pending-then-rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	Rejection handler on rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	Thenable resolution	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry-different-function-realm.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Fulfillment handler on fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Fulfillment handler on pending-then-fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Rejection handler on pending-then-rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Rejection handler on rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Sanity check: this all works as expected with no promises involved	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	Thenable resolution	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-entry.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Fulfillment handler on fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Fulfillment handler on fulfilled promise, using backup incumbent settings object stack	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Fulfillment handler on pending-then-fulfilled promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Fulfillment handler on pending-then-fulfilled promise, using backup incumbent settings object stack	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Rejection handler on pending-then-rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Rejection handler on pending-then-rejected promise, using backup incumbent settings object stack	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Rejection handler on rejected promise	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Rejection handler on rejected promise, using backup incumbent settings object stack	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Sanity check: this all works as expected with no promises involved	FAIL
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Thenable resolution	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	Thenable resolution, using backup incumbent settings object stack	TIMEOUT
+html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setInterval.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setInterval.html	window.onerror - runtime error in cross-origin setInterval	NOTRUN
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setTimeout.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setTimeout.html	window.onerror - runtime error in cross-origin setTimeout	NOTRUN
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	window.onerror - runtime error in <script src=//www1...>	FAIL
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	window.onerror - runtime error in <script src=//www1...> (column)	FAIL
+html/webappapis/scripting/processing-model-2/runtime-error-data-url.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-in-attribute.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-in-body-onerror.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-in-setInterval.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-in-setTimeout.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-in-window-onerror.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-same-origin-with-hash.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error-same-origin.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/runtime-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/allow-crossorigin.html	Promise rejection event should be received for the cross-origin CORS script	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/allow-crossorigin.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/disallow-crossorigin.html	Promise rejection event should be muted for cross-origin non-CORS script	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/disallow-crossorigin.html	Promise rejection should be muted if the rejected promise is handled in cross-origin non-CORS script	NOTRUN
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/disallow-crossorigin.html	Promise rejection should be muted if the rejected promise is handled in unhandledrejection event handler in cross-origin non-CORS script	NOTRUN
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/disallow-crossorigin.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-event-constructor.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-event-during-parse.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-attached-in-event.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-iframe.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-onerror.html	Throwing inside an unhandledrejection handler invokes the error handler.	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-onerror.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-queueTask after promise creation/rejection, plus many promise microtasks, is too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-queueTask after promise creation/rejection, plus promise microtasks, is too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-queueTask before promise creation/rejection, plus many promise microtasks, is too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-task delay before attaching a handler causes unhandledrejection	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: delaying handling rejected promise created from createImageBitmap will cause both events to fire	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	microtask nesting: attaching a handler inside a combination of mutationObserverMicrotask + promise microtasks, all inside a queueTask	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	microtask nesting: attaching a handler inside a combination of promise microtasks + mutationObserverMicrotask, all inside a queueTask	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	no unhandledrejection/rejectionhandled: all inside a queued task, a rejection handler attached synchronously to a promise created from returning a Promise.reject-created promise in a fulfillment handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	no unhandledrejection/rejectionhandled: rejection handler attached synchronously to a promise created from createImageBitmap	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	unhandledrejection: from a task-delayed rejection	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	unhandledrejection: from createImageBitmap which is UA triggered	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: a task delay before attaching a handler prevents unhandledrejection	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: delaying handling rejected promise created from createImageBitmap will cause both events to fire	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask after promise creation/rejection, plus many promise microtasks, is not too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask after promise creation/rejection, plus promise microtasks, is not too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask before promise creation/rejection, plus many promise microtasks, is not too late to attach a rejection handler	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	no unhandledrejection/rejectionhandled: rejection handler attached synchronously to a promise created from createImageBitmap	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (1)	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (2)	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	rejectionhandled is dispatched from a queued task, and not immediately	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	unhandledrejection: from a task-delayed rejection	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	unhandledrejection: from createImageBitmap which is UA triggered	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.serviceworker.https.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-resolution-order.html	Promise rejection ordering	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-resolution-order.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-parse-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-parse-error.html	correct line number passed to window.onerror	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-runtime-error-throw.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-runtime-error-throw.html	correct line number passed to window.onerror	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-runtime-error.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-runtime-error.html	correct line number passed to window.onerror	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-1.html	The error event from an event listener should fire on that listener's global	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-1.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-2.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-3.html	The error event from an event listener should fire on that listener's global	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-3.html	__harness__	ERROR
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-4.html	The error event from an event listener should fire on that listener's global	FAIL
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-4.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-5.html	__harness__	OK
+html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-5.html	window.onerror listener reports the exception in global object of its callback	FAIL
+html/webappapis/scripting/reporterror-cross-realm-method.html	__harness__	OK
+html/webappapis/scripting/reporterror-cross-realm-method.html	self.reportError() dispatches an "error" event for this's relevant global object	FAIL
+html/webappapis/scripting/reporterror.any.js	__harness__	OK
+html/webappapis/scripting/reporterror.any.js	self.reportError(1)	FAIL
+html/webappapis/scripting/reporterror.any.js	self.reportError(undefined)	FAIL
+html/webappapis/scripting/reporterror.any.worker.html	__harness__	OK
+html/webappapis/scripting/reporterror.any.worker.html	self.reportError(1)	FAIL
+html/webappapis/scripting/reporterror.any.worker.html	self.reportError(undefined)	FAIL
 html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Array instance	FAIL
 html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Date instance	FAIL
 html/webappapis/structured-clone/structured-clone-cross-realm-method.html	Object instance	FAIL
@@ -5671,7 +5809,7 @@ workers/Worker-multi-port.html	Test postMessage with two ports.	FAIL
 workers/Worker-multi-port.html	__harness__	OK
 workers/Worker-nested-importScripts-error.html	__harness__	OK
 workers/Worker-postMessage-happens-in-parallel.https.html	Tests that calling "worker.postMessage()" will occur truly in parallel to the main JS thread	TIMEOUT
-workers/Worker-postMessage-happens-in-parallel.https.html	__harness__	TIMEOUT
+workers/Worker-postMessage-happens-in-parallel.https.html	__harness__	ERROR
 workers/Worker-replace-event-handler.any.worker.html	__harness__	OK
 workers/Worker-replace-global-constructor.any.worker.html	__harness__	OK
 workers/Worker-replace-self.any.worker.html	__harness__	OK
@@ -5963,7 +6101,7 @@ workers/modules/dedicated-worker-options-credentials.html	new Worker() with type
 workers/modules/dedicated-worker-options-credentials.html	new Worker() with type=module and default credentials option should behave as credentials=same-origin and send the credentials for same-origin static imports	NOTRUN
 workers/modules/dedicated-worker-options-type.html	__harness__	OK
 workers/modules/dedicated-worker-parse-error-failure.html	__harness__	OK
-workers/name-property.html	__harness__	TIMEOUT
+workers/name-property.html	__harness__	ERROR
 workers/nested_worker.worker.html	Nested worker	FAIL
 workers/nested_worker.worker.html	__harness__	OK
 workers/nested_worker_close_from_parent_worker.html	Test terminating a nested workers by calling terminate() from its parent worker	FAIL
@@ -5976,7 +6114,7 @@ workers/nested_worker_sync_xhr.worker.html	Nested worker that issues a sync XHR	
 workers/nested_worker_sync_xhr.worker.html	__harness__	OK
 workers/nested_worker_terminate_from_document.html	Test terminating a chain of nested workers by calling terminate() from the owning document	FAIL
 workers/nested_worker_terminate_from_document.html	__harness__	OK
-workers/opaque-origin.html	__harness__	TIMEOUT
+workers/opaque-origin.html	__harness__	ERROR
 workers/postMessage_DataCloneErr.htm	__harness__	OK
 workers/postMessage_block.https.html	__harness__	OK
 workers/postMessage_block.https.html	postMessage and block	FAIL
@@ -6020,7 +6158,6 @@ workers/semantics/interface-objects/001.worker.html	The ImageData interface obje
 workers/semantics/interface-objects/001.worker.html	The MessageChannel interface object should be exposed.	FAIL
 workers/semantics/interface-objects/001.worker.html	The MessagePort interface object should be exposed.	FAIL
 workers/semantics/interface-objects/001.worker.html	The Path2D interface object should be exposed.	FAIL
-workers/semantics/interface-objects/001.worker.html	The PromiseRejectionEvent interface object should be exposed.	FAIL
 workers/semantics/interface-objects/001.worker.html	The TextMetrics interface object should be exposed.	FAIL
 workers/semantics/interface-objects/001.worker.html	The WebSocket interface object should be exposed.	FAIL
 workers/semantics/interface-objects/001.worker.html	The Worker interface object should be exposed.	FAIL
@@ -6031,16 +6168,16 @@ workers/semantics/multiple-workers/001.html	shared	FAIL
 workers/semantics/multiple-workers/002.html	__harness__	OK
 workers/semantics/multiple-workers/003.html	__harness__	OK
 workers/semantics/multiple-workers/003.html	creating 3 nested dedicated workers	FAIL
-workers/semantics/multiple-workers/004.html	__harness__	TIMEOUT
-workers/semantics/multiple-workers/004.html	shared worker with multiple documents	NOTRUN
+workers/semantics/multiple-workers/004.html	__harness__	OK
+workers/semantics/multiple-workers/004.html	shared worker with multiple documents	FAIL
 workers/semantics/multiple-workers/008.html	__harness__	OK
 workers/semantics/multiple-workers/008.html	messagechannel in shared worker	FAIL
 workers/semantics/multiple-workers/exposure.any.js	SharedWorker exposure	FAIL
 workers/semantics/multiple-workers/exposure.any.js	__harness__	OK
 workers/semantics/multiple-workers/exposure.any.worker.html	Worker exposure	FAIL
 workers/semantics/multiple-workers/exposure.any.worker.html	__harness__	OK
-workers/semantics/navigation/001.html	__harness__	TIMEOUT
-workers/semantics/navigation/001.html	navigating	NOTRUN
+workers/semantics/navigation/001.html	__harness__	OK
+workers/semantics/navigation/001.html	navigating	FAIL
 workers/semantics/navigation/002.html	__harness__	OK
 workers/semantics/reporting-errors/001.html	__harness__	OK
 workers/semantics/reporting-errors/001.html	shared worker, not handled	FAIL
@@ -6075,7 +6212,7 @@ workers/semantics/structured-clone/dedicated.html	Object ImageData object, Image
 workers/semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 transparent black	FAIL
 workers/semantics/structured-clone/dedicated.html	OffscreenCanvas	FAIL
 workers/semantics/structured-clone/dedicated.html	__harness__	OK
-workers/semantics/structured-clone/shared.html	__harness__	TIMEOUT
+workers/semantics/structured-clone/shared.html	__harness__	ERROR
 workers/semantics/xhr/001.html	__harness__	OK
 workers/semantics/xhr/002.html	__harness__	ERROR
 workers/semantics/xhr/002.html	sync XMLHttpRequest in dedicated worker	TIMEOUT

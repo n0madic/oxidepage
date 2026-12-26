@@ -606,6 +606,36 @@ pub fn html_name(local: LocalName) -> QualName {
     QualName::new(None, ns!(html), local)
 }
 
+/// HTML "rules for parsing integers": optional leading ASCII whitespace, an
+/// optional sign, then digits; trailing garbage is ignored. `None` on no
+/// digits or an `i32` overflow.
+#[must_use]
+pub fn parse_integer(input: &str) -> Option<i32> {
+    let s = input.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
+    let (negative, rest) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let magnitude: i64 = rest[..digits].parse().ok()?;
+    let value = if negative { -magnitude } else { magnitude };
+    i32::try_from(value).ok()
+}
+
+/// HTML "rules for parsing non-negative integers", up to the largest that an
+/// attribute of numbers can reflect.
+#[must_use]
+pub fn parse_non_negative_integer(input: &str) -> Option<u32> {
+    u32::try_from(parse_integer(input)?).ok()
+}
+
+/// The width and height a `<canvas>` has without attributes that say so.
+pub const DEFAULT_CANVAS_SIZE: (u32, u32) = (300, 150);
+
 /// Helper for building no-namespace attribute names.
 #[must_use]
 pub fn attr_name(local: LocalName) -> QualName {

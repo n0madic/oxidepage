@@ -150,6 +150,10 @@ pub struct ScriptError {
     pub stack: Vec<StackFrame>,
     /// Unix-epoch milliseconds, from the page's monotonic time origin.
     pub timestamp: f64,
+    /// It is another site's script that failed, and one that the page may not
+    /// read: the page was told no more than that (HTML's "muted errors"). For
+    /// whoever shows page content the text of this error.
+    pub muted: bool,
 }
 
 impl ScriptError {
@@ -164,6 +168,7 @@ impl ScriptError {
             message: error.to_string(),
             stack: error.stack().to_vec(),
             timestamp,
+            muted: false,
         }
     }
 
@@ -177,6 +182,7 @@ impl ScriptError {
             message,
             stack: Vec::new(),
             timestamp,
+            muted: false,
         }
     }
 

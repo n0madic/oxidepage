@@ -254,6 +254,44 @@ try {
     assert(String(error).includes('fixture blew up'), `unexpected error: ${error}`);
   });
 
+  await check('pageerror is what the page left unhandled', async () => {
+    await page.goto(`${base}/index.html`);
+    const seen = [];
+    // The endpoint sends the text with the name in front, and no exception object
+    // for Puppeteer to take it from.
+    const note = (error) => seen.push(error.message.replace(/^Error: /, ''));
+    page.on('pageerror', note);
+    try {
+      const told = await page.evaluate(async () => {
+        const task = () => new Promise((resolve) => setTimeout(resolve, 10));
+        const told = [];
+        onunhandledrejection = (e) => { told.push(e.reason.message); };
+        const late = Promise.reject(new Error('rejected'));
+        await task();
+        late.catch(() => {});
+        onunhandledrejection = (e) => { told.push(e.reason.message); e.preventDefault(); };
+        Promise.reject(new Error('rejected and handled'));
+        onerror = (message) => { told.push(message); return true; };
+        setTimeout(() => { throw new Error('thrown and handled'); });
+        await task();
+        onerror = null;
+        setTimeout(() => { throw new Error('thrown'); });
+        await task();
+        return told.join();
+      });
+      assertEqual(told, 'rejected,rejected and handled,Uncaught Error: thrown and handled', 'the page');
+      // The rejection of an evaluation that is awaited is its answer.
+      const answer = await page
+        .evaluate(async () => { await 0; throw new Error('for the driver'); })
+        .catch((error) => error.message);
+      assertEqual(answer, 'for the driver', 'evaluate');
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      assertEqual(seen.join(), 'rejected,thrown', 'pageerror');
+    } finally {
+      page.off('pageerror', note);
+    }
+  });
+
   await check('page.goBack', async () => {
     await page.goto(`${base}/index.html`);
     await page.goto(`${base}/other.html`);

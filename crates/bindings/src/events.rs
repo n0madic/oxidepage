@@ -278,6 +278,12 @@ pub enum EventDetail {
         world: WorldId,
         value: JsValue,
     },
+    /// What a `PromiseRejectionEvent` is about, likewise of one world.
+    Rejection {
+        world: WorldId,
+        promise: JsValue,
+        reason: JsValue,
+    },
     /// `MessageEvent.data` and `PopStateEvent.state`: every world reads its own
     /// copy, rather than one world seeing the value and the rest `null`.
     Shared(SharedValue),
@@ -464,11 +470,17 @@ impl EventData {
     /// nothing any world could observe.
     pub(crate) fn release_values_of(&mut self, world: WorldId) {
         match &mut self.detail {
-            EventDetail::Value { world: owner, .. } if *owner == world => {
+            EventDetail::Value { world: owner, .. }
+            | EventDetail::Rejection { world: owner, .. }
+                if *owner == world =>
+            {
                 self.detail = EventDetail::None;
             }
             EventDetail::Shared(shared) => shared.live.retain(|(owner, _)| *owner != world),
-            EventDetail::None | EventDetail::Node(_) | EventDetail::Value { .. } => {}
+            EventDetail::None
+            | EventDetail::Node(_)
+            | EventDetail::Value { .. }
+            | EventDetail::Rejection { .. } => {}
         }
     }
 

@@ -78,7 +78,7 @@ pub(crate) fn import_scripts(
                 cx.report_engine_error(format!("importScripts: '{url}': {reason}"));
                 network_error("the script could not be loaded")
             })?;
-        match cx.scope.eval(&script.source, &script.url) {
+        match crate::errors::eval_script(cx, &script.source, &script.url, script.muted_errors) {
             Ok(_) => {}
             Err(_) if script.muted_errors => {
                 return Err(network_error("the script of another origin threw"));

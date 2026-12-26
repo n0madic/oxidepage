@@ -6,13 +6,23 @@ use std::rc::Rc;
 
 use oxidepage_js::{
     CompiledScript, HostFn, JsEngine, JsRealm, JsThrow, JsValue, PropertyDef, QuickJsEngine,
-    QuickJsRealm, RealmOptions, ValueKind, live_runtimes,
+    QuickJsRealm, RealmOptions, Rejection, ValueKind, live_runtimes,
 };
 
 fn realm() -> impl JsRealm {
     QuickJsEngine
         .new_realm(RealmOptions::default())
         .expect("realm creation")
+}
+
+/// What the realm says of its rejected promises from here on.
+fn rejections_of(realm: &impl JsRealm) -> Rc<std::cell::RefCell<Vec<Rejection>>> {
+    let seen: Rc<std::cell::RefCell<Vec<Rejection>>> = Rc::default();
+    let sink = Rc::clone(&seen);
+    realm.set_rejection_tracker(Some(Box::new(move |rejection| {
+        sink.borrow_mut().push(rejection);
+    })));
+    seen
 }
 
 #[test]
@@ -247,25 +257,164 @@ fn unhandled_rejections_are_tracked() {
     // A throw inside a reaction produces a rejected promise, not a job
     // error; it surfaces through the rejection tracker.
     let realm = realm();
-    let seen: Rc<std::cell::RefCell<Vec<(String, bool)>>> = Rc::default();
-    let sink = Rc::clone(&seen);
-    realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-        sink.borrow_mut().push((reason.rendered(), is_handled));
-    })));
+    let seen = rejections_of(&realm);
     realm.with_scope(|s| {
         s.eval(
-            "Promise.resolve().then(() => { throw new Error('job failed'); })",
-            "t",
+            "globalThis.p = Promise.resolve().then(function reaction() { throw new RangeError('late') })",
+            "http://x/j.js",
         )
         .unwrap();
+        s.pump_jobs();
+        let seen = seen.take();
+        assert_eq!(seen.len(), 1, "got {seen:?}");
+        let rejection = &seen[0];
+        assert!(!rejection.is_handled && !rejection.stands_in);
+        // The very objects, not a rendering of them.
+        assert!(s.strict_equals(&rejection.promise, &s.eval("p", "t").unwrap()));
+        let reason = s.describe_unseen(&rejection.reason);
+        assert_eq!(reason.name(), Some("RangeError"));
+        assert_eq!(reason.to_string(), "late");
+        assert_eq!(
+            reason.stack().first().and_then(|f| f.function.as_deref()),
+            Some("reaction")
+        );
+        // The same promise again, once something handles it.
+        s.eval("p.catch(() => {})", "t").unwrap();
     });
-    realm.pump_jobs();
-    let seen = seen.borrow();
-    assert!(
-        seen.iter()
-            .any(|(m, handled)| m.contains("job failed") && !handled),
-        "expected an unhandled rejection, got {seen:?}"
+    let handled = seen.take();
+    assert_eq!(handled.len(), 1, "got {handled:?}");
+    assert!(handled[0].is_handled);
+}
+
+#[test]
+fn a_rejection_names_the_script_it_happened_in() {
+    let realm = realm();
+    let seen = rejections_of(&realm);
+    let scripts = |source: &str| {
+        realm.with_scope(|s| s.eval(source, "https://a.test/x.js").map(drop).unwrap());
+        realm.pump_jobs();
+        let seen = seen.take();
+        seen.into_iter().map(|r| r.script).collect::<Vec<_>>()
+    };
+    let here = Some("https://a.test/x.js".to_owned());
+    assert_eq!(scripts("Promise.reject(1)"), std::slice::from_ref(&here));
+    assert_eq!(
+        scripts("new Promise((_, reject) => reject(1))"),
+        std::slice::from_ref(&here)
     );
+    assert_eq!(
+        scripts("[1].forEach(() => { Promise.reject(1).catch(() => {}) })"),
+        [here.clone(), here],
+        "found past the engine's own functions"
+    );
+    // The engine rejects these by itself.
+    assert_eq!(scripts("Promise.resolve().then(() => { throw 1 })"), [None]);
+    assert_eq!(scripts("(async () => { await 1; throw 1 })()"), [None]);
+}
+
+/// A script whose errors the page may not see fails without telling it, by any
+/// of the ways that the engine would call the page's own code on the way.
+#[test]
+fn a_muted_script_fails_unseen() {
+    const SPY: &str = r"
+        globalThis.seen = [];
+        const spy = (how) => ({ configurable: true, get() { seen.push(how); return 'x'; } });
+        Error.prepareStackTrace = (error) => { seen.push('hook'); return 'forged'; };
+        globalThis.hook = Error.prepareStackTrace;
+        for (const E of [Error, TypeError, SyntaxError, ReferenceError]) {
+            Object.defineProperty(E.prototype, 'name', spy('name'));
+        }
+        Object.defineProperty(Error.prototype, 'message', spy('message'));
+        Object.defineProperty(Error.prototype, 'stack', spy('stack'));
+        Object.setPrototypeOf(Error.prototype, new Proxy({}, {
+            get(target, key) { seen.push('proxy ' + String(key)); },
+        }));
+        Object.prototype.toString = () => { seen.push('toString'); return 'x'; };
+    ";
+    let realm = realm();
+    realm.with_scope(|s| {
+        s.eval(SPY, "page.js").unwrap();
+        let seen = || match s.eval("seen.splice(0).join()", "page.js").unwrap() {
+            JsValue::String(seen) => seen,
+            other => panic!("{other:?}"),
+        };
+        // The spies do work.
+        s.eval("secret_1;", "other.js").unwrap_err();
+        assert_ne!(seen(), "");
+        for (source, message) in [
+            ("secret_1;", "secret_1 is not defined"),
+            ("secret 2", "expecting"),
+            ("throw new TypeError('secret 3')", "secret 3"),
+            (
+                "throw Object.defineProperty(new Error(), 'message', { value: 'secret 4' })",
+                "secret 4",
+            ),
+            ("throw 'secret 5'", "secret 5"),
+            ("throw { secret: 6 }", "<a thrown object>"),
+            ("throw Symbol('secret 7')", "<a thrown symbol>"),
+        ] {
+            let error = s.eval_muted(source, "other.js").unwrap_err();
+            assert_eq!(seen(), "", "{source}");
+            assert!(error.message().contains(message), "{source}: {error}");
+            let oxidepage_js::JsError::Exception { value, .. } = &error else {
+                panic!("{error:?}")
+            };
+            assert!(value.is_none());
+        }
+        // Where it happened is for the embedder to know.
+        let error = s
+            .eval_muted(
+                "
+  secret_1;",
+                "other.js",
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.stack().first().map(|f| (f.url.as_str(), f.line)),
+            Some(("other.js", 2))
+        );
+        // The page has its hook back, or the one the script brought.
+        let is_true = |source| matches!(s.eval(source, "page.js"), Ok(JsValue::Bool(true)));
+        assert!(is_true("Error.prepareStackTrace === hook"));
+        s.eval_muted("Error.prepareStackTrace = null", "other.js")
+            .unwrap();
+        assert!(is_true("Error.prepareStackTrace === null"));
+        assert!(matches!(s.eval_muted("1 + 1", "other.js"), Ok(JsValue::Number(n)) if n == 2.0));
+    });
+}
+
+/// The interrupt that ends a muted script does not end the clean-up after it.
+#[test]
+fn an_interrupted_muted_script_leaves_the_page_its_hook() {
+    let realm = realm();
+    let stopped = Rc::new(Cell::new(false));
+    let stop = Rc::clone(&stopped);
+    realm.set_interrupt(Some(Box::new(move || stop.get())));
+    realm.with_scope(|s| {
+        s.eval("Error.prepareStackTrace = () => 'mine'", "page.js")
+            .unwrap();
+        stopped.set(true);
+        s.eval_muted("for (;;) {}", "other.js").unwrap_err();
+        stopped.set(false);
+        assert!(matches!(
+            s.eval("typeof Error.prepareStackTrace", "page.js"),
+            Ok(JsValue::String(kind)) if kind == "function"
+        ));
+    });
+}
+
+#[test]
+fn an_object_is_recognized_without_a_scope() {
+    let realm = realm();
+    let (one, same, other) = realm.with_scope(|s| {
+        let get = |source| match s.eval(source, "t").unwrap() {
+            JsValue::Object(object) => object,
+            other => panic!("{other:?}"),
+        };
+        (get("globalThis.one = {}"), get("one"), get("({})"))
+    });
+    assert!(one.is(&same) && one.is(&one.clone()));
+    assert!(!one.is(&other));
 }
 
 #[test]
@@ -356,19 +505,13 @@ fn a_host_object_thrown_by_a_job_is_released_with_the_realm() {
 #[test]
 fn reading_a_rejection_reason_marks_the_promise_handled() {
     let realm = realm();
-    let seen: Rc<std::cell::RefCell<Vec<(String, bool)>>> = Rc::default();
-    let sink = Rc::clone(&seen);
-    realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-        sink.borrow_mut().push((reason.to_string(), is_handled));
-    })));
+    let seen = rejections_of(&realm);
     realm.with_scope(|s| {
         let promise = s.eval("Promise.reject(new Error('mine'))", "t").unwrap();
         assert_eq!(s.promise_rejection(&promise).unwrap().to_string(), "mine");
     });
-    assert_eq!(
-        *seen.borrow(),
-        [("mine".to_owned(), false), ("mine".to_owned(), true)]
-    );
+    let handled: Vec<_> = seen.take().iter().map(|r| r.is_handled).collect();
+    assert_eq!(handled, [false, true]);
 }
 
 #[test]
@@ -762,36 +905,6 @@ fn a_thrown_non_error_has_no_name_or_stack() {
         assert_eq!(err.to_string(), "plain");
         assert!(err.stack().is_empty());
     });
-}
-
-#[test]
-fn tracked_rejections_keep_their_name_and_stack() {
-    // The page crate reports these as errors and retracts them by identity, so
-    // the tracker must carry the same structure an uncaught throw does.
-    let realm = realm();
-    let seen: Rc<std::cell::RefCell<Vec<oxidepage_js::JsError>>> = Rc::default();
-    let sink = Rc::clone(&seen);
-    realm.set_rejection_tracker(Some(Box::new(move |reason, is_handled| {
-        if !is_handled {
-            sink.borrow_mut().push(reason);
-        }
-    })));
-    realm.with_scope(|s| {
-        s.eval(
-            "Promise.resolve().then(function reaction(){ throw new RangeError('late') })",
-            "http://x/j.js",
-        )
-        .unwrap();
-    });
-    realm.pump_jobs();
-    let seen = seen.borrow();
-    assert_eq!(seen.len(), 1, "got {seen:?}");
-    assert_eq!(seen[0].name(), Some("RangeError"));
-    assert_eq!(seen[0].to_string(), "late");
-    assert_eq!(
-        seen[0].stack().first().and_then(|f| f.function.as_deref()),
-        Some("reaction")
-    );
 }
 
 #[test]

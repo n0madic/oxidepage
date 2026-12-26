@@ -38,10 +38,10 @@ use rquickjs::{
 };
 
 use crate::error::{JsError, JsThrow, StackFrame, parse_stack};
-use crate::value::{JsObject, JsValue};
+use crate::value::{JsObject, JsValue, ObjectRef};
 use crate::{
     HostCall, HostFn, JsEngine, JsRealm, JsScope, ModuleSource, PromiseState, PropertyDef,
-    RealmOptions, ValueKind,
+    RealmOptions, Rejection, ValueKind,
 };
 
 /// The QuickJS-NG engine backend.
@@ -112,6 +112,18 @@ struct Held {
     _rt: Rc<CountedRuntime>,
 }
 
+impl ObjectRef for Held {
+    fn is(&self, other: &JsObject) -> bool {
+        other
+            .downcast::<Self>()
+            .is_some_and(|other| self.value == other.value)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Queue of `(tag, data)` payloads of garbage-collected host objects.
 type FinalizedQueue = Rc<RefCell<Vec<(u32, u64)>>>;
 
@@ -122,10 +134,19 @@ struct Helpers {
     strict_equals: Persistent<Function<'static>>,
     /// `(ref) => value | undefined`, for a `WeakRef`.
     deref: Persistent<Function<'static>>,
+    /// `(error) => [name, message, stack]`, each a string or `undefined`, read
+    /// without calling anything that script has defined.
+    describe: Persistent<Function<'static>>,
+    /// `() => hook`: takes away `Error.prepareStackTrace`.
+    mute_traces: Persistent<Function<'static>>,
+    /// `(hook) => void`: gives it back, unless there is another by now.
+    unmute_traces: Persistent<Function<'static>>,
+    /// The realm's own `Promise.prototype`.
+    promise_prototype: Persistent<Value<'static>>,
 }
 
-/// Runs in every realm before anything else does. Returns `[defineProperty,
-/// strictEquals, deref, root, ref]`, the last two being the halves of
+/// Runs in every realm before anything else does. Returns the parts of
+/// [`Helpers`] in their order, and then `root` and `ref`, the halves of
 /// [`Gone`].
 ///
 /// The engine's `FinalizationRegistry` remembers the context it was made in
@@ -138,8 +159,14 @@ struct Helpers {
 /// freed. A number is not an object, so that is all the setter is ever given.
 /// Script gets what it set back from here, and like in Chrome no frames for
 /// anything but a number.
+///
+/// `describe` is for an error that script must not learn of. A getter, or a
+/// proxy further up the chain, that script has put on a prototype would be
+/// handed the error itself, so this looks for data properties only.
 const PRELUDE: &str = r#"(() => {
-    const { defineProperty, getOwnPropertyDescriptor, setPrototypeOf } = Object;
+    const {
+        defineProperty, getOwnPropertyDescriptor, getPrototypeOf, setPrototypeOf,
+    } = Object;
     const { apply, construct } = Reflect;
     const { deref } = WeakRef.prototype;
     const Native = FinalizationRegistry;
@@ -163,11 +190,39 @@ const PRELUDE: &str = r#"(() => {
         },
     }, "stackTraceLimit");
     defineProperty(Error, "stackTraceLimit", { get, set });
+    const hook = getOwnPropertyDescriptor(Error, "prepareStackTrace");
+    const stack = getOwnPropertyDescriptor(Error.prototype, "stack").get;
+    const read = (error, key) => {
+        for (let at = error, depth = 0; at !== null && depth < 100; depth++) {
+            const found = getOwnPropertyDescriptor(at, key);
+            if (found !== undefined) {
+                return typeof found.value === "string" ? found.value : undefined;
+            }
+            at = getPrototypeOf(at);
+        }
+    };
     const root = Function.prototype;
     return [
         defineProperty,
         (a, b) => a === b,
         (ref) => apply(deref, ref, []),
+        (error) => {
+            const trace = apply(stack, error, []);
+            return [
+                read(error, "name"),
+                read(error, "message"),
+                typeof trace === "string" ? trace : read(error, "stack"),
+            ];
+        },
+        () => {
+            const muted = apply(hook.get, Error, []);
+            apply(hook.set, Error, [undefined]);
+            return muted;
+        },
+        (muted) => {
+            if (apply(hook.get, Error, []) === undefined) apply(hook.set, Error, [muted]);
+        },
+        Promise.prototype,
         root,
         setPrototypeOf(new WeakRef(root), null),
     ];
@@ -247,6 +302,46 @@ impl Heap {
             .find(|realm| realm.context.as_raw() == raw)
     }
 
+    /// The live realm that `promise` was made in, by the prototype it was made
+    /// with: a promise is rejected in the realm of whoever does it, which can be
+    /// another. Runs no script. Not looked for where there is only one realm.
+    fn realm_of_promise<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        promise: &Value<'js>,
+    ) -> Option<Rc<RealmInner>> {
+        /// Deeper than any class hierarchy, and an end to a chain made to have
+        /// none.
+        const MAX_DEPTH: usize = 100;
+        let realms: Vec<_> = {
+            let realms = self.realms.borrow();
+            realms.iter().filter_map(Weak::upgrade).collect()
+        };
+        if realms.len() < 2 {
+            return None;
+        }
+        let own: Vec<_> = realms
+            .iter()
+            .filter_map(|realm| {
+                let own = realm.helpers.promise_prototype.clone().restore(ctx).ok()?;
+                Some((own, realm))
+            })
+            .collect();
+        let mut at = promise.as_object()?.get_prototype();
+        for _ in 0..MAX_DEPTH {
+            let object = at?;
+            if let Some((_, realm)) = own.iter().find(|(own, _)| own == object.as_value()) {
+                return Some(Rc::clone(realm));
+            }
+            // The next step would call the proxy's handler.
+            if object.is_proxy() {
+                return None;
+            }
+            at = object.get_prototype();
+        }
+        None
+    }
+
     /// The realm that stands in for one that is gone: that of the caller, or
     /// the one whose scope is running when the caller's is gone too.
     fn stand_in(&self, caller: &Ctx<'_>) -> Option<Rc<RealmInner>> {
@@ -309,6 +404,14 @@ impl Heap {
         *self.gone.borrow_mut() = kept;
     }
 
+    /// Runs `f`, which must not call script, out of reach of the interrupt.
+    fn without_interrupt<T>(&self, f: impl FnOnce() -> T) -> T {
+        let outer = self.uninterrupted.replace(true);
+        let result = f();
+        self.uninterrupted.set(outer);
+        result
+    }
+
     /// Runs `f` with `realm`'s context and its function that reads a weak
     /// reference. That allocates nothing and runs no script, so all that could
     /// stop it is the interrupt.
@@ -317,13 +420,12 @@ impl Heap {
         realm: &Rc<RealmInner>,
         f: impl for<'js> FnOnce(&Ctx<'js>, Function<'js>) -> rquickjs::Result<T>,
     ) -> T {
-        self.uninterrupted.set(true);
-        let entered = self.enter(realm);
-        let read = realm
-            .context
-            .with(|ctx| f(&ctx, realm.helpers.deref.clone().restore(&ctx)?));
-        drop(entered);
-        self.uninterrupted.set(false);
+        let read = self.without_interrupt(|| {
+            let _entered = self.enter(realm);
+            realm
+                .context
+                .with(|ctx| f(&ctx, realm.helpers.deref.clone().restore(&ctx)?))
+        });
         // Going on without knowing which contexts are alive is not an option.
         read.expect("a weak reference can always be read")
     }
@@ -381,7 +483,7 @@ fn anchor_stack(context: &Context) {
     unsafe { qjs::JS_UpdateStackTop(context.get_runtime_ptr()) }
 }
 
-type RejectionTracker = Rc<dyn Fn(JsError, bool)>;
+type RejectionTracker = Rc<dyn Fn(Rejection)>;
 
 struct RealmInner {
     // Drop order matters: `state`, `helpers` and `kept` hold `Persistent`
@@ -418,6 +520,46 @@ impl RealmInner {
         // vouches for the lock.
         unsafe { Ctx::from_raw(self.context.as_raw()) }
     }
+
+    /// Engine value → neutral value, by a reference of `ctx`.
+    fn keep<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>) -> JsValue {
+        if value.is_undefined() {
+            JsValue::Undefined
+        } else if value.is_null() {
+            JsValue::Null
+        } else if let Some(b) = value.as_bool() {
+            JsValue::Bool(b)
+        } else if let Some(n) = value.as_number() {
+            JsValue::Number(n)
+        } else if let Some(s) = value.as_string() {
+            JsValue::String(string_to_lossy(s))
+        } else {
+            self.keep_ref(ctx, value)
+        }
+    }
+
+    /// The same for a value that is known to be no primitive.
+    fn keep_ref<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>) -> JsValue {
+        JsValue::Object(self.hold(ctx, rehome(ctx, value)))
+    }
+
+    fn hold<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>) -> JsObject {
+        JsObject::new(Rc::new(Held {
+            value: Persistent::save(ctx, value),
+            _rt: Rc::clone(&self.heap.rt),
+        }))
+    }
+}
+
+/// The file name of the innermost script on the stack. `None` when none is, as
+/// in a promise job that the engine runs itself.
+fn running_script(ctx: &Ctx<'_>) -> Option<String> {
+    /// How far to look past the engine's own functions, which have no name to
+    /// give: script calls them, and they do not call each other for long.
+    const MAX_LEVELS: isize = 8;
+    (0..MAX_LEVELS)
+        .find_map(|level| ctx.script_or_module_name(level))
+        .and_then(|name| name.to_string().ok())
 }
 
 /// A QuickJS realm.
@@ -604,10 +746,14 @@ fn run_prelude(ctx: &Ctx<'_>) -> Result<(Helpers, Gone), JsError> {
             define_property: function(0)?,
             strict_equals: function(1)?,
             deref: function(2)?,
+            describe: function(3)?,
+            mute_traces: function(4)?,
+            unmute_traces: function(5)?,
+            promise_prototype: value(6)?,
         },
         Gone {
-            _root: value(3)?,
-            weak: value(4)?,
+            _root: value(7)?,
+            weak: value(8)?,
             _counted: CountedRealm::new(),
         },
     ))
@@ -688,7 +834,7 @@ impl JsRealm for QuickJsRealm {
         ));
     }
 
-    fn set_rejection_tracker(&self, callback: Option<Box<dyn Fn(JsError, bool)>>) {
+    fn set_rejection_tracker(&self, callback: Option<Box<dyn Fn(Rejection)>>) {
         *self.inner.rejections.borrow_mut() = callback.map(Rc::from);
         if self.inner.heap.tracks_rejections.replace(true) {
             return;
@@ -698,23 +844,25 @@ impl JsRealm for QuickJsRealm {
             .heap
             .rt
             .set_host_promise_rejection_tracker(Some(Box::new(
-                move |ctx, _promise, reason, is_handled| {
-                    let Some(realm) = heap.upgrade().and_then(|heap| heap.stand_in(&ctx)) else {
+                move |ctx, promise, reason, is_handled| {
+                    let Some(heap) = heap.upgrade() else { return };
+                    let own = heap
+                        .realm_of_promise(&ctx, &promise)
+                        .or_else(|| heap.realm_of(&ctx));
+                    let stands_in = own.is_none();
+                    let Some(realm) = own.or_else(|| heap.stand_in(&ctx)) else {
                         return;
                     };
                     let Some(callback) = realm.rejections.borrow().clone() else {
                         return;
                     };
-                    let (name, message, stack) = split_exception(&reason);
-                    callback(
-                        JsError::Exception {
-                            name,
-                            message,
-                            stack,
-                            value: None,
-                        },
+                    callback(Rejection {
+                        promise: realm.keep(&ctx, promise),
+                        reason: realm.keep(&ctx, reason),
                         is_handled,
-                    );
+                        script: running_script(&ctx),
+                        stands_in,
+                    });
                 },
             )));
     }
@@ -819,34 +967,15 @@ impl<'js> QuickScope<'js> {
     /// Engine value → neutral value. Primitives convert eagerly; everything
     /// else becomes a persistent reference.
     fn import(&self, value: Value<'js>) -> JsValue {
-        if value.is_undefined() {
-            JsValue::Undefined
-        } else if value.is_null() {
-            JsValue::Null
-        } else if let Some(b) = value.as_bool() {
-            JsValue::Bool(b)
-        } else if let Some(n) = value.as_number() {
-            JsValue::Number(n)
-        } else if let Some(s) = value.as_string() {
-            JsValue::String(string_to_lossy(s))
-        } else {
-            self.import_ref(value)
-        }
+        self.inner.keep(&self.ctx, value)
     }
 
     fn import_ref(&self, value: Value<'js>) -> JsValue {
-        JsValue::Object(self.hold(rehome(&self.ctx, value)))
+        self.inner.keep_ref(&self.ctx, value)
     }
 
     fn import_obj(&self, object: Object<'js>) -> JsObject {
-        self.hold(object.into_value())
-    }
-
-    fn hold(&self, value: Value<'js>) -> JsObject {
-        JsObject::new(Rc::new(Held {
-            value: Persistent::save(&self.ctx, value),
-            _rt: Rc::clone(&self.inner.heap.rt),
-        }))
+        self.inner.hold(&self.ctx, object.into_value())
     }
 
     /// Neutral value → engine value.
@@ -863,8 +992,7 @@ impl<'js> QuickScope<'js> {
 
     fn export_obj(&self, object: &JsObject) -> rquickjs::Result<Value<'js>> {
         let held = object
-            .0
-            .downcast_ref::<Held>()
+            .downcast::<Held>()
             .ok_or(rquickjs::Error::UnrelatedRuntime)?;
         Ok(rehome(&self.ctx, held.value.clone().restore(&self.ctx)?))
     }
@@ -937,6 +1065,65 @@ impl<'js> QuickScope<'js> {
             message,
             stack,
             value: Some(self.import(caught)),
+        }
+    }
+
+    fn eval_script(&self, source: &str, filename: &str) -> rquickjs::Result<Value<'js>> {
+        let mut opts = EvalOptions::default();
+        opts.global = true;
+        opts.strict = false;
+        opts.promise = false;
+        opts.filename = Some(filename.to_owned());
+        self.ctx.eval_with_options(source, opts)
+    }
+
+    /// Calls one of the [`Helpers`], which are the engine's own and call no
+    /// script, so nothing need stop them.
+    fn own_helper(
+        &self,
+        helper: &Persistent<Function<'static>>,
+        args: impl rquickjs::function::IntoArgs<'js>,
+    ) -> Option<Value<'js>> {
+        self.inner.heap.without_interrupt(|| {
+            let helper = helper.clone().restore(&self.ctx).ok()?;
+            let result = helper.call(args);
+            if result.is_err() && self.ctx.has_exception() {
+                let _ = self.ctx.catch();
+            }
+            result.ok()
+        })
+    }
+
+    /// What `thrown` is, for the embedder alone: nothing that script defined is
+    /// called, and the value is not passed on.
+    fn describe(&self, thrown: Value<'js>) -> JsError {
+        if thrown.is_error() {
+            let parts = self
+                .own_helper(&self.inner.helpers.describe, (thrown,))
+                .and_then(Value::into_array);
+            let part = |index| {
+                let part = parts.as_ref()?.get::<Value<'_>>(index).ok()?;
+                part.as_string().map(string_to_lossy)
+            };
+            return JsError::Exception {
+                name: part(0).filter(|name| !name.is_empty()),
+                message: part(1).unwrap_or_else(|| "<no message>".into()),
+                stack: part(2).map_or_else(Vec::new, |stack| parse_stack(&stack)),
+                value: None,
+            };
+        }
+        // A primitive has nothing on it for script to have changed, but for the
+        // two kinds whose text comes from a method.
+        let message = if thrown.is_object() || thrown.is_symbol() || thrown.is_big_int() {
+            format!("<a thrown {}>", thrown.type_name())
+        } else {
+            render_thrown_value(&thrown)
+        };
+        JsError::Exception {
+            name: None,
+            message,
+            stack: Vec::new(),
+            value: None,
         }
     }
 
@@ -1118,14 +1305,36 @@ impl<'js> JsScope for QuickScope<'js> {
     }
 
     fn eval(&self, source: &str, filename: &str) -> Result<JsValue, JsError> {
-        let mut opts = EvalOptions::default();
-        opts.global = true;
-        opts.strict = false;
-        opts.promise = false;
-        opts.filename = Some(filename.to_owned());
-        match self.ctx.eval_with_options::<Value<'js>, _>(source, opts) {
+        match self.eval_script(source, filename) {
             Ok(v) => Ok(self.import(v)),
             Err(e) => Err(self.error_from(e)),
+        }
+    }
+
+    fn eval_muted(&self, source: &str, filename: &str) -> Result<JsValue, JsError> {
+        let helpers = &self.inner.helpers;
+        // Out of reach of the interrupt, which may be what ends the script:
+        // the page would be left without what it had set.
+        let hook = self.own_helper(&helpers.mute_traces, ());
+        let result = self.eval_script(source, filename);
+        // Taken before anything else runs, or it would be raised there.
+        let result = result.map_err(|error| {
+            if error.is_exception() || self.ctx.has_exception() {
+                self.describe(self.ctx.catch())
+            } else {
+                JsError::Engine(error.to_string())
+            }
+        });
+        if let Some(hook) = hook.filter(|hook| !hook.is_undefined()) {
+            let _ = self.own_helper(&helpers.unmute_traces, (hook,));
+        }
+        result.map(|value| self.import(value))
+    }
+
+    fn describe_unseen(&self, thrown: &JsValue) -> JsError {
+        match self.export(thrown) {
+            Ok(value) => self.describe(value),
+            Err(e) => self.error_from(e),
         }
     }
 

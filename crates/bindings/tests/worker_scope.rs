@@ -260,6 +260,7 @@ fn a_worker_has_exactly_these_globals() {
         ErrorEvent Event EventTarget File FileList FileReader FormData
         Headers MessageEvent Performance PerformanceEntry PerformanceMark PerformanceMeasure
         PerformanceObserver PerformanceObserverEntryList PerformanceResourceTiming ProgressEvent
+        PromiseRejectionEvent
         ReadableStream ReadableStreamDefaultController ReadableStreamDefaultReader Request Response
         TextDecoder TextEncoder URL URLSearchParams WorkerGlobalScope WorkerLocation
         WorkerNavigator WritableStream WritableStreamDefaultController WritableStreamDefaultWriter
@@ -269,6 +270,7 @@ fn a_worker_has_exactly_these_globals() {
         queueMicrotask reportError setInterval setTimeout structuredClone";
     const INHERITED: &str = "
         addEventListener dispatchEvent importScripts location navigator onerror
+        onrejectionhandled onunhandledrejection
         removeEventListener self";
 
     let bare = new_realm();
