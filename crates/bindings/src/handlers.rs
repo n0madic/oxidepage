@@ -29,7 +29,7 @@ use oxidepage_dom::node::attr_name;
 use oxidepage_js::JsValue;
 
 use crate::cx::BindCx;
-use crate::events::{EventTargetKey, HandlerSlot};
+use crate::events::{Callback, EventTargetKey, HandlerSlot};
 use crate::state::WorldId;
 
 /// Event types that have an event-handler content attribute (`on` + type).
@@ -125,10 +125,12 @@ pub(crate) fn resolve(
         let registry = cx.state.group.listeners.borrow();
         let slot = registry.handler(key, event_type);
         (
-            slot.and_then(|slot| Some((slot.owner, slot.function.clone()?))),
+            slot.and_then(|slot| Some((slot.id, slot.owner, slot.function.clone()?))),
             slot.and_then(|slot| slot.reflected.clone()),
         )
     };
+    let installed =
+        installed.and_then(|(id, owner, function)| Some((owner, cx.callback(id, &function)?)));
     if !HANDLER_EVENT_TYPES.contains(&event_type) {
         return installed;
     }
@@ -142,10 +144,10 @@ pub(crate) fn resolve(
     // handler — running author code the driver never asked for, with a different
     // `this` chain. Chrome does the same. An IDL assignment made *from* such a
     // world is a different thing and stays visible above.
-    let window = cx.frame_for(element).default_world();
-    if !cx.state.group.has(window) {
+    let window = window_showing(cx, element).filter(|&window| cx.state.group.has(window));
+    let Some(window) = window else {
         return installed;
-    }
+    };
     let source = attribute_source(cx, element, event_type);
     if source == reflected {
         // The slot is already in sync with the attribute (including "both
@@ -171,8 +173,20 @@ pub(crate) fn awaits_compilation(
     HANDLER_EVENT_TYPES.contains(&event_type)
         && source_element(cx, key, event_type).is_some_and(|element| {
             attribute_source(cx, element, event_type).is_some()
-                && cx.frame_for(element).default_world() == world
+                && window_showing(cx, element) == Some(world)
         })
+}
+
+/// The window that shows the document `element` is in. A document without one, a
+/// `DOMParser`'s or that of a removed frame, runs no script of its own.
+fn window_showing(cx: &BindCx<'_>, element: NodeId) -> Option<WorldId> {
+    let document = cx.state.dom.borrow().containing_document(element)?;
+    let own = &cx.state.frame;
+    if document == own.document() {
+        return Some(own.default_world());
+    }
+    let frame = own.global.frame_of_document(document)?;
+    Some(frame.default_world())
 }
 
 /// Puts `handler` in the slot for the script that is calling (`el.onclick = fn`),
@@ -196,13 +210,28 @@ pub(crate) fn assign(
     if handler.is_some() {
         cx.before_listening(key, event_type);
     }
+    install(cx, key, event_type, cx.adding(), handler, reflected);
+}
+
+fn install(
+    cx: &BindCx<'_>,
+    key: EventTargetKey,
+    event_type: &str,
+    owner: WorldId,
+    function: Option<JsValue>,
+    reflected: Option<String>,
+) {
     let slot = HandlerSlot {
-        owner: cx.adding(),
-        function: handler,
+        id: 0,
+        owner,
+        function: function.map(Callback::Here),
         reflected,
     };
     let mut registry = cx.state.group.listeners.borrow_mut();
-    registry.set_handler(key, event_type, slot);
+    let before = registry.set_handler(key, event_type, slot);
+    drop(registry);
+    cx.state.group.let_go(before);
+    cx.after_listening(key);
 }
 
 /// Compiles `source` (or clears the slot when the attribute is gone) and records
@@ -223,13 +252,7 @@ fn install_from_attribute(
     // not compile: the spec reports the syntax error and leaves the handler null
     // rather than throwing at dispatch. What it reflects is recorded even then,
     // so a broken handler is not recompiled (and re-reported) on every dispatch.
-    let slot = HandlerSlot {
-        owner: cx.state.id,
-        function: compiled.clone(),
-        reflected: source,
-    };
-    let mut registry = cx.state.group.listeners.borrow_mut();
-    registry.set_handler(key, event_type, slot);
+    install(cx, key, event_type, cx.state.id, compiled.clone(), source);
     compiled
 }
 

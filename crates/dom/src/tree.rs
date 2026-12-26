@@ -320,6 +320,10 @@ pub struct DomTree {
     /// still free). Only populated while wrappers exist (`pins` non-empty);
     /// entries are `NodeId` snapshots, revalidated at the drain boundary.
     pinned_connectivity: Vec<(NodeId, bool)>,
+    /// See [`DomTree::watch_adoptions_of`].
+    watched_documents: HashSet<NodeId>,
+    /// See [`DomTree::take_readopted`].
+    readopted: Vec<NodeId>,
     /// Live shadow root fragments (maintained by [`DomTree::attach_shadow`]
     /// and [`DomTree::free_subtree`]). Layout bails out of incremental
     /// patching while any exist.
@@ -412,6 +416,8 @@ impl DomTree {
             defined_names: HashMap::new(),
             custom_reactions: Vec::new(),
             pinned_connectivity: Vec::new(),
+            watched_documents: HashSet::new(),
+            readopted: Vec::new(),
             shadow_roots: HashSet::new(),
             shadow_cascade: HashMap::new(),
             slot_cache: RefCell::new(HashMap::new()),
@@ -882,6 +888,20 @@ impl DomTree {
     #[must_use]
     pub fn take_pinned_connectivity(&mut self) -> Vec<(NodeId, bool)> {
         std::mem::take(&mut self.pinned_connectivity)
+    }
+
+    /// Has [`Self::take_readopted`] report every node that comes into `document`
+    /// or leaves it, for as long as the document exists.
+    pub fn watch_adoptions_of(&mut self, document: NodeId) {
+        self.watched_documents.insert(document);
+    }
+
+    /// Removes and returns the nodes that have come into a watched document or
+    /// left one, ancestors first. Entries are snapshots; revalidate before use
+    /// (L3).
+    #[must_use]
+    pub fn take_readopted(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.readopted)
     }
 
     /// The custom-element state of `node`, or `Uncustomized` for non-elements.
@@ -1479,6 +1499,11 @@ impl DomTree {
         if self.node(root).owner == Some(owner) {
             return;
         }
+        let is_watched = !self.watched_documents.is_empty()
+            && [root, owner]
+                .into_iter()
+                .filter_map(|id| self.containing_document(id))
+                .any(|document| self.watched_documents.contains(&document));
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
             stack.extend(self.children(id));
@@ -1489,6 +1514,9 @@ impl DomTree {
                 if let Some(shadow) = el.shadow_root {
                     stack.push(shadow);
                 }
+            }
+            if is_watched {
+                self.readopted.push(id);
             }
             let previous = self.arena.node(id).owner;
             if previous == Some(owner) {
@@ -2490,6 +2518,9 @@ impl DomTree {
             }
             self.listeners.remove_node(id);
             self.observers.remove_node(id);
+            if !self.watched_documents.is_empty() {
+                self.watched_documents.remove(&id);
+            }
             self.arena.free(id);
         }
         Ok(())
@@ -2543,6 +2574,16 @@ impl DomTree {
                 self.pins.remove(&node);
             }
         }
+    }
+
+    /// The pinned nodes whose document is `document`, itself included, whether
+    /// they are in its tree or in none.
+    #[must_use]
+    pub fn pinned_in(&self, document: NodeId) -> Vec<NodeId> {
+        let pinned = self.pins.keys().copied();
+        pinned
+            .filter(|&id| self.containing_document(id) == Some(document))
+            .collect()
     }
 
     /// True if any node of the subtree rooted at `root` (including template

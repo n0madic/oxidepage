@@ -415,3 +415,52 @@ fn containing_document_answers_the_owning_document() {
     assert_eq!(tree.containing_document(inner), Some(doc2));
     assert_ne!(tree.containing_document(inner), Some(tree.document()));
 }
+
+// === Watched adoption ===
+
+#[test]
+fn a_watched_document_reports_who_comes_and_who_goes() {
+    let mut tree = parse("<div id=a><b>x</b></div><p></p>");
+    let (div, b, p) = (
+        find_element(&tree, "div"),
+        find_element(&tree, "b"),
+        find_element(&tree, "p"),
+    );
+    let text = tree.node(b).first_child().unwrap();
+    let page = tree.document();
+    let (watched, other) = (xml_doc(&mut tree), xml_doc(&mut tree));
+
+    // Nothing is reported unless somebody asked.
+    tree.adopt(p, other);
+    assert!(tree.take_readopted().is_empty());
+
+    tree.watch_adoptions_of(watched);
+    tree.adopt(div, watched);
+    assert_eq!(tree.take_readopted(), [div, b, text]);
+    // Within one document nobody changes it, and between two others it is not
+    // what was asked for.
+    tree.append_child(watched, div).unwrap();
+    tree.adopt(p, page);
+    assert!(tree.take_readopted().is_empty());
+    tree.adopt(b, page);
+    assert_eq!(tree.take_readopted(), [b, text]);
+
+    // The pinned nodes of a document, in its tree or in none.
+    let loose = tree.create_text_in(watched, "loose".into());
+    for node in [div, b, loose] {
+        tree.pin(node);
+    }
+    let mut pinned = tree.pinned_in(watched);
+    pinned.sort_by_key(|id| id.index());
+    let mut expected = vec![watched, div, loose];
+    expected.sort_by_key(|id| id.index());
+    assert_eq!(pinned, expected);
+
+    // A document that is gone is not watched any more.
+    for node in [div, loose] {
+        tree.unpin(node);
+    }
+    assert!(tree.free_detached_tree_if_unpinned(watched));
+    tree.adopt(p, other);
+    assert!(tree.take_readopted().is_empty());
+}

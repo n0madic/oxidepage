@@ -836,6 +836,9 @@ pub(crate) struct JsRefs {
     /// `(value) => WeakRef` and `(ref) => value | undefined`.
     pub new_weak_ref: JsValue,
     pub deref_weak_ref: JsValue,
+    /// `(objects, held) => boolean`: has each of the objects hold `held`, or
+    /// nothing if that is `undefined`, where the collector sees it.
+    pub give_to_hold: JsValue,
     pub collection_proxy: JsValue,
     /// Wraps a `WindowProxy` host object in the `Proxy` script holds.
     pub window_proxy: JsValue,
@@ -1180,6 +1183,9 @@ pub struct PageGlobal {
     /// window, by type. Only a hint of whom to ask: nothing is taken out before
     /// the runtime goes.
     listening: RefCell<HashMap<String, Vec<Weak<RealmGroup>>>>,
+    /// The runtimes that know of a document without a window
+    /// ([`crate::windowless`]).
+    windowless: RefCell<Vec<Weak<RealmGroup>>>,
     listening_version: Cell<u64>,
     /// Reaches another world's realm from a host callback. **Weak**: a strong
     /// edge would close the `Page -> WorldTable -> realm -> WorldState ->
@@ -1307,6 +1313,7 @@ impl PageGlobal {
             next_object_id: Cell::new(0),
             object_worlds: RefCell::new(HashMap::new()),
             listening: RefCell::new(HashMap::new()),
+            windowless: RefCell::new(Vec::new()),
             listening_version: Cell::new(0),
             enter: RefCell::new(Weak::<crate::state::NoWorlds>::new()),
             frame_host: RefCell::new(Weak::<crate::state::NoWorlds>::new()),
@@ -1623,6 +1630,22 @@ impl PageGlobal {
             }
         }
         self.listening_version.set(self.listening_version.get() + 1);
+    }
+
+    /// Has `group` hear of the nodes that go from one document to another.
+    pub(crate) fn note_windowless(&self, group: &Rc<RealmGroup>) {
+        let mut known = self.windowless.borrow_mut();
+        known.retain(|known| {
+            let known = known.upgrade();
+            known.is_some_and(|known| !known.windowless.is_empty() && !Rc::ptr_eq(&known, group))
+        });
+        known.push(Rc::downgrade(group));
+    }
+
+    pub(crate) fn note_readopted(&self, nodes: &[NodeId]) {
+        for group in self.windowless.borrow().iter().filter_map(Weak::upgrade) {
+            group.windowless.note_readopted(nodes);
+        }
     }
 
     /// Changes whenever what [`Self::for_each_listening`] says may have.
@@ -2967,12 +2990,6 @@ impl WorldState {
         self.group.listeners.borrow().hears(target, event_type)
     }
 
-    /// Lets go of what listens at the nodes in `document`, which this world's
-    /// frame has shown until now.
-    pub fn forget_document(&self, document: NodeId) {
-        self.group.forget_document(&self.dom.borrow(), document);
-    }
-
     /// Takes this world's in-flight `fetch`/XHR ids, so the page can abort
     /// them before the world is destroyed.
     #[must_use]
@@ -3195,6 +3212,8 @@ impl WorldState {
     pub fn reset_for_replacement(&self) -> Vec<RequestId> {
         let aborted = self.take_pending_net();
         self.group.listeners.borrow_mut().clear_handlers();
+        // Every node there is goes with the tree.
+        drop(self.group.windowless.take());
         // Observers hold stale NodeIds from the previous document; drop the
         // registries (and the delivery gate) so nothing is delivered against
         // the new tree.

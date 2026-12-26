@@ -516,6 +516,21 @@ impl EventData {
     }
 }
 
+/// The function of an entry of the registry, or where to find it:
+/// [`BindCx::callback`].
+#[derive(Clone)]
+pub(crate) enum Callback {
+    /// Held from here, where the engine's collector does not see it.
+    Here(JsValue),
+    /// Held by the nodes of this document, which has no window
+    /// ([`crate::windowless`]).
+    With(NodeId),
+}
+
+/// The id and the function of what was an entry of the registry, for
+/// [`RealmGroup::let_go`](crate::group::RealmGroup::let_go).
+pub(crate) type Taken = (u64, Callback);
+
 /// A registered JS event listener.
 #[derive(Clone)]
 pub(crate) struct JsListener {
@@ -524,7 +539,7 @@ pub(crate) struct JsListener {
     /// The window whose script added it. It is called there, and goes with it.
     pub owner: WorldId,
     pub event_type: String,
-    pub callback: JsValue,
+    pub callback: Callback,
     pub capture: bool,
     pub once: bool,
     /// Spec "passive" flag: while a listener with this flag set is being
@@ -540,12 +555,14 @@ pub(crate) struct JsListener {
 /// whether assigned through the IDL one or compiled from the content one.
 #[derive(Clone)]
 pub(crate) struct HandlerSlot {
+    /// Given out by [`ListenerRegistry::set_handler`].
+    pub id: u64,
     /// The window whose script set it, or whose document the attribute was in
     /// when it was compiled.
     pub owner: WorldId,
     /// `None` for one that script set to `null`, and for an attribute that does
     /// not compile: both stay so until the attribute changes.
-    pub function: Option<JsValue>,
+    pub function: Option<Callback>,
     /// The value of the content attribute that this answers for. The slot is
     /// stale exactly when the element's attribute is another (`crate::handlers`).
     pub reflected: Option<String>,
@@ -562,6 +579,15 @@ struct Listening {
 impl Listening {
     fn is_empty(&self) -> bool {
         self.listeners.is_empty() && self.handlers.is_empty()
+    }
+
+    /// The id, the owner and the function of each that has one.
+    fn entries(&self) -> impl Iterator<Item = (u64, WorldId, &Callback)> {
+        let listeners = self.listeners.iter().map(|l| (l.id, l.owner, &l.callback));
+        let handlers = self.handlers.iter();
+        listeners.chain(
+            handlers.filter_map(|(_, slot)| Some((slot.id, slot.owner, slot.function.as_ref()?))),
+        )
     }
 }
 
@@ -590,7 +616,7 @@ impl ListenerRegistry {
         target: EventTargetKey,
         event_type: &str,
         capture: bool,
-    ) -> Vec<(u64, JsValue)> {
+    ) -> Vec<(u64, Callback)> {
         self.listeners_at(target)
             .iter()
             .filter(|l| l.event_type == event_type && l.capture == capture)
@@ -613,20 +639,29 @@ impl ListenerRegistry {
     /// Removes every listener added with `signal`, on every target — the
     /// listener records the signal, not the other way round, so an abort sweeps
     /// the registry. Called from `AbortSignal`'s abort steps.
-    pub(crate) fn remove_by_signal(&mut self, signal: u64) {
+    #[must_use]
+    pub(crate) fn remove_by_signal(&mut self, signal: u64) -> Vec<Taken> {
+        let mut taken = Vec::new();
         self.targets.retain(|_, at| {
-            at.listeners.retain(|l| l.signal != Some(signal));
+            let gone = at
+                .listeners
+                .extract_if(.., |l| l.signal == Some(signal))
+                .map(|l| (l.id, l.callback));
+            taken.extend(gone);
             !at.is_empty()
         });
+        taken
     }
 
-    pub fn remove_by_id(&mut self, target: EventTargetKey, id: u64) {
-        if let Some(at) = self.targets.get_mut(&target) {
-            at.listeners.retain(|l| l.id != id);
-            if at.is_empty() {
-                self.targets.remove(&target);
-            }
+    #[must_use]
+    pub fn remove_by_id(&mut self, target: EventTargetKey, id: u64) -> Option<Taken> {
+        let at = self.targets.get_mut(&target)?;
+        let position = at.listeners.iter().position(|l| l.id == id)?;
+        let listener = at.listeners.remove(position);
+        if at.is_empty() {
+            self.targets.remove(&target);
         }
+        Some((id, listener.callback))
     }
 
     pub fn snapshot(&self, target: EventTargetKey, event_type: &str) -> Vec<JsListener> {
@@ -637,8 +672,49 @@ impl ListenerRegistry {
             .collect()
     }
 
-    pub fn contains(&self, target: EventTargetKey, id: u64) -> bool {
-        self.listeners_at(target).iter().any(|l| l.id == id)
+    /// Where the function of the listener `id` is now; `None` if that has been
+    /// removed.
+    pub fn callback_of(&self, target: EventTargetKey, id: u64) -> Option<Callback> {
+        let mut listeners = self.listeners_at(target).iter();
+        listeners.find(|l| l.id == id).map(|l| l.callback.clone())
+    }
+
+    /// Notes where the function of the listener or handler `id` is now, and
+    /// returns what was noted before.
+    pub fn place(
+        &mut self,
+        target: EventTargetKey,
+        id: u64,
+        callback: Callback,
+    ) -> Option<Callback> {
+        let at = self.targets.get_mut(&target)?;
+        if let Some(listener) = at.listeners.iter_mut().find(|l| l.id == id) {
+            return Some(std::mem::replace(&mut listener.callback, callback));
+        }
+        let (_, slot) = at.handlers.iter_mut().find(|(_, slot)| slot.id == id)?;
+        slot.function.replace(callback)
+    }
+
+    /// Every target at which something listens.
+    pub fn targets(&self) -> impl Iterator<Item = EventTargetKey> {
+        self.targets.keys().copied()
+    }
+
+    /// Calls `f` with the id, the owner and the function of all that there is at
+    /// `target`.
+    pub fn for_each_at(&self, target: EventTargetKey, mut f: impl FnMut(u64, WorldId, &Callback)) {
+        let entries = self.targets.get(&target).into_iter();
+        for (id, owner, callback) in entries.flat_map(Listening::entries) {
+            f(id, owner, callback);
+        }
+    }
+
+    /// Whether `test` holds for the target, the owner and the function of any.
+    pub fn any(&self, test: impl Fn(EventTargetKey, WorldId, &Callback) -> bool) -> bool {
+        self.targets.iter().any(|(&target, at)| {
+            at.entries()
+                .any(|(_, owner, callback)| test(target, owner, callback))
+        })
     }
 
     fn listeners_at(&self, target: EventTargetKey) -> &[JsListener] {
@@ -654,20 +730,31 @@ impl ListenerRegistry {
             .find_map(|(of, slot)| (of == event_type).then_some(slot))
     }
 
-    /// Puts `slot` in the place of the handler there is. One that says nothing
-    /// is not kept.
-    pub fn set_handler(&mut self, target: EventTargetKey, event_type: &str, slot: HandlerSlot) {
+    /// Puts `slot` in the place of the handler there is, which it returns. One
+    /// that says nothing is not kept.
+    #[must_use]
+    pub fn set_handler(
+        &mut self,
+        target: EventTargetKey,
+        event_type: &str,
+        mut slot: HandlerSlot,
+    ) -> Vec<Taken> {
         let says_something = slot.function.is_some() || slot.reflected.is_some();
         if !says_something && !self.targets.contains_key(&target) {
-            return;
+            return Vec::new();
         }
+        self.next_id += 1;
+        slot.id = self.next_id;
         let at = self.targets.entry(target).or_default();
-        at.handlers.retain(|(of, _)| of != event_type);
+        let before = at.handlers.extract_if(.., |(of, _)| of == event_type);
+        let before = before.filter_map(|(_, slot)| Some((slot.id, slot.function?)));
+        let before = before.collect();
         if says_something {
             at.handlers.push((event_type.to_owned(), slot));
         } else if at.is_empty() {
             self.targets.remove(&target);
         }
+        before
     }
 
     pub fn clear_handlers(&mut self) {
@@ -694,18 +781,26 @@ impl ListenerRegistry {
         self.targets.len() > self.sweep_at.max(Self::SWEEP_AT_LEAST)
     }
 
-    /// Takes out what `gone` says of its target and owner, for the caller to
-    /// drop when it has let go of the registry.
+    /// Takes out what `gone` says of its target, owner and function, for the
+    /// caller to drop when it has let go of the registry. A handler that is no
+    /// function, being `null`, goes with its target or owner only.
     #[must_use]
-    pub fn remove_where(&mut self, gone: impl Fn(EventTargetKey, WorldId) -> bool) -> Vec<JsValue> {
+    pub fn remove_where(
+        &mut self,
+        gone: impl Fn(EventTargetKey, WorldId, &Callback) -> bool,
+    ) -> Vec<Taken> {
+        // What a handler without a function is asked about in its place.
+        let none = Callback::Here(JsValue::Null);
         let mut taken = Vec::new();
         self.targets.retain(|&target, at| {
-            let listeners = at.listeners.extract_if(.., |l| gone(target, l.owner));
-            taken.extend(listeners.map(|l| l.callback));
-            let handlers = at
-                .handlers
-                .extract_if(.., |(_, slot)| gone(target, slot.owner));
-            taken.extend(handlers.filter_map(|(_, slot)| slot.function));
+            let listeners = at
+                .listeners
+                .extract_if(.., |l| gone(target, l.owner, &l.callback));
+            taken.extend(listeners.map(|l| (l.id, l.callback)));
+            let handlers = at.handlers.extract_if(.., |(_, slot)| {
+                gone(target, slot.owner, slot.function.as_ref().unwrap_or(&none))
+            });
+            taken.extend(handlers.filter_map(|(_, slot)| Some((slot.id, slot.function?))));
             !at.is_empty()
         });
         self.sweep_at = self.targets.len() * 2;
@@ -714,13 +809,13 @@ impl ListenerRegistry {
 
     /// As [`Self::remove_where`], for all there is at one target.
     #[must_use]
-    pub fn remove_target(&mut self, target: EventTargetKey) -> Vec<JsValue> {
+    pub fn remove_target(&mut self, target: EventTargetKey) -> Vec<Taken> {
         let at = self.targets.remove(&target).unwrap_or_default();
         let handlers = at.handlers.into_iter();
         at.listeners
             .into_iter()
-            .map(|l| l.callback)
-            .chain(handlers.filter_map(|(_, slot)| slot.function))
+            .map(|l| (l.id, l.callback))
+            .chain(handlers.filter_map(|(_, slot)| Some((slot.id, slot.function?))))
             .collect()
     }
 }
@@ -1318,16 +1413,23 @@ fn invoke_listeners(
             PHASE_BUBBLING if listener.capture => continue,
             _ => {}
         }
-        // A listener removed by an earlier listener must not run.
-        if !cx.state.group.listeners.borrow().contains(key, listener.id) {
+        // A listener removed by an earlier listener must not run. One whose node
+        // an earlier listener took to another document is found where it is now.
+        let callback = cx
+            .state
+            .group
+            .listeners
+            .borrow()
+            .callback_of(key, listener.id);
+        let Some(callback) = callback.and_then(|callback| cx.callback(listener.id, &callback))
+        else {
             continue;
-        }
+        };
         if listener.once {
-            cx.state
-                .group
-                .listeners
-                .borrow_mut()
-                .remove_by_id(key, listener.id);
+            let mut registry = cx.state.group.listeners.borrow_mut();
+            let taken = registry.remove_by_id(key, listener.id);
+            drop(registry);
+            cx.state.group.let_go(taken);
         }
         // Spec §2.8: the in-passive-listener flag is set for the duration of
         // this call only. The guard restores the prior value on every exit
@@ -1337,7 +1439,7 @@ fn invoke_listeners(
         // In the window whose script it is. If that cannot be entered any more
         // there is nobody to call.
         cx.in_member_world(listener.owner, |cx| {
-            call_listener(cx, &listener.callback, key, event_value)
+            call_listener(cx, &callback, key, event_value)
         })
         .transpose()?;
         drop(_passive_guard);

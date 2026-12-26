@@ -167,8 +167,13 @@ impl WorldTable {
     /// One world of every runtime, the oldest of each: whom to ask about what
     /// the worlds of a runtime have in common.
     pub(crate) fn one_per_runtime(&self) -> Vec<Rc<World>> {
+        self.one_per_runtime_of(|_| true)
+    }
+
+    /// As [`Self::one_per_runtime`], among the worlds that `of` is true for.
+    pub(crate) fn one_per_runtime_of(&self, of: impl Fn(&World) -> bool) -> Vec<Rc<World>> {
         let mut found: Vec<Rc<World>> = Vec::new();
-        for world in self.slots.borrow().iter() {
+        for world in self.slots.borrow().iter().filter(|world| of(world)) {
             if !found.iter().any(|seen| seen.shares_runtime_with(world)) {
                 found.push(Rc::clone(world));
             }

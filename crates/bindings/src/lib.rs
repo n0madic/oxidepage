@@ -31,6 +31,7 @@ mod script;
 pub mod state;
 pub mod storage;
 pub mod window_open;
+pub mod windowless;
 pub mod worker;
 
 use std::cell::{Cell, RefCell};
@@ -306,6 +307,7 @@ fn install_bootstrap(scope: &dyn JsScope, state: &Rc<WorldState>) -> Result<(), 
         cache_set: get("cacheSet")?,
         new_weak_ref: get("newWeakRef")?,
         deref_weak_ref: get("derefWeakRef")?,
+        give_to_hold: get("giveToHold")?,
         collection_proxy: get("collectionProxy")?,
         window_proxy: {
             let native = |name, f| scope.new_function(name, 1, cx::native(f));
@@ -2294,6 +2296,7 @@ pub fn microtask_checkpoint(cx: &BindCx<'_>) {
 /// there), and the hold is dropped on disconnect so detached subtrees still
 /// free. Returns whether any change was applied.
 pub fn drain_pinned_connectivity(cx: &BindCx<'_>) -> bool {
+    cx.tidy_windowless();
     let frame = Rc::clone(&cx.state.frame);
     // Move whatever the DOM has queued into the page-level log *first*.
     // `DomTree::take_pinned_connectivity` is `std::mem::take`, so with more than
@@ -3270,6 +3273,7 @@ pub fn process_finalized(state: &Rc<WorldState>, finalized: Vec<(u32, u64)>) {
             _ => {}
         }
     }
+    state.group.forget_dead_documents(&state.dom);
 }
 
 /// Routes a completed net event to the fetch/XHR waiting on it: accumulates

@@ -375,8 +375,10 @@ v1 limits.
   that pass between such windows are the same objects on both sides, with the
   prototypes of the window they came from. An element that goes from one document
   to the other takes its listeners and its `onclick` along; they end with the
-  window that added them. Another origin sees what it did, and
-  can no longer reach its embedder's document through a node it made itself
+  window that added them. What a page listens for in the document of a removed
+  frame goes on while the page has a node of it; an `onclick="…"` in the markup of
+  a document without a window does not run. Another origin sees what it did,
+  and can no longer reach its embedder's document through a node it made itself
   (`new Text().ownerDocument`). A window whose frame was removed keeps its
   ordinary functions and starts nothing: no timer, request, message or dialog.
   Two loads of one `data:` URL are two origins (ADR-0047).

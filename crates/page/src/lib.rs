@@ -6444,11 +6444,15 @@ impl Page {
     ) -> Vec<Rc<worlds::World>> {
         let doomed = WorldEnter::world_ids_of(&*self.worlds, frame);
         self.fail_pending_awaits(remote::CONTEXT_DESTROYED, |world| doomed.contains(&world));
-        for state in doomed
-            .iter()
-            .filter_map(|&world| self.worlds.get(world)?.state())
-        {
-            state.forget_document(document);
+        // What the other windows have listening in the document goes on, for as
+        // long as they have a node of it.
+        for world in self.worlds.one_per_runtime_of(|world| world.frame != frame) {
+            let Some(state) = world.state() else { continue };
+            if state.note_windowless(document, &doomed) {
+                WorldEnter::enter(&*self.worlds, world.id, &mut |cx| {
+                    oxidepage_bindings::windowless::keep_listening(cx, document, &doomed);
+                });
+            }
         }
         self.worlds.release_frame(frame)
     }

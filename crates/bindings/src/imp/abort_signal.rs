@@ -103,11 +103,10 @@ pub(crate) fn signal_abort(
     // listeners it just removed still run (WPT: "Aborting from a listener does
     // not call future listeners"), and dispatch snapshots the list it iterates.
     if let Some(signal_key) = data.key.get() {
-        cx.state
-            .group
-            .listeners
-            .borrow_mut()
-            .remove_by_signal(signal_key);
+        let mut registry = cx.state.group.listeners.borrow_mut();
+        let taken = registry.remove_by_signal(signal_key);
+        drop(registry);
+        cx.state.group.let_go(taken);
     }
 
     let mut ev_data = EventData::new("abort".to_owned(), false, false, false);

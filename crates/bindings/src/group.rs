@@ -19,6 +19,7 @@ use oxidepage_js::JsValue;
 
 use crate::events::{EventTargetKey, ListenerRegistry};
 use crate::state::{HostData, WorldId, WorldState};
+use crate::windowless::Windowless;
 
 type SameObjects = HashMap<(NodeId, &'static str), (WorldId, JsValue)>;
 
@@ -34,6 +35,7 @@ pub struct RealmGroup {
     /// the cached wrapper.
     same_object: RefCell<SameObjects>,
     pub(crate) listeners: RefCell<ListenerRegistry>,
+    pub(crate) windowless: Windowless,
     /// The DOM spec's "mutation observer microtask queued" flag, one per agent.
     /// Set when a record is queued and the compound microtask is enqueued;
     /// cleared when that microtask runs, so at most one is outstanding.
@@ -108,15 +110,18 @@ impl RealmGroup {
     ///
     /// What listens goes with the window that added it, and with the one it
     /// listens *to*: a `FrameId` outlives the window, and the frame's next
-    /// document may be another site's. That of the nodes in the document that
-    /// ends is for [`Self::forget_document`], as only the embedder knows which
-    /// one that is.
+    /// document may be another site's. What others have listening at the nodes
+    /// of the document that ends goes on ([`crate::windowless`]).
     pub(crate) fn leave(&self, world: &WorldState) {
         self.members
             .borrow_mut()
             .retain(|member| member.upgrade().is_some_and(|member| member.id != world.id));
         if self.members.borrow().is_empty() {
-            let dropped = (self.slab.borrow_mut().take(), self.listeners.take());
+            let dropped = (
+                self.slab.borrow_mut().take(),
+                self.listeners.take(),
+                self.windowless.take(),
+            );
             self.same_object.take();
             // Outside the borrows: dropping an event unpins a node.
             drop(dropped);
@@ -127,32 +132,18 @@ impl RealmGroup {
             .retain(|_, (owner, _)| *owner != world.id);
         let objects = self.slab.borrow_mut().take_values_of(world.id);
         let window = EventTargetKey::Window(world.frame.frame());
-        let callbacks = self.listeners.borrow_mut().remove_where(|target, owner| {
-            owner == world.id
-                || target == window
-                || target
-                    .slab_key()
-                    .is_some_and(|key| objects.iter().any(|(gone, _)| *gone == key))
-        });
-        drop((objects, callbacks));
-    }
-
-    /// Lets go of what listens at the nodes in `document`, which a window of
-    /// this runtime has shown until now.
-    ///
-    /// Script of another window put some of it there, and what that refers to
-    /// is mostly the document itself, which would then never be freed.
-    pub(crate) fn forget_document(&self, dom: &DomTree, document: NodeId) {
         let callbacks = self
             .listeners
             .borrow_mut()
-            .remove_where(|target, _| match target {
-                EventTargetKey::Node(node) => {
-                    dom.get(node).is_none() || dom.shadow_including_root(node) == document
-                }
-                _ => false,
+            .remove_where(|target, owner, _| {
+                owner == world.id
+                    || target == window
+                    || target
+                        .slab_key()
+                        .is_some_and(|key| objects.iter().any(|(gone, _)| *gone == key))
             });
-        drop(callbacks);
+        drop(objects);
+        self.let_go(callbacks);
     }
 
     /// Lets go of what listened at nodes that are gone, if there may be enough
@@ -167,10 +158,10 @@ impl RealmGroup {
         let callbacks = {
             let dom = dom.borrow();
             self.listeners.borrow_mut().remove_where(
-                |target, _| matches!(target, EventTargetKey::Node(node) if dom.get(node).is_none()),
+                |target, _, _| matches!(target, EventTargetKey::Node(node) if dom.get(node).is_none()),
             )
         };
-        drop(callbacks);
+        self.let_go(callbacks);
     }
 
     pub(crate) fn same_object(&self, node: NodeId, member: &'static str) -> Option<JsValue> {
@@ -202,7 +193,7 @@ impl RealmGroup {
     /// Forgets what listened at a target that is gone.
     pub(crate) fn forget_target(&self, target: EventTargetKey) {
         let callbacks = self.listeners.borrow_mut().remove_target(target);
-        drop(callbacks);
+        self.let_go(callbacks);
     }
 }
 

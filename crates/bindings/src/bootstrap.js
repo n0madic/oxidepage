@@ -40,6 +40,7 @@
     const arrayMap = Array.prototype.map;
     const objectEntries = Object.entries;
     const objectFreeze = Object.freeze;
+    const objectIsExtensible = Object.isExtensible;
 
     // Pristine `JSON`, captured before page script runs. `history.state` is
     // serialized so it can be materialized separately in each world (ADR-0033
@@ -199,9 +200,40 @@
     };
     const cacheSet = (map, key, value) => { mapSet.call(map, key, detachedRef(value)); };
     // A lone weak reference, for a Rust-held back-pointer that must not keep
-    // its target alive (a constructed sheet's wrapper, seen from its rules).
-    const newWeakRef = (value) => new WeakRefCtor(value);
+    // its target alive (a constructed sheet's wrapper, seen from its rules). It
+    // may outlive this window, and does not keep it either.
+    const newWeakRef = detachedRef;
     const derefWeakRef = (ref) => weakRefDeref.call(ref);
+
+    // Gives an object something to hold, in a field that no script finds and
+    // the collector follows. What Rust holds it cannot follow, so a cycle that
+    // goes through there is never freed.
+    //
+    // The field is this window's: another one can neither read nor empty it.
+    // Answers `false` if the object takes no new field, being frozen.
+    class Holder extends (function (object) { return object; }) {
+        #held;
+        constructor(object, held) {
+            super(object);
+            this.#held = held;
+        }
+        static give(object, held) {
+            if (#held in object) {
+                object.#held = held;
+            } else if (held !== undefined) {
+                if (!objectIsExtensible(object)) return false;
+                new Holder(object, held);
+            }
+            return true;
+        }
+    }
+    const giveToHold = (objects, held) => {
+        let taken = true;
+        for (let i = 0; i < objects.length; i++) {
+            if (!Holder.give(objects[i], held)) taken = false;
+        }
+        return taken;
+    };
 
     // Indexed collections: a Proxy over the host object adds the WebIDL
     // indexed-property behavior; methods and getters resolve through the
@@ -2210,6 +2242,7 @@
 
     return {
         kin: shared, wrapperMap: shared.wrappers, cacheGet, cacheSet, newWeakRef, derefWeakRef,
+        giveToHold,
         collectionProxy, windowProxies, installIterable, installValueIterator, adoptedSheetsProxy,
         setToStringTag, setUnscopables, makeDomException,
         jsonParse, serialize, detach, deserialize, transferOf,

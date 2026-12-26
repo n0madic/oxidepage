@@ -3,7 +3,7 @@
 use oxidepage_js::{HostCall, JsThrow, JsValue};
 
 use crate::cx::BindCx;
-use crate::events::{self, EventTargetKey, JsListener};
+use crate::events::{self, Callback, EventTargetKey, JsListener};
 
 /// `new EventTarget()`. The listeners live in the shared registry like any other
 /// target's; all this allocates is an identity to key them by.
@@ -98,13 +98,14 @@ pub(crate) fn add_event_listener(
         id: 0,
         owner: cx.adding(),
         event_type,
-        callback,
+        callback: Callback::Here(callback),
         capture: opts.capture,
         once: opts.once,
         passive: opts.passive,
         signal: opts.signal,
     };
     cx.state.group.listeners.borrow_mut().insert(this, listener);
+    cx.after_listening(this);
     Ok(())
 }
 
@@ -123,9 +124,10 @@ fn find_listener(
         .listeners
         .borrow()
         .matching(target, event_type, capture);
-    candidates
-        .into_iter()
-        .find_map(|(id, theirs)| cx.scope.strict_equals(&theirs, callback).then_some(id))
+    candidates.into_iter().find_map(|(id, theirs)| {
+        let theirs = cx.callback(id, &theirs)?;
+        cx.scope.strict_equals(&theirs, callback).then_some(id)
+    })
 }
 
 pub(crate) fn remove_event_listener(
@@ -140,7 +142,8 @@ pub(crate) fn remove_event_listener(
     }
     let capture = flatten_remove_options(cx, &options);
     if let Some(id) = find_listener(cx, this, &event_type, &callback, capture) {
-        cx.state.group.listeners.borrow_mut().remove_by_id(this, id);
+        let taken = cx.state.group.listeners.borrow_mut().remove_by_id(this, id);
+        cx.state.group.let_go(taken);
     }
     Ok(())
 }

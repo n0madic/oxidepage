@@ -67,9 +67,8 @@ An entry goes with the first of these to go:
 
 - the window that added it;
 - its target. A window is one: its `FrameId` stays, and the frame's next document
-  may be another site's. So is every node in the document that the window showed.
-  What the page put there refers to that document more often than not, and would
-  keep it.
+  may be another site's. A node is gone when script has no way to it any more; for
+  those of a document that has lost its window, D10 says how that is found out.
 
 ### D3 — A node has one wrapper, made by the window of its document
 
@@ -172,6 +171,43 @@ the engine ends the process over it. Before windows shared a runtime it took the
 end of the page, now a navigation is enough. Every realm therefore starts by
 putting an accessor in front of the engine's, which passes on numbers only.
 
+### D10 — What listens in a document without a window
+
+A page may keep a node of a frame that it has removed, or that has gone on to
+another document. What the page listens for in that old document goes on, as in a
+browser, wherever in it the node is.
+
+Rust holds the function of a listener in a way that the engine's collector does
+not see. A function that refers to its own node, which most do, is then never
+freed before the page moves on. For a node of the page that is little. Here it is
+the document and the window that it had: sixty removed frames with one such
+listener each kept sixty windows, 725 KiB apiece. So those listeners used to end
+with the frame, and one that was added later leaked.
+
+The functions that listen at the nodes of such a document are therefore in one
+JavaScript object, the *bag*, and the wrapper of each of its nodes holds the bag,
+in a private field. Rust has a weak reference to it. When the last wrapper goes, so
+does the bag with everything in it, cycles included. One bag serves the document,
+because any of its nodes leads to all others. The registry keeps the rest of an
+entry: the order, the type, the owner (`crates/bindings/src/windowless.rs`).
+
+- The functions go into the bag when the window ends, before anything of it is
+  freed, and in every runtime that listens there, a driver's world included. One
+  that is added later goes there at once.
+- A node that leaves the document takes its functions back to the registry, and its
+  wrapper lets go of the bag. One that comes in puts its own there. The DOM reports
+  such nodes while there is a document of the kind (`DomTree::watch_adoptions_of`).
+- What the ending window had in the bag of another document is taken out, or it
+  would keep that window.
+- An `onclick="…"` in the markup of such a document is not compiled, as HTML has it:
+  there is no window to run it in. It ran in the page's before, also for a document
+  that `DOMParser` made.
+- A frozen wrapper takes no field. Rust then holds the bag itself: everything is
+  heard, and a cycle lasts until the page moves on.
+
+The private field needs no `unsafe`. Tracing from the host object would, with a new
+argument for the lifetime of what it holds.
+
 ## Costs
 
 Release builds on one machine, against the commit before (`26c5cca`):
@@ -207,9 +243,19 @@ has changed; it used to be done after each call.
   the proxy says that it is configurable.
 - `this` in a sloppy function called as `contentWindow.f()` is the proxy, where a
   browser has it and the global object as one.
-- What a page listens for at a node of a frame's document ends with the frame,
-  also when the page keeps the node. In a browser it goes on. Nothing is lost at a
-  node that was taken out of the document before.
+- What a page listens for at the window of a frame ends with that window, also when
+  the page keeps `contentWindow`. In a browser it goes on.
+- Of a document without a window, a node that only an event still names
+  (`relatedTarget`, `submitter`) has no wrapper to hold the bag. If the page keeps
+  no other node of it, what it listened for there is lost.
+- Each runtime goes by the nodes that it has itself. What a driver's world listens
+  for in such a document ends when that world has no node of it, though the page
+  may have one. To know better, one collector would have to see into the other.
+- The field that holds the bag can only be emptied by the window that made it. If
+  that one has gone, a node that leaves the document keeps the bag, and with it the
+  document, for as long as its own wrapper lives.
+- An upgraded custom element is held until the page moves on (ADR-0018). One that is
+  put into such a document keeps it, and what listens there, as long.
 - `contentWindow.document.open()` and `write()` take effect as a task, as for the
   page itself, and not at once.
 - An object with work under way (`XMLHttpRequest`, `Worker`, an observer) stops

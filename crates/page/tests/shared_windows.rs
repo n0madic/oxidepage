@@ -367,6 +367,449 @@ fn what_a_function_of_a_gone_window_adds_is_heard() {
     assert_log(&page, &["listener", "handler", "listener", "handler"]);
 }
 
+/// Two collections: what the first one frees may hold more.
+fn collect(page: &Page) {
+    page.settle(Duration::from_millis(200));
+    page.collect_garbage();
+    page.collect_garbage();
+}
+
+/// What the page listens for in a frame's document goes on when the window is
+/// gone, for as long as the page has any node of it, and nothing stays after
+/// that. The listeners refer to the document themselves.
+#[test]
+fn listeners_go_on_in_a_document_that_lost_its_window() {
+    for gone in ["f.remove()", "f.src = 'about:blank'"] {
+        let page = page_around(
+            "document.body.addEventListener('click', () => log.push('their listener'));
+             document.body.onclick = () => log.push('their handler');",
+        );
+        text(
+            &page,
+            "window.p = inner().getElementById('p');
+             (() => {
+                 const d = inner(), say = (what) => () => log.push(what + (d.body !== null));
+                 d.addEventListener('click', say('document '));
+                 d.body.addEventListener('click', say('body '));
+                 d.body.addEventListener('click', say('capture '), true);
+                 d.body.addEventListener('click', say('once '), { once: true });
+                 d.body.onclick = say('handler ');
+                 window.off = new AbortController();
+                 d.body.addEventListener('click', say('signal '), { signal: off.signal });
+                 window.named = say('named ');
+                 d.body.addEventListener('click', named);
+                 const inert = d.createElement('i');
+                 inert.addEventListener('x', say('in no tree '));
+                 p.addEventListener('x', () => inert.dispatchEvent(new Event('x')));
+                 const shadow = d.body.appendChild(d.createElement('div')).attachShadow({ mode: 'open' });
+                 shadow.addEventListener('x', say('shadow '));
+                 p.addEventListener('x', () => shadow.dispatchEvent(new Event('x')));
+             })(); ''",
+        );
+        text(&page, &format!("{gone}; ''"));
+        collect(&page);
+        text(&page, "p.click(); ''");
+        assert_log(
+            &page,
+            &[
+                "capture true",
+                "body true",
+                "once true",
+                "signal true",
+                "named true",
+                "handler true",
+                "document true",
+            ],
+        );
+        // The rest of what can be done with a listener.
+        text(
+            &page,
+            "log.length = 0; off.abort();
+             p.parentNode.addEventListener('click', named);
+             p.click(); log.push('-');
+             p.parentNode.removeEventListener('click', named); named = null;
+             { const { onclick } = p.parentNode;
+               p.parentNode.onclick = null;
+               p.click(); log.push('-');
+               p.parentNode.onclick = onclick;
+               log.push(p.parentNode.onclick === onclick); }
+             p.click(); log.push('-');
+             p.dispatchEvent(new Event('x')); ''",
+        );
+        assert_log(
+            &page,
+            &[
+                "capture true",
+                "body true",
+                "named true",
+                "handler true",
+                "document true",
+                "-",
+                "capture true",
+                "body true",
+                "document true",
+                "-",
+                "true",
+                "capture true",
+                "body true",
+                "handler true",
+                "document true",
+                "-",
+                "in no tree true",
+                "shadow true",
+            ],
+        );
+        let windows = if gone == "f.remove()" { 1 } else { 2 };
+        assert_eq!((live_runtimes(), live_realms()), (1, windows + 1), "{gone}");
+        text(&page, "p = null; ''");
+        collect(&page);
+        assert_eq!((live_runtimes(), live_realms()), (1, windows), "{gone}");
+    }
+}
+
+/// A document without a window runs none of its own script, and nobody else's
+/// window runs it either.
+#[test]
+fn handlers_in_markup_do_not_run_without_a_window() {
+    let page = page_around("");
+    text(
+        &page,
+        "inner().body.innerHTML = '<b onclick=\"log.push(`markup`)\">';
+         window.b = inner().body.firstChild; b.click(); f.remove(); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "b.click(); log.push(b.onclick);
+         window.i = new DOMParser().parseFromString('<i onclick=\"log.push(`parsed`)\">',
+             'text/html').body.firstChild;
+         i.click(); log.push(i.onclick);
+         i.onclick = () => log.push('set'); i.click(); ''",
+    );
+    assert_log(&page, &["markup", "", "", "set"]);
+    // In the page's document they are the page's.
+    text(
+        &page,
+        "log.length = 0; document.body.append(b, i); b.click(); i.click(); ''",
+    );
+    assert_log(&page, &["markup", "set"]);
+}
+
+/// So does what is added when the window has gone already, by whatever node
+/// script comes to the document.
+#[test]
+fn listeners_can_be_added_to_a_document_without_a_window() {
+    let page = page_around("");
+    text(
+        &page,
+        "window.p = inner().getElementById('p'); f.remove(); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "(() => { const d = p.ownerDocument;
+             d.body.addEventListener('click', () => log.push('body ' + d.nodeType));
+             d.onclick = () => log.push('document ' + d.nodeType);
+             p.append(d.createElement('b')); window.b = p.firstChild; p = null; })(); ''",
+    );
+    collect(&page);
+    text(&page, "b.click(); ''");
+    assert_log(&page, &["body 9", "document 9"]);
+    assert_eq!(live_realms(), 2);
+    text(&page, "b = null; ''");
+    collect(&page);
+    assert_eq!(live_realms(), 1);
+}
+
+/// A node that leaves such a document takes its listeners along and lets go of
+/// the others; one that comes in brings its own.
+#[test]
+fn listeners_go_with_a_node_from_and_to_a_document_without_a_window() {
+    let page = page_around("");
+    text(
+        &page,
+        "(() => { const d = inner();
+             d.body.innerHTML = '<div><b></b></div><i></i>';
+             window.div = d.body.firstChild;
+             const b = div.firstChild;
+             b.addEventListener('x', () => log.push('b in ' + b.ownerDocument.title));
+             b.onclick = () => log.push('handler of b');
+             d.body.addEventListener('x', () => log.push('body ' + d.title));
+             d.title = 'theirs'; document.title = 'mine';
+             f.remove(); })(); ''",
+    );
+    collect(&page);
+    // Out, by way of a node that has no listener of its own, while an event for
+    // one is being dispatched.
+    text(
+        &page,
+        "div.firstChild.addEventListener('y', () => document.body.append(div));
+         div.firstChild.addEventListener('y', () => log.push('after the move'));
+         div.firstChild.dispatchEvent(new Event('y')); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "document.querySelector('div > b').dispatchEvent(new Event('x', { bubbles: true }));
+         document.querySelector('div > b').click(); ''",
+    );
+    assert_log(&page, &["after the move", "b in mine", "handler of b"]);
+}
+
+/// The other way, and what is held then.
+#[test]
+fn a_document_without_a_window_is_freed_with_what_came_into_it() {
+    let page = page_around("");
+    text(
+        &page,
+        "window.i = inner().createElement('i'); inner().body.append(i); f.remove(); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "(() => { const d = i.ownerDocument;
+             d.addEventListener('x', () => log.push('document ' + d.nodeType));
+             const div = document.createElement('div');
+             div.append(document.createElement('b'));
+             const b = window.b = div.firstChild;
+             b.addEventListener('x', () => log.push('b ' + (b.ownerDocument === document)));
+             div.onclick = () => log.push('div ' + (div.ownerDocument === d));
+             document.body.append(div); d.body.append(div);
+             i = null; })(); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "b.dispatchEvent(new Event('x', { bubbles: true })); b.click(); ''",
+    );
+    assert_log(&page, &["b false", "document 9", "div true"]);
+    assert_eq!(live_realms(), 2);
+    // Back to the page, whose collector then has no reason to keep the rest.
+    text(&page, "document.body.append(b); log.length = 0; ''");
+    collect(&page);
+    assert_eq!(live_realms(), 1);
+    text(
+        &page,
+        "b.dispatchEvent(new Event('x', { bubbles: true })); ''",
+    );
+    assert_log(&page, &["b true"]);
+}
+
+/// A frozen node takes no hidden field, and is heard all the same.
+#[test]
+fn a_frozen_node_does_not_lose_its_listeners() {
+    let page = page_around("");
+    text(
+        &page,
+        "window.p = inner().getElementById('p');
+         [p, inner(), inner().body, inner().documentElement].forEach(Object.freeze);
+         p.addEventListener('click', () => log.push('p'));
+         p.parentNode.onclick = () => log.push('body'); f.remove(); ''",
+    );
+    collect(&page);
+    text(&page, "p.click(); ''");
+    assert_log(&page, &["p", "body"]);
+    // Nothing refers to the document from its own listeners.
+    text(&page, "p = null; ''");
+    collect(&page);
+    assert_eq!(live_realms(), 1);
+}
+
+/// What a second frame listens for in the document of a first one ends with the
+/// second, and does not hold its window.
+#[test]
+fn a_document_without_a_window_holds_no_other_window() {
+    let page = page_around("");
+    text(
+        &page,
+        "window.g = document.createElement('iframe'); document.body.append(g);
+         g.contentWindow.p = window.p = inner().getElementById('p');
+         g.contentWindow.log = log;
+         p.addEventListener('click', () => log.push('page'));
+         { const s = g.contentDocument.createElement('script');
+           s.textContent = `p.addEventListener('click', () => log.push('second frame'));
+               p.onclick = () => log.push('its handler')`;
+           g.contentDocument.body.append(s); } f.remove(); ''",
+    );
+    collect(&page);
+    text(&page, "p.click(); ''");
+    assert_log(&page, &["page", "second frame", "its handler"]);
+    assert_eq!(live_realms(), 3);
+    text(&page, "log.length = 0; g.remove(); g = null; ''");
+    collect(&page);
+    text(&page, "p.click(); ''");
+    assert_log(&page, &["page"]);
+    assert_eq!(live_realms(), 2);
+}
+
+/// Two frames of an origin that is not the page's: the older one goes while a
+/// node of the other is in its document, and that is then taken back.
+#[test]
+fn the_window_that_goes_may_be_the_oldest_of_its_origin() {
+    let theirs = serve(|_| {
+        Reply::Html(format!(
+            "<body><p id=p><b></b></p>{}",
+            "<i></i>".repeat(500)
+        ))
+    });
+    let page = page_of("<body>");
+    text(
+        &page,
+        &format!(
+            "for (const name of ['one', 'two']) {{ const f = document.createElement('iframe');
+                 f.id = name; f.src = '{theirs}/'; document.body.append(f); }} ''"
+        ),
+    );
+    page.settle(Duration::from_millis(500));
+    assert_eq!((live_runtimes(), live_realms()), (2, 3));
+    let second = page.frame_tree()[2].context_id;
+    let ask = |source: &str| {
+        let options = EvaluateOptions::default();
+        let answer = page.evaluate_in(second, source, &options).unwrap();
+        let answer = answer.expect_done();
+        assert!(answer.exception.is_none(), "{:?}", answer.exception);
+        answer.result.value_json.unwrap_or_default()
+    };
+    ask(
+        "globalThis.heard = ''; globalThis.p = document.getElementById('p');
+         (() => { const d = parent.frames[0].document; d.body.append(p);
+             d.addEventListener('click', () => { heard += 'd' + d.nodeType; });
+             p.onclick = () => { heard += 'p'; }; })(); 0",
+    );
+    text(&page, "one.remove(); ''");
+    collect(&page);
+    assert_eq!(ask("p.firstChild.click(); heard"), "\"pd9\"");
+    assert_eq!(live_realms(), 3);
+    // A node that is taken out of there keeps nothing of the document.
+    assert!(page.dom().node_count() > 1000);
+    ask("document.body.append(p); heard = ''; 0");
+    collect(&page);
+    assert_eq!(ask("p.firstChild.click(); heard"), "\"p\"");
+    let left = page.dom().node_count();
+    assert!(left < 600, "{left} nodes are left");
+}
+
+/// Of the document of a node that only an event still has, nobody may be left
+/// who holds what listens there. The rest works.
+#[test]
+fn a_document_that_only_an_event_names_has_no_listeners() {
+    let page = page_around("");
+    text(
+        &page,
+        "window.e = new MouseEvent('x', { relatedTarget: inner().body });
+         inner().addEventListener('click', () => log.push('lost')); f.remove(); ''",
+    );
+    collect(&page);
+    text(
+        &page,
+        "window.body = e.relatedTarget;
+         body.addEventListener('click', () => log.push('added')); body.click(); ''",
+    );
+    assert_log(&page, &["added"]);
+}
+
+/// Who moves a node need not be who listens there: another runtime hears of it.
+#[test]
+fn a_node_that_another_runtime_moves_keeps_its_listeners() {
+    let page = page_around("");
+    let context = Some(page.create_isolated_world("utility").unwrap().context_id);
+    let ask = |source: &str| {
+        let options = EvaluateOptions::default();
+        let answer = page.evaluate_in(context, source, &options).unwrap();
+        let answer = answer.expect_done();
+        assert!(answer.exception.is_none(), "{:?}", answer.exception);
+        answer.result.value_json.unwrap_or_default()
+    };
+    ask(
+        "globalThis.heard = ''; globalThis.p = document.getElementById('f').contentDocument.getElementById('p');
+         globalThis.d = p.ownerDocument;
+         (() => { const own = p, doc = d;
+             d.addEventListener('click', () => { heard += 'd' + doc.nodeType; });
+             p.addEventListener('click', () => { heard += own.localName; }); })(); 0",
+    );
+    text(
+        &page,
+        "window.p = inner().getElementById('p'); window.d = inner(); f.remove(); ''",
+    );
+    collect(&page);
+    assert_eq!(ask("p.click(); heard"), "\"pd9\"");
+    text(&page, "document.body.append(p); ''");
+    collect(&page);
+    assert_eq!(ask("heard = ''; p.click(); heard"), "\"p\"");
+    text(&page, "d.body.append(p); ''");
+    collect(&page);
+    assert_eq!(ask("heard = ''; p.click(); heard"), "\"pd9\"");
+    // The page lets go first, then the driver.
+    text(&page, "p = d = null; ''");
+    collect(&page);
+    assert_eq!(ask("heard = ''; p.click(); heard"), "\"pd9\"");
+    let before = page.dom().node_count();
+    ask("p = d = null; 0");
+    collect(&page);
+    assert!(page.dom().node_count() < before);
+    assert_eq!((live_runtimes(), live_realms()), (2, 2));
+}
+
+/// The same for a world of the driver's, which has a runtime of its own.
+#[test]
+fn a_driver_s_world_goes_on_listening_in_a_document_without_a_window() {
+    let page = page_around("");
+    let context = page.create_isolated_world("utility").unwrap().context_id;
+    let context = Some(context);
+    let ask = |source: &str| {
+        let answer = page
+            .evaluate_in(context, source, &EvaluateOptions::default())
+            .expect("a live context")
+            .expect_done();
+        assert!(answer.exception.is_none(), "{:?}", answer.exception);
+        answer.result.value_json.unwrap_or_default()
+    };
+    ask(
+        "globalThis.heard = 0; globalThis.p = document.getElementById('f').contentDocument.body;
+         (() => { const d = p.ownerDocument;
+             d.addEventListener('click', () => { heard += d.nodeType; }); })(); 0",
+    );
+    text(&page, "f.remove(); ''");
+    collect(&page);
+    assert_eq!(ask("p.click(); heard"), "9");
+    ask("document.body.append(p.appendChild(p.ownerDocument.createElement('b'))); 0");
+    collect(&page);
+    assert_eq!(ask("p.click(); heard"), "18");
+    ask("p = null; 0");
+    collect(&page);
+    assert_eq!(live_realms(), 2);
+}
+
+/// However late the page starts to listen in the document of a frame it has
+/// removed, neither the document nor its window stays once nobody has a node.
+#[test]
+fn listeners_added_late_hold_no_window() {
+    let page = page_around("");
+    let rounds = |count: usize| {
+        for _ in 0..count {
+            text(
+                &page,
+                "{ const g = document.createElement('iframe'); document.body.append(g);
+                   const d = g.contentDocument;
+                   d.addEventListener('x', () => d);
+                   setTimeout(() => { d.body.addEventListener('x', () => d);
+                                      d.body.onclick = () => d; }, 1);
+                   g.remove(); } ''",
+            );
+            page.settle(Duration::from_millis(10));
+        }
+        collect(&page);
+        assert_eq!((live_runtimes(), live_realms()), (1, 2));
+        page.js_heap_used()
+    };
+    let before = rounds(10);
+    let after = rounds(60);
+    assert!(
+        after < before + before / 10,
+        "{before} bytes became {after}"
+    );
+}
+
 /// `this` at a window is what the window of the listener calls it.
 #[test]
 fn a_listener_at_a_window_is_called_with_that_window() {

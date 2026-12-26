@@ -644,7 +644,11 @@ impl BindCx<'_> {
         }
     }
 
-    fn call_helper(&self, helper: &JsValue, args: &[JsValue]) -> Result<JsValue, JsThrow> {
+    pub(crate) fn call_helper(
+        &self,
+        helper: &JsValue,
+        args: &[JsValue],
+    ) -> Result<JsValue, JsThrow> {
         self.scope
             .call(helper, &JsValue::Undefined, args)
             .map_err(JsThrow::from)
@@ -795,6 +799,7 @@ impl BindCx<'_> {
         let cache_set = self.with_js(|js| js.cache_set.clone())?;
         self.call_helper(&cache_set, &[map, key, wrapper.clone()])?;
         self.state.dom.borrow_mut().pin(id);
+        self.hold_with_document(id, &wrapper);
         // A wrapper minted for an already-connected node must be retained
         // strongly at once: the weak cache would otherwise let it — and any
         // author-set expando properties on it — be collected while the node
@@ -1284,7 +1289,7 @@ impl BindCx<'_> {
         Ok(object)
     }
 
-    fn weak_ref(&self, value: &JsValue) -> Result<JsValue, JsThrow> {
+    pub(crate) fn weak_ref(&self, value: &JsValue) -> Result<JsValue, JsThrow> {
         let new_weak_ref = self.with_js(|js| js.new_weak_ref.clone())?;
         self.call_helper(&new_weak_ref, std::slice::from_ref(value))
     }
