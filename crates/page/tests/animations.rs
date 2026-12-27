@@ -6,6 +6,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oxidepage_page::{Page, PageOptions, RasterOptions, ResourcePolicy, Viewport, load_html_page};
@@ -371,12 +372,13 @@ fn serve_held(status: &'static str, css: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (go, going): (Sender<()>, Receiver<()>) = channel();
+    // For the request that asks for the sheet. Its connection need not be the first.
+    let going = Arc::new(Mutex::new(Some(going)));
     std::thread::spawn(move || {
-        let mut going = Some(going);
         for sock in listener.incoming() {
             let Ok(sock) = sock else { return };
-            let (go, going) = (go.clone(), going.take());
-            std::thread::spawn(move || answer(sock, status, css, &go, going));
+            let (go, going) = (go.clone(), Arc::clone(&going));
+            std::thread::spawn(move || answer(sock, status, css, &go, &going));
         }
     });
     port
@@ -387,7 +389,7 @@ fn answer(
     status: &str,
     css: &str,
     go: &Sender<()>,
-    going: Option<Receiver<()>>,
+    going: &Mutex<Option<Receiver<()>>>,
 ) {
     let mut head = Vec::new();
     let mut part = [0u8; 2048];
@@ -398,7 +400,7 @@ fn answer(
         }
     }
     let (status, body) = if head.starts_with(b"GET /held.css") {
-        // The first request there is.
+        let going = going.lock().unwrap().take();
         let going = going.expect("the sheet was asked for twice");
         going.recv_timeout(LONG).expect("nobody let it go");
         (status, css)
