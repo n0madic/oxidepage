@@ -381,7 +381,9 @@ v1 limits.
   counts on a module in the markup, `crossorigin` on any module, a module has to have
   the MIME type of a script, and one that failed to load is not asked for again. Not
   there: `import()` still fetches with the page standing still, and a classic script
-  without `defer` or `async` is fetched when the parser gets to it.
+  without `defer` or `async` is fetched when the parser gets to it. How to go about
+  both, and about import maps, is planned in
+  [`script-loading-roadmap.md`](script-loading-roadmap.md) and put off.
 - **`integrity` (ADR-0059)**: done, for scripts, style sheets and `fetch()`. A
   response with another hash than the one named is a network error. `crossorigin` on
   a style sheet has it fetched with CORS. Not there: `integrity` on preloads and in

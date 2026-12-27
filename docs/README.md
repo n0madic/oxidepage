@@ -13,6 +13,9 @@ README](../README.md) instead.
 - [`automation-roadmap.md`](automation-roadmap.md) — the staged plan from
   today's engine to a CDP endpoint that Puppeteer, and then Playwright,
   drive unchanged.
+- [`script-loading-roadmap.md`](script-loading-roadmap.md) — the plan, put
+  off for now, for an `import()` that does not hold up the page, import maps
+  and scripts that are asked for ahead of the parser.
 - [`adr/`](adr/) — architecture decision records. ADRs record deviations from
   and refinements of the design baseline, and **win over it where they
   conflict**.
