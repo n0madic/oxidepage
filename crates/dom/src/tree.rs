@@ -3753,15 +3753,12 @@ impl DomTree {
     fn mark_dirty_ancestors(&mut self, node: NodeId) {
         // Composed ancestors: crossing shadow-fragment → host keeps the
         // dirty/`dirty_descendants` chain alive up to the document root for
-        // mutations inside shadow trees.
+        // mutations inside shadow trees. What is in a slot is reached through that
+        // slot, by the restyle as well as here: from there the way leads on to the
+        // host, which is its parent.
         let ancestors: Vec<NodeId> = {
-            let mut out = Vec::new();
-            let mut current = self.composed_parent(node);
-            while let Some(id) = current {
-                out.push(id);
-                current = self.composed_parent(id);
-            }
-            out
+            let up = |id| self.assigned_slot(id).or_else(|| self.composed_parent(id));
+            std::iter::successors(up(node), |&id| up(id)).collect()
         };
         // The engine gate (`NodeFlags::HAS_DIRTY_DESCENDANT`) is only set here
         // and cleared by layout as it walks the box tree, so an ancestor

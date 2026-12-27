@@ -446,3 +446,29 @@ fn a_node_in_a_shadow_tree_is_owned_by_the_document() {
         .unwrap();
     assert_eq!(owners, "true,true,true,true,true,true");
 }
+
+/// The restyle gets to them through the slot, and has to be told so there.
+#[test]
+fn slotted_content_can_be_changed() {
+    let page = page(
+        "<!DOCTYPE html><style>\
+           .on { opacity: .5; height: 30px } .on b { opacity: .25 } p, b { height: 10px }\
+         </style>\
+         <div id=h><p id=t><b id=b>x</b></p></div><script>\
+           const outer = h.attachShadow({mode: 'open'});\
+           outer.innerHTML = '<style>::slotted(.on) { color: rgb(1, 2, 3) }</style>\
+             <section><div id=inner><slot></slot></div></section>';\
+           const inner = outer.querySelector('#inner').attachShadow({mode: 'open'});\
+           inner.innerHTML = '<div><slot></slot></div>';\
+           const look = () => [getComputedStyle(t).opacity, getComputedStyle(t).color,\
+             getComputedStyle(b).opacity, t.offsetHeight, h.offsetHeight >= 30].join('/');\
+         </script>",
+    );
+    let before = "1/rgb(0, 0, 0)/1/10/false";
+    assert_eq!(s(&page, "look()"), before);
+    let after = "0.5/rgb(1, 2, 3)/0.25/30/true";
+    assert_eq!(s(&page, "t.className = 'on'; look()"), after);
+    assert_eq!(s(&page, "t.className = ''; look()"), before);
+    let inline = "b.style.opacity = '.75'; getComputedStyle(b).opacity";
+    assert_eq!(s(&page, inline), "0.75");
+}

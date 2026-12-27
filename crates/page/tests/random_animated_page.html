@@ -1,0 +1,121 @@
+<!doctype html>
+<style id=sheet>
+@keyframes a { from { opacity: 0 } to { opacity: 1 } }
+@keyframes b { to { opacity: .5; width: 90px } }
+@keyframes c { 50% { color: rgb(9, 0, 0); width: 3em } }
+* { transition: color .12s }
+.g { animation: a .04s 60 }
+.l { animation: a .5s, b .4s 2 }
+.m { animation: c .07s infinite, b 1s }
+.n { transition: all .1s; color: rgb(200, 0, 0) }
+.k { animation: b .05s 9 alternate both paused }
+.h { display: none }
+.g::before, .l::after { content: "x"; animation: c .06s 20 }
+</style>
+<div id=plain></div><div id=host></div><iframe id=frame></iframe>
+<script>
+// Changes itself at random, mostly while its events are dispatched: elements that are
+// animated are taken out, freed, moved between documents and slots, and put back.
+// `SEED`, `STEPS` and `INTERVAL` are put in by random_animated_pages.rs.
+let seed = SEED, steps = 0, events = 0, kept = null;
+const errors = [];
+const random = n => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return Math.floor(seed / 65536) % n;
+};
+const one = list => list[random(list.length)];
+
+// It is taken out as well, so its name is not enough.
+const iframe = document.getElementById('frame');
+const css = sheet.textContent;
+const root = host.attachShadow({ mode: 'open' });
+root.innerHTML = `<style>${css}</style><slot></slot>`;
+
+const names = () => one(['g', 'l', 'm', 'n', 'k', 'h', 'g n', 'l h', 'm n', 'n l']);
+const markup = () => Array.from({ length: 1 + random(4) },
+  () => `<p class="${names()}">x<b class="${names()}">y</b></p>`).join('');
+const nodes = () => {
+  const parent = document.createElement('div');
+  parent.innerHTML = markup();
+  return [...parent.childNodes];
+};
+// Where the elements of the frame are. It has no document while it is taken out.
+const inside = () => {
+  const inner = iframe.contentDocument;
+  if (!inner) return document.createElement('div');
+  if (!inner.querySelector('style')) {
+    inner.body.innerHTML = `<style>${css}</style><div></div>`;
+  }
+  return inner.querySelector('div') ?? inner.body;
+};
+const all = () => [document, root, inside()].flatMap(at => [...at.querySelectorAll('p, b')]);
+const pick = () => one(all()) ?? document.createElement('p');
+
+const changes = [
+  () => { plain.innerHTML = markup(); },
+  () => { inside().innerHTML = markup(); },
+  () => { host.innerHTML = markup(); },
+  () => { host.append(...nodes()); },
+  () => { pick().remove(); },
+  () => { kept = pick(); kept.remove(); },
+  () => { if (kept) plain.append(kept); },
+  () => { plain.append(pick()); },
+  () => { inside().append(pick()); },
+  () => { root.append(pick()); },
+  () => { document.adoptNode(pick()); },
+  () => { pick().className = names(); },
+  () => { pick().setAttribute('slot', one(['z', 's', ''])); },
+  () => {
+    root.innerHTML = one([
+      `<style>${css}</style><slot></slot><p class=l>f</p>`,
+      '<p class=m><slot name=s><b class=g>f</b></slot></p>',
+    ]);
+  },
+  () => { iframe.style.display = one(['none', 'block']); },
+  () => { if (!random(4)) { iframe.remove(); document.body.append(iframe); } },
+  () => {
+    const style = document.createElement('style');
+    style.textContent = one([
+      '.g { color: red }', '@keyframes a { from { opacity: .2 } }', '.l { animation-duration: .2s }',
+    ]);
+    document.head.append(style);
+  },
+  () => {
+    const other = document.createElement('div');
+    other.innerHTML = markup();
+    plain.replaceWith(other);
+    other.id = 'plain';
+  },
+  () => { pick().offsetWidth; },
+  () => { getComputedStyle(pick()).opacity; },
+];
+
+function step() {
+  if (steps >= STEPS) return;
+  steps++;
+  for (let left = 1 + random(3); left > 0; left--) {
+    const change = one(changes);
+    try { change(); } catch (error) { errors.push(`${error} in ${change}`); }
+  }
+}
+for (const type of ['animationstart', 'animationiteration', 'animationend', 'animationcancel',
+  'transitionrun', 'transitionend', 'transitioncancel']) {
+  document.addEventListener(type, () => { events++; if (!random(3)) step(); }, true);
+}
+const timer = setInterval(() => { step(); if (steps >= STEPS) clearInterval(timer); }, INTERVAL);
+
+// What is left of the animations in the styles when there are none any more. Nothing
+// else has anything to do with the opacity.
+function remains() {
+  const off = '* { animation: none !important; transition: none !important }' +
+    '::before, ::after { animation: none !important; transition: none !important }';
+  for (const at of [document.head, root, inside()]) {
+    const style = document.createElement('style');
+    style.textContent = off;
+    at.append(style);
+  }
+  // What is not displayed has no style.
+  return all().map(e => e.ownerDocument.defaultView?.getComputedStyle(e).opacity ?? '')
+    .filter(opacity => opacity !== '' && opacity !== '1').join();
+}
+</script>
