@@ -3,9 +3,12 @@
 //! that has nothing else to do. The values at given moments are tested in
 //! `crates/style/tests/animations.rs`.
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use oxidepage_page::{Page, PageOptions, RasterOptions, Viewport, load_html_page};
+use oxidepage_page::{Page, PageOptions, RasterOptions, ResourcePolicy, Viewport, load_html_page};
 
 const LONG: Duration = Duration::from_secs(10);
 
@@ -360,5 +363,225 @@ fn an_animation_runs_once() {
         ),
         "animationend t fade 0.05,animationend u fade 0.05,\
          animationstart t fade 0,animationstart u fade 0"
+    );
+}
+
+/// Serves `/held.css`, which has `css`, once it has been asked for `/go`.
+fn serve_held(status: &'static str, css: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (go, going): (Sender<()>, Receiver<()>) = channel();
+    std::thread::spawn(move || {
+        let mut going = Some(going);
+        for sock in listener.incoming() {
+            let Ok(sock) = sock else { return };
+            let (go, going) = (go.clone(), going.take());
+            std::thread::spawn(move || answer(sock, status, css, &go, going));
+        }
+    });
+    port
+}
+
+fn answer(
+    mut sock: TcpStream,
+    status: &str,
+    css: &str,
+    go: &Sender<()>,
+    going: Option<Receiver<()>>,
+) {
+    let mut head = Vec::new();
+    let mut part = [0u8; 2048];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        match sock.read(&mut part) {
+            Ok(n) if n > 0 => head.extend_from_slice(&part[..n]),
+            _ => return,
+        }
+    }
+    let (status, body) = if head.starts_with(b"GET /held.css") {
+        // The first request there is.
+        let going = going.expect("the sheet was asked for twice");
+        going.recv_timeout(LONG).expect("nobody let it go");
+        (status, css)
+    } else {
+        let _ = go.send(());
+        ("200 OK", "")
+    };
+    let _ = write!(
+        sock,
+        "HTTP/1.1 {status}\r\nContent-Type: text/css\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+/// `body` after a link to `/held.css`, loaded and at rest. The sheet comes only
+/// after the page has had time to do what it does meanwhile: `turned()` lets it go.
+fn page_with_a_held_sheet(port: u16, link: &str, before: &str, body: &str) -> Page {
+    let page = Page::new(PageOptions {
+        url: Some(format!("http://127.0.0.1:{port}/index.html")),
+        policy: Some(ResourcePolicy::permissive_localhost()),
+        ..PageOptions::default()
+    })
+    .unwrap();
+    page.load_html(&format!(
+        "<!DOCTYPE html><script>\
+           const log = [], turned = () => {{ fetch('/go') }};\
+           for (const n of ['run', 'end', 'cancel']) \
+             addEventListener('transition' + n, e => log.push(e.type));\
+           addEventListener('load', () => log.push(getComputedStyle(t).opacity));\
+         </script>{before}{link}<body>{body}"
+    ))
+    .unwrap();
+    page.settle(LONG);
+    page
+}
+
+/// A document is not rendered before its style sheets are there, or what they say
+/// would be a change to what was seen without them.
+#[test]
+fn a_late_sheet_is_no_change() {
+    let link = "<link rel=stylesheet href=/held.css>";
+    let later = "<script>setTimeout(turned, 40)</script>";
+    let bodies = [
+        "<div id=t></div>",
+        // Those that the page looks at the styles for by itself.
+        "<div id=t></div><svg width=9 height=9><rect width=5 height=5 /></svg>",
+        "<div id=t></div><img src='data:,' loading=lazy>",
+    ];
+    let observer = "<script>\
+        new ResizeObserver(() => {}).observe(document.documentElement);\
+        new IntersectionObserver(() => {}).observe(document.documentElement);\
+        </script>";
+    for body in bodies {
+        for before in [later.to_owned(), format!("{later}{observer}")] {
+            let port = serve_held("200 OK", "#t { opacity: 0; transition: opacity .05s }");
+            let page = page_with_a_held_sheet(port, link, &before, body);
+            assert_eq!(s(&page, "log.join()"), "0", "{before}{body}");
+        }
+    }
+}
+
+/// One that is not for the screen holds up nothing: it is let go only by an
+/// observer, which there is no word from before the page is laid out.
+#[test]
+fn a_sheet_for_print_is_not_waited_for() {
+    let port = serve_held("200 OK", "#t { opacity: 0 }");
+    let page = page_with_a_held_sheet(
+        port,
+        "<link rel=stylesheet href=/held.css media=print>",
+        "<script>new ResizeObserver(turned).observe(document.documentElement)</script>",
+        "<div id=t></div>",
+    );
+    assert_eq!(s(&page, "log.join()"), "1");
+}
+
+/// What was put off is done, though the sheet that it was put off for never came.
+#[test]
+fn a_page_whose_sheet_is_missing_is_rendered() {
+    let port = serve_held("404 Not Found", "#t { opacity: 0 }");
+    let page = page_with_a_held_sheet(
+        port,
+        "<link rel=stylesheet href=/held.css>",
+        "<script>setTimeout(turned, 40)</script>",
+        "<div id=t></div><svg id=i width=9 height=9 style='display:block'></svg>",
+    );
+    assert_eq!(s(&page, "log.join()"), "1");
+    let look = "[i.getBoundingClientRect().width, i.getBoundingClientRect().height].join()";
+    assert_eq!(s(&page, look), "9,9");
+}
+
+/// The handler listens for the event by its own name, while the event is on its way
+/// down as well.
+#[test]
+fn a_handler_is_found_before_the_old_name() {
+    let css = format!("{FADE} .on {{ animation: fade .01s }}");
+    let page = page(
+        &css,
+        "<script>const heard = [];</script><div id=o><b id=t>x</b></div>\
+         <div id=u onanimationend='heard.push(1)'><b id=v>x</b></div><script>\
+           o.addEventListener('webkitAnimationEnd', () => heard.push('old'), true);\
+           u.addEventListener('webkitAnimationEnd', () => heard.push('old'), true);\
+           o.onanimationend = () => heard.push('handler');\
+           t.className = v.className = 'on';\
+         </script>",
+    );
+    page.settle(LONG);
+    assert_eq!(s(&page, "heard.join()"), "handler,1");
+}
+
+/// Another slot in the place of the last, before anything looked, takes nothing away.
+#[test]
+fn what_changes_its_slot_goes_on() {
+    let css = format!("{FADE} b {{ animation: fade .05s }}");
+    let page = page(
+        &css,
+        "<div id=h><b id=t>x</b></div><script>\
+           const root = h.attachShadow({mode: 'open'});\
+           root.innerHTML = '<slot></slot>'; now(t, 'opacity');\
+           root.innerHTML = '<p><slot></slot></p>'; now(t, 'opacity');\
+         </script>",
+    );
+    page.settle(LONG);
+    assert_eq!(
+        s(&page, "log.join()"),
+        "animationstart t fade 0,animationend t fade 0.05"
+    );
+}
+
+/// What a slot shows while nothing is assigned to it.
+#[test]
+fn what_a_slot_shows_instead_stops_when_something_comes() {
+    let css = format!("{FADE} b {{ animation: fade .05s }}");
+    let page = page(
+        "",
+        &format!(
+            "<div id=h></div><script>\
+               const root = h.attachShadow({{mode: 'open'}}), heard = [];\
+               root.innerHTML = '<style>{css}</style><slot><b>x</b></slot>';\
+               const b = root.querySelector('b');\
+               for (const n of ['start', 'end', 'cancel'])\
+                 b.addEventListener('animation' + n, e => heard.push(n));\
+               now(b, 'opacity'); h.append('text'); now(h, 'opacity');\
+             </script>"
+        ),
+    );
+    page.settle(LONG);
+    assert_eq!(s(&page, "heard.join()"), "start,cancel");
+    s(&page, "h.firstChild.remove(); 0");
+    page.settle(LONG);
+    assert_eq!(s(&page, "heard.join()"), "start,cancel,start,end");
+}
+
+/// It is not rendered any more then, and starts over when it is again.
+#[test]
+fn what_leaves_its_slot_stops() {
+    let css = format!("{FADE} b {{ animation: fade .2s }}");
+    let page = page(
+        &css,
+        "<div id=h><b id=t slot=a>x</b><i id=u slot=a><b id=v>y</b></i></div><script>\
+           h.attachShadow({mode: 'open'}).innerHTML = '<slot name=a></slot>';\
+         </script>",
+    );
+    s(&page, "now(t, 'opacity')");
+    std::thread::sleep(Duration::from_millis(40));
+    page.settle(Duration::from_millis(1));
+    let slot = |name: &str| {
+        let set =
+            format!("for (const e of [t, u]) e.setAttribute('slot', '{name}'); now(h, 'opacity')");
+        s(&page, &set)
+    };
+    slot("z");
+    page.settle(LONG);
+    let cancels = "animationcancel t fade,animationcancel v fade";
+    let types = "log.splice(0).map(e => e.replace(/ [\\d.]+$/, '')).join()";
+    assert_eq!(
+        s(&page, types),
+        format!("animationstart t fade,animationstart v fade,{cancels}")
+    );
+    slot("a");
+    page.settle(LONG);
+    assert_eq!(
+        s(&page, types),
+        "animationstart t fade,animationstart v fade,animationend t fade,animationend v fade"
     );
 }

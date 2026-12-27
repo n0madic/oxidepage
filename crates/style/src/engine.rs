@@ -11,15 +11,16 @@ use oxidepage_dom::NodeId;
 use oxidepage_dom::select::{NodeRef, enter_active_tree};
 use oxidepage_dom::stylo::node_id_from_opaque;
 use servo_arc::Arc as ServoArc;
-use style::Atom;
 use style::context::{
     QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext,
     StyleContext,
 };
+use style::data::{EagerPseudoStyles, ElementData, ElementStyles};
 use style::device::servo::MediaData;
 use style::dom::{TElement, TNode};
 use style::driver;
 use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::invalidation::element::restyle_hints::RestyleHint;
 use style::invalidation::stylesheets::RuleChangeKind;
 use style::media_queries::{MediaList, MediaType};
 use style::properties::ComputedValues;
@@ -37,10 +38,13 @@ use style::stylist::Stylist;
 use style::thread_state::{self, ThreadState};
 use style::traversal::{DomTraversal, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
+use style::{Atom, FxHashSet};
 
 use style::author_styles::AuthorStyles;
 
-use crate::animations::{AnimationEvent, Animations, Next};
+use crate::animations::{
+    AnimationEvent, Animations, Matching, Restyle, Restyled, is_animated, refresh_pseudos,
+};
 use crate::fonts::NoopFontMetricsProvider;
 
 /// A comparable key that orders nodes in document (tree) order: the child index
@@ -831,19 +835,21 @@ impl StyleEngine {
         let version = self.version.get();
         let mut rematch = std::mem::replace(&mut self.animated_version, version) != version;
         let events = self.animations.event_count();
-        for pass in 0..Self::MAX_PASSES {
+        for _ in 0..Self::MAX_PASSES {
+            let moved = self.animations.take_moved();
             let root = tree.document_element_of(self.document);
-            let has_restyled = root.is_some_and(|root| self.restyle(tree, root, rematch));
+            let restyled = root.map_or_else(Vec::new, |root| {
+                self.restyle(tree, root, rematch, moved.clone())
+            });
             // Every read of a computed style comes here, mostly for nothing.
-            if pass == 0 && !has_restyled {
+            if restyled.is_empty() && !rematch {
                 break;
             }
-            // An animation may be over when it starts, by a negative delay, and
-            // then its element has to look as if it had none.
-            match self.animations.note_restyle(tree, rematch, pass == 0) {
-                Next::Nothing => break,
-                next => rematch = next == Next::Rematch,
+            self.match_animations(tree, &restyled, &moved, rematch);
+            if !self.animations.have_moved() {
+                break;
             }
+            rematch = false;
         }
         self.animations.sort_events(tree, events);
     }
@@ -858,7 +864,66 @@ impl StyleEngine {
     /// the one a cached answer was computed at, which it changes if any of them
     /// has moved.
     pub fn advance_animations(&mut self, tree: &mut DomTree) {
-        self.animations.advance(tree);
+        if self.animations.advance(tree) {
+            let moved = self.animations.take_moved();
+            self.with_matching(tree, &[], &moved, |matching| matching.lean_all());
+            self.animations
+                .note_moved(tree, moved.into_iter().collect());
+        }
+    }
+
+    /// Works out what a restyle has started and canceled. `moved` are the elements that
+    /// it was told of, and `rules_changed` says that it was one after a change of the
+    /// rules, those that define keyframes among them.
+    fn match_animations(
+        &mut self,
+        tree: &mut DomTree,
+        restyled: &[Restyled],
+        moved: &FxHashSet<NodeId>,
+        rules_changed: bool,
+    ) {
+        let had_none = self.animations.is_empty();
+        if had_none && !restyled.iter().any(|restyled| restyled.is_animated) {
+            return;
+        }
+        self.animations.drop_hidden(tree);
+        let wrong = self.with_matching(tree, restyled, moved, |matching| {
+            matching.run(rules_changed)
+        });
+        self.animations.note_moved(tree, wrong);
+        self.animations.survey(tree);
+    }
+
+    fn with_matching<R>(
+        &mut self,
+        tree: &DomTree,
+        restyled: &[Restyled],
+        moved: &FxHashSet<NodeId>,
+        f: impl FnOnce(Matching<'_, '_>) -> R,
+    ) -> R {
+        thread_state::enter(ThreadState::LAYOUT);
+        let result = {
+            let scope = enter_active_tree(tree);
+            let guard = self.lock.read();
+            let guards = StylesheetGuards::same(&guard);
+            let context = shared_context(
+                &self.stylist,
+                &self.animations,
+                tree,
+                guards,
+                TraversalFlags::empty(),
+            );
+            f(Matching::new(
+                &mut self.animations,
+                tree,
+                &scope,
+                &context,
+                restyled,
+                moved,
+            ))
+        };
+        thread_state::exit(ThreadState::LAYOUT);
+        result
     }
 
     /// The events that animations and transitions have given rise to since the
@@ -883,9 +948,16 @@ impl StyleEngine {
     }
 
     /// One pass over the document from its element `root_id`. With `rematch` the
-    /// animations are looked at even where nothing says that they have changed.
-    /// Returns whether there was anything to compute.
-    fn restyle(&mut self, tree: &mut DomTree, root_id: NodeId, rematch: bool) -> bool {
+    /// animations are looked at even where nothing says that they have changed, and
+    /// of the elements in `moved` only the animations have. Returns the elements that it
+    /// came by.
+    fn restyle(
+        &mut self,
+        tree: &mut DomTree,
+        root_id: NodeId,
+        rematch: bool,
+        moved: FxHashSet<NodeId>,
+    ) -> Vec<Restyled> {
         let traversal_flags = if rematch {
             TraversalFlags::ForCSSRuleChanges
         } else {
@@ -896,7 +968,7 @@ impl StyleEngine {
         // `TShadowRoot::style_data` reads current cascade data.
         self.flush_shadow_scopes(tree);
 
-        let mut has_restyled = false;
+        let mut restyled = Vec::new();
         thread_state::enter(ThreadState::LAYOUT);
         {
             // Install the tree so `NodeRef` handles created during the
@@ -912,25 +984,21 @@ impl StyleEngine {
             let invalidations = self.stylist.flush(&guards);
             invalidations.process_style::<NodeRef<'_>>(root, Some(tree.snapshots()));
 
-            let context = SharedStyleContext {
-                traversal_flags,
-                stylist: &self.stylist,
-                options: GLOBAL_STYLE_DATA.options.clone(),
+            let context = shared_context(
+                &self.stylist,
+                &self.animations,
+                tree,
                 guards,
-                visited_styles_enabled: false,
-                animations: self.animations.sets.clone(),
-                current_time_for_animations: self.animations.now(),
-                snapshot_map: tree.snapshots(),
-                registered_speculative_painters: &NoPainters,
-            };
+                traversal_flags,
+            );
 
             let token = RecalcStyle::pre_traverse(root, &context);
             if token.should_traverse() {
-                let traverser = RecalcStyle::new(context);
+                let traverser = RecalcStyle::new(context, moved);
                 driver::traverse_dom(&traverser, token, None);
-                let mut restyled = traverser.into_restyled();
-                has_restyled = !restyled.is_empty();
-                self.restyled.append(&mut restyled);
+                restyled = traverser.into_restyled();
+                self.restyled
+                    .extend(restyled.iter().map(|restyled| restyled.node));
             }
         }
 
@@ -945,7 +1013,27 @@ impl StyleEngine {
         // yet and clearing them would drop its invalidation (ADR-0035 D1).
         tree.clear_snapshots(self.document);
         thread_state::exit(ThreadState::LAYOUT);
-        has_restyled
+        restyled
+    }
+}
+
+fn shared_context<'a>(
+    stylist: &'a Stylist,
+    animations: &Animations,
+    tree: &'a DomTree,
+    guards: StylesheetGuards<'a>,
+    traversal_flags: TraversalFlags,
+) -> SharedStyleContext<'a> {
+    SharedStyleContext {
+        traversal_flags,
+        stylist,
+        options: GLOBAL_STYLE_DATA.options.clone(),
+        guards,
+        visited_styles_enabled: false,
+        animations: animations.sets.clone(),
+        current_time_for_animations: animations.now(),
+        snapshot_map: tree.snapshots(),
+        registered_speculative_painters: &NoPainters,
     }
 }
 
@@ -996,26 +1084,51 @@ fn media_list(
 /// The sequential restyle traversal, mirroring `blitz-dom`'s `RecalcStyle`.
 struct RecalcStyle<'a> {
     context: SharedStyleContext<'a>,
+    /// The elements that are restyled for no other reason than that an animation or
+    /// transition of theirs has moved.
+    moved: FxHashSet<NodeId>,
+    /// `DomTraversal` is a `Sync` trait taking `&self`, hence the mutex.
+    seen: Mutex<Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
     /// Every element the traversal visited, i.e. every element whose computed
     /// style may have changed. Stylo only descends into elements carrying a
     /// restyle hint or dirty descendants, so this is a tight superset of the
     /// changed set and lets layout patch just those nodes ([`StyleEngine::restyled_nodes`]).
-    /// `DomTraversal` is a `Sync` trait taking `&self`, hence the mutex.
-    restyled: Mutex<Vec<NodeId>>,
+    restyled: Vec<Restyled>,
+    /// Those of [`RecalcStyle::moved`], and the ones that only follow them.
+    still: FxHashSet<NodeId>,
 }
 
 impl<'a> RecalcStyle<'a> {
-    fn new(context: SharedStyleContext<'a>) -> Self {
+    fn new(context: SharedStyleContext<'a>, moved: FxHashSet<NodeId>) -> Self {
         RecalcStyle {
             context,
-            restyled: Mutex::new(Vec::new()),
+            moved,
+            seen: Mutex::default(),
         }
     }
 
-    fn into_restyled(self) -> Vec<NodeId> {
-        self.restyled
+    fn into_restyled(self) -> Vec<Restyled> {
+        self.seen
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .restyled
+    }
+}
+
+/// Drops the styles of `::before` and `::after` of an element that was
+/// `display: none`, if it is to have new ones. They are kept for script to read, but
+/// were not rendered: what is there now is new, and its animations begin.
+fn forget_hidden_pseudos<E: TElement>(el: &E, data: &mut ElementData) {
+    let is_hidden =
+        (data.styles.get_primary()).is_some_and(|style| style.get_box().display.is_none());
+    if is_hidden && !data.styles.pseudos.is_empty() && !el.has_current_styles(data) {
+        data.styles.pseudos = EagerPseudoStyles::default();
+        // Their rules are gone as well, and have to be matched again.
+        data.hint.insert(RestyleHint::RESTYLE_SELF);
     }
 }
 
@@ -1033,13 +1146,28 @@ where
         if let Some(el) = node.as_element() {
             // SAFETY: stylo's traversal has exclusive access to this element.
             let mut data = unsafe { el.ensure_data() };
+            forget_hidden_pseudos(&el, &mut data);
+            let mut seen = self
+                .seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let why = Restyle::of(&el, &mut data, &self.moved, &mut seen.still);
+            let old = match why {
+                Restyle::Changed => data.styles.clone(),
+                _ => ElementStyles::default(),
+            };
             recalc_style_at(self, context, el, &mut data, note_child);
+            if matches!(why, Restyle::Moved | Restyle::Followed) {
+                refresh_pseudos(context, el, &mut data);
+            }
             // SAFETY: same exclusive-access contract.
             unsafe { el.unset_dirty_descendants() }
-            self.restyled
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(node_id_from_opaque(el.as_node().opaque()));
+            seen.restyled.push(Restyled {
+                node: node_id_from_opaque(el.as_node().opaque()),
+                is_animated: is_animated(&el, &data),
+                old,
+                why,
+            });
         }
     }
 

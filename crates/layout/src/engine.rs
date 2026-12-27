@@ -130,8 +130,9 @@ pub struct LayoutEngine {
     /// The stamp of a flush that aborted, so retrying at the same one fails
     /// fast instead of burning the whole budget again (ADR-0037 D5).
     ///
-    /// The symmetric twin of [`Self::stamp`]: any version bump changes the
-    /// stamp and lifts the block, so recovery is automatic.
+    /// The twin of [`Self::stamp`], but with [`DomTree::mutation_version`]: any
+    /// version bump other than an animation's changes the stamp and lifts the
+    /// block, so recovery is automatic.
     aborted_stamp: Option<ReflowStamp>,
     /// Why the flush at [`Self::aborted_stamp`] ended, replayed to every
     /// caller that arrives at the same stamp.
@@ -370,8 +371,13 @@ impl LayoutEngine {
         // the page's many flushes — and every `offsetWidth` between them —
         // would burn the full budget again, since the abort leaves `stamp`
         // untouched and so nothing short-circuits. Any version bump moves the
-        // stamp and lifts the block.
-        if self.aborted_stamp == Some(stamp)
+        // stamp and lifts the block, but for that of an animation that has moved:
+        // it does so 60 times a second.
+        let aborted_stamp = ReflowStamp {
+            dom_version: dom.mutation_version(),
+            ..stamp
+        };
+        if self.aborted_stamp == Some(aborted_stamp)
             && let Some(reason) = self.aborted_reason.clone()
         {
             return Err(reason);
@@ -399,7 +405,7 @@ impl LayoutEngine {
             }
             Err(reason) => {
                 self.discard_tree();
-                self.aborted_stamp = Some(stamp);
+                self.aborted_stamp = Some(aborted_stamp);
                 self.aborted_reason = Some(reason.clone());
                 Err(reason)
             }

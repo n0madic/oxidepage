@@ -370,10 +370,13 @@ v1 limits.
   a `transition` used to keep the style it had before a change for good, invisible
   menus and dialogs among them. Styles, geometry and pictures now have an animation
   where it is at that moment, pseudo-elements and frames included, and the events
-  come with their old `webkit` names as well. An element that is taken out and put
-  back in starts over, as it now loses its computed style. `settle` waits for an animation that
-  ends and not for one that repeats for ever, which does not keep an idle page awake
-  either. Not there: the Web Animations API (`element.animate()`,
+  come with their old `webkit` names as well. Elements inside of others change along
+  with them under `* { transition: … }`. An element that is taken out and put back in
+  starts over, as it now loses its computed style, and so does one that loses its
+  slot. A document that is loading is not rendered before its style sheets are there,
+  or it would fade in from what it looked like without them. `settle` waits for an
+  animation that ends and not for one that repeats for ever, which does not keep an
+  idle page awake either. Not there: the Web Animations API (`element.animate()`,
   `getAnimations()`), `display` in an animation or a transition, `@starting-style`,
   scroll-driven animations, animations of `::marker`.
 - **A page hears of its own errors (ADR-0057)**: done. `window.onerror`, `error`,

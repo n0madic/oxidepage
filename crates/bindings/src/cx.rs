@@ -429,24 +429,30 @@ impl BindCx<'_> {
         }
     }
 
-    /// The worlds to offer an event of this type about `home`'s document in:
-    /// `home`'s main one, whose content attributes may handle it, then one of
-    /// every other runtime where something listens for the type, `home`'s own
+    /// The worlds to offer an event about `home`'s document in that is heard under
+    /// any of `names`: `home`'s main one, whose content attributes may handle it,
+    /// then one of every other runtime where something listens for it, `home`'s own
     /// first (ADR-0033 D6). Each speaks for all that share its runtime.
-    pub(crate) fn worlds_hearing(&self, home: FrameId, event_type: &str) -> Vec<WorldId> {
+    pub(crate) fn worlds_hearing<'n>(
+        &self,
+        home: FrameId,
+        names: impl Iterator<Item = &'n str>,
+    ) -> Vec<WorldId> {
         let home = self
             .frame_state(home)
             .unwrap_or_else(|| Rc::clone(&self.state.frame));
         let main = home.default_world();
         let mut worlds = vec![main];
-        self.state
-            .frame
-            .global
-            .for_each_listening(event_type, |group| {
-                if !group.has(main) {
-                    worlds.extend(group.speaker_for(home.frame()));
+        for name in names {
+            self.state.frame.global.for_each_listening(name, |group| {
+                if !group.has(main)
+                    && let Some(speaker) = group.speaker_for(home.frame())
+                    && !worlds.contains(&speaker)
+                {
+                    worlds.push(speaker);
                 }
             });
+        }
         if worlds.len() > 1 {
             // A frame's worlds are listed in the order they were made.
             let own = home.world_ids();

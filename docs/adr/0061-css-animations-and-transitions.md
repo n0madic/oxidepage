@@ -26,7 +26,9 @@ rendered any more has its own canceled.
 
 An element that is taken out of a rendered document loses its computed style at
 once, in `DomTree`. Put back in, even in the same task, it is as new: its animations
-start over, and no transition begins at the style that it had before.
+start over, and no transition begins at the style that it had before. The same goes for one that leaves the flat tree with
+its slot, and for `::before` and `::after` of an element that is not displayed: stylo
+keeps their styles, and would go on from there.
 
 ### D2 — The time is a number on the `DomTree`
 
@@ -45,7 +47,9 @@ which are painted together. It is no clock that script can read.
 `StyleEngine::advance_animations` moves the animations on to that time and has the
 elements concerned restyled. It changes `DomTree::style_version` if it does, so it
 comes before anything that is compared with that version: the stamp of a reflow,
-the cache of `getComputedStyle`.
+the cache of `getComputedStyle`. The one that does not ask is the stamp of a layout
+that was given up (ADR-0037 D5). It leaves the animations out, or a page too large to
+lay out would be tried again for ten seconds at every step of a spinner.
 
 ### D3 — Nobody is woken to move anything
 
@@ -85,33 +89,70 @@ place of the element in the document, and by property.
 
 `webkitAnimationEnd` and its like are not events of their own. A trusted
 `animationend` is offered to the listeners for the old name where an object has
-none for the new one, as the DOM Standard says.
+none for the new one, as the DOM Standard says. An `on…` handler is one, though it is
+not called on the way down.
 
-### D6 — What stylo gets wrong is put right after it, in another pass
+### D6 — We keep the animations, and stylo gets a picture of them
 
-What a style computation starts may be over already, by a negative delay, and what
-it cancels has still been in the values that it computed. `resolve_styles` then goes
-over the document again, three times at most. This is also how five mistakes of
-stylo are made up for. What is right was compared with Chrome where the
-specifications leave it open.
+Stylo starts, updates and cancels animations and transitions while it computes a
+style. At first this was left to it, and its mistakes were put right afterwards.
+There were too many of them, and three could not be reached that way. So now none
+of what it does there counts. `Animations::known` says what every element has:
 
-- It forgets an animation that has ended, and starts it over when a style sheet is
-  added. `Animations` remembers it for as long as the style names it.
-- Of several animations of an element it updates the first that it knows already,
-  and none after it. They are all taken out, so that it starts every one, and what
-  is known of them is given to the new ones.
-- What an animation does to a property starts a transition of it, with `transition:
-  all` in every frame. Such a transition is dropped, also when the animation has
-  ended or was taken away.
-- A transition that is under way wins over an animation that comes later, even in
-  its keyframes. It is hidden from stylo while the animation has the property. It
-  still goes on to its end, and is seen again if the animation ends first.
-- How time goes on for an animation whose style has changed is wrong for several
-  combinations of delay, duration, direction and pause; one never moved again. We
-  keep when an animation was started, or what time it is paused at, and work the
-  rest out from that and the new style.
+- An animation is its time (delay, duration, direction, iterations, fill), when it
+  was started or what time it is paused at, and its keyframes. Where it is follows
+  from that and the time that it is now, so nothing has to be carried along when
+  the style changes. One that is over is kept for as long as the style names it, and
+  does not start again. Two of the same name are told apart by their order.
+- A transition is one of stylo's, which computes when it starts, what it is
+  shortened to when it is turned round, and its values.
 
-### D7 — An icon has one image at a time
+What stylo is shown of it stands still: animations that are paused where they are
+now, in a first iteration that runs forwards, and the transitions that have an
+effect. It has only to interpolate, which it does well. After every restyle it is
+shown the same again, whatever it has made of it, and where it has computed a style
+with something else, another pass puts that right. There are three at most.
+
+Keyframes that leave out a property start from the style without the animations, or
+from what the animations before them in the list give, which changes all the time.
+So they are computed again when that does: for a new style, for another value
+inherited, for a style sheet, for the font size of the root, and at every step if it
+is another animation that they lean on.
+
+What starts and stops is worked out after the restyle, in
+`crates/style/src/animations/matching.rs`, from two styles of an element that no
+animation has touched: the one before, with its transitions where they are and
+those around it, and the one after, as if all transitions were over. The CSS
+Transitions specification calls them the before-change and the after-change style.
+This is what makes `* { transition: color .3s }` work: an element inside of others
+goes to the color that they are going to, once. By what stylo compares, which is
+where the parent has got to, it set out again in every frame, and arrived long after
+it. An element whose own style has not changed is looked at as well then, since
+the transition of its parent hides from the restyle what will come of it.
+
+Some of this is a choice:
+
+- An animation never starts a transition, not in its own element when it begins,
+  runs, ends or is taken away, nor in those that inherit from it. They follow it.
+  Chrome starts transitions in descendants, one after the other for as long as the
+  animation runs, each to a value that is out of date.
+- A transition in an element whose parent has a longer one is over before it, and
+  the element then follows its parent. Chrome starts it a second time. If the
+  transition of the parent has a delay, that of the element begins without waiting for
+  it, as its after-change style says. Chrome waits until the parent moves.
+- An animation wins over a transition of the same property, even one that begins
+  later. The transition goes on to its end meanwhile, and is seen if the animation
+  ends first. The specifications can be read either way, and Chrome does this.
+
+### D7 — A page is not rendered while a style sheet for it is on its way
+
+The first style of an element is where its transitions start from. A page that was
+rendered before its sheet had come faded in from what it looked like without. So
+"update the rendering", and what else the page does by itself, leaves out a document
+that is loading and waits for a sheet whose media apply, and the frames in it.
+Script that asks for a style or a size gets what there is, and so does an embedder.
+
+### D8 — An icon has one image at a time
 
 An inline `<svg>` is an image, with a key made of its markup and its color (ADR-0013
 D5). One whose color is animated has another key in each frame, and all those images
@@ -125,6 +166,9 @@ element has the old one, or it would have no size.
   it is taken, as in a browser. A picture that has to be the same every time is
   taken after `settle`, or with `animation: none; transition: none`.
 - `settle` takes longer on a page with animations that end.
+- To start many animations at once takes about 15 % longer than when stylo's own were
+  kept, as their keyframes are computed twice. What runs costs about the same as
+  before, and a page without any pays nothing.
 - `AnimationEvent`, `TransitionEvent` and their event handlers exist, so a page that
   tests for them takes the way that waits for the events.
 
@@ -143,5 +187,8 @@ element has the old one, or it would have no size.
 - `requestAnimationFrame` is not driven by animations, nor are the observers: what
   they see of an animation is what there is when they are looked at for another
   reason.
+- A timing function in a keyframe also counts for the properties that this keyframe
+  leaves out, and `steps()` do not know the exception for an animation that ends on
+  its first moment while it runs backwards. Both are in how stylo interpolates.
 - A listener for `animationiteration` anywhere in the page wakes it for the
   iterations of all of them.

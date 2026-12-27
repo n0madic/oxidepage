@@ -218,22 +218,7 @@ fn resolved_layout_value(cx: &BindCx<'_>, element: NodeId, name: &str) -> Option
 /// the stale answer this gate keeps out.
 fn has_computed_style(cx: &BindCx<'_>, element: NodeId) -> bool {
     let dom = cx.state.dom.borrow();
-    if !dom.get(element).is_some_and(|n| n.is_connected()) {
-        return false;
-    }
-    // Climb the flat tree to the document: an unassigned light child of a
-    // shadow host (or anything under one) never reaches it.
-    let mut current = element;
-    loop {
-        match dom.flat_tree_parent(current) {
-            Some(parent) => current = parent,
-            None => {
-                return dom
-                    .get(current)
-                    .is_some_and(|n| n.data().kind() == oxidepage_dom::node::NodeKind::Document);
-            }
-        }
-    }
+    dom.get(element).is_some_and(|n| n.is_connected()) && dom.rendering_document(element).is_some()
 }
 
 /// A computed value serialized for `getComputedStyle` reads. The resolved

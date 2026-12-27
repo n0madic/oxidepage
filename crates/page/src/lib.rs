@@ -1505,6 +1505,9 @@ struct PendingSheet {
     content_type: Option<String>,
     /// The `media` attribute value, parsed into the sheet's media list.
     media: Option<String>,
+    /// Whether its document is not rendered before it is there
+    /// ([`Page::frames_to_render`]).
+    holds_rendering: bool,
     /// HTTP status from the response head; a non-success status means the body
     /// is an error page, not a stylesheet, and must not be applied.
     status: u16,
@@ -1761,7 +1764,7 @@ pub struct Page {
     /// `(dom.structure_version(), dom.style_version())` at the last
     /// inline-`<svg>` rasterization scan. Both counters matter — see
     /// [`Page::rasterize_inline_svgs`].
-    last_inline_svg_scan: Cell<(u64, u64)>,
+    last_inline_svg_scan: Cell<(u64, u64, u64)>,
     /// The scripts of the top-level document with [`Turn::AfterTheParse`] that
     /// have not run.
     deferred: RefCell<VecDeque<NodeId>>,
@@ -2133,7 +2136,7 @@ impl Page {
             requested_fonts: RefCell::new(HashSet::new()),
             last_fontface_scan: Cell::new(u64::MAX),
             last_bg_scan: Cell::new((u64::MAX, u64::MAX)),
-            last_inline_svg_scan: Cell::new((u64::MAX, u64::MAX)),
+            last_inline_svg_scan: Cell::new((u64::MAX, u64::MAX, u64::MAX)),
             deferred: RefCell::new(VecDeque::new()),
             load_fired: Cell::new(false),
             owed_load: Cell::new(None),
@@ -3676,7 +3679,8 @@ impl Page {
         self.requested_fonts.borrow_mut().clear();
         self.last_fontface_scan.set(u64::MAX);
         self.last_bg_scan.set((u64::MAX, u64::MAX));
-        self.last_inline_svg_scan.set((u64::MAX, u64::MAX));
+        self.last_inline_svg_scan
+            .set((u64::MAX, u64::MAX, u64::MAX));
         self.load_fired.set(false);
         self.owed_load.set(None);
         self.network_idle_recorded.set(false);
@@ -4333,9 +4337,12 @@ impl Page {
     /// of them looks at all frames, so each needs the same key, and two
     /// hand-rolled copies is how one of them silently keeps gating on the top
     /// frame alone (ADR-0035 D1).
+    ///
+    /// A context that is not rendered yet is left out, so that the scan is made
+    /// again when it is, also if the sheet that it waited for has not come.
     fn frames_style_hash(&self) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for frame in self.frames.pre_order() {
+        for frame in self.frames_to_render() {
             for word in [
                 u64::from(frame.id().index()),
                 frame.shared().style.borrow().version(),
@@ -4412,10 +4419,37 @@ impl Page {
             .collect()
     }
 
-    /// Resolves styles in every browsing context, without a reflow.
-    fn resolve_styles_everywhere(&self) {
+    /// The browsing contexts that the page renders by itself, parents before their
+    /// children: not one whose document is loading and still waits for a style
+    /// sheet, nor what is inside of it.
+    ///
+    /// Not only because it would look wrong for a moment. The styles that are
+    /// computed first are where transitions start from, so what the sheet says
+    /// would be a change, and fade in (ADR-0061). Script that asks for a style or a
+    /// size, and an embedder that asks for a picture, get what there is.
+    fn frames_to_render(&self) -> Vec<Rc<frame::Frame>> {
+        let mut frames = self.frames.pre_order();
+        let mut held: HashSet<FrameId> = (self.pending_sheets.borrow().values())
+            .filter(|sheet| sheet.holds_rendering)
+            .filter_map(|sheet| self.frame_of(sheet.node))
+            .map(|frame| frame.id())
+            .collect();
+        if !held.is_empty() {
+            frames.retain(|frame| {
+                let parent = frame.shared().parent_frame();
+                if parent.is_some_and(|parent| held.contains(&parent)) {
+                    held.insert(frame.id());
+                }
+                !held.contains(&frame.id())
+            });
+        }
+        frames
+    }
+
+    /// Resolves styles in every browsing context of `frames`, without a reflow.
+    fn resolve_styles_in(&self, frames: &[Rc<frame::Frame>]) {
         self.drain_style_updates();
-        for frame in self.frames.pre_order() {
+        for frame in frames {
             let shared = frame.shared();
             let mut dom = self.shared.dom.borrow_mut();
             shared.style.borrow_mut().resolve_styles(&mut dom);
@@ -5424,7 +5458,7 @@ impl Page {
                 self.net.forget_awaited_blobs();
             }
             // Inline `<svg>` elements (logos, icons) rasterize locally.
-            self.rasterize_inline_svgs();
+            self.rasterize_inline_svgs(&self.frames_to_render());
             // `@font-face` rules fetch their `src:` fonts.
             self.start_font_face_loads();
             // Resolve any `document.fonts.ready` promises left pending by an
@@ -6978,7 +7012,7 @@ impl Page {
         if self.last_lazy_scan.get() == Some(self.lazy_scan_gate()) {
             return;
         }
-        self.flush_layout();
+        self.flush_layout_of(&self.frames_to_render());
 
         let visible: Vec<(NodeId, String)> = {
             let dom = self.shared.dom.borrow();
@@ -7185,7 +7219,7 @@ impl Page {
         // Resolve styles so `background-image` is available (idempotent when
         // already current). Every browsing context's, since every one of them
         // can carry a `background-image` of its own.
-        self.resolve_styles_everywhere();
+        self.resolve_styles_in(&self.frames_to_render());
 
         // Paired with the node that declared them: a background image of a
         // frame's element is that frame's request, and the referrer says so.
@@ -7234,24 +7268,23 @@ impl Page {
     /// change to either input, so the new key is filled in before a box rebuild's
     /// `image_data()` looks it up and — on a miss — collapses the `<svg>` to 0×0.
     /// The store deduplicates repeated icons by key anyway.
-    fn rasterize_inline_svgs(&self) {
-        let version = {
+    ///
+    /// Looks only at `frames`, or those of the others would have to be laid out.
+    fn rasterize_inline_svgs(&self, frames: &[Rc<frame::Frame>]) {
+        let version = || {
             let dom = self.shared.dom.borrow();
-            (dom.structure_version(), dom.style_version())
+            let styles = self.frames_style_hash();
+            (dom.structure_version(), dom.style_version(), styles)
         };
-        if self.last_inline_svg_scan.get() == version {
+        if self.last_inline_svg_scan.get() == version() {
             return;
         }
 
         // The key's color input comes from the cascade, so the styles have to be
         // resolved before it can be read — an unstyled `<svg>` would be skipped
         // here and never revisited, since the gate would already be shut.
-        self.flush_layout();
-        let version = {
-            let dom = self.shared.dom.borrow();
-            (dom.structure_version(), dom.style_version())
-        };
-        self.last_inline_svg_scan.set(version);
+        self.flush_layout_of(frames);
+        self.last_inline_svg_scan.set(version());
 
         let sources: Vec<(NodeId, String, String)> = {
             let dom = self.shared.dom.borrow();
@@ -7857,7 +7890,11 @@ impl Page {
         // world observing the page's layout is exactly what a driver's
         // `waitForSelector` is built on.
         let mut delivered = false;
+        let rendered = self.frames_to_render();
         for world in self.worlds.all() {
+            if !rendered.iter().any(|frame| frame.id() == world.frame) {
+                continue;
+            }
             delivered |= self
                 .with_cx_in(world.id, oxidepage_bindings::deliver_observations)
                 .unwrap_or(false);
@@ -8035,6 +8072,10 @@ impl Page {
                 loaded: None,
             },
         );
+        let holds_rendering = frame.shared().ready_state()
+            != oxidepage_bindings::ReadyState::Complete
+            && (media.as_deref())
+                .is_none_or(|media| frame.shared().style.borrow().media_query_matches(media));
         self.pending_sheets.borrow_mut().insert(
             id,
             PendingSheet {
@@ -8042,6 +8083,7 @@ impl Page {
                 url,
                 content_type: None,
                 media,
+                holds_rendering,
                 status: 0,
                 buffer: Vec::new(),
             },
@@ -8908,6 +8950,11 @@ impl Page {
     /// The `dom` borrow is taken and released **once per frame** rather than
     /// held across the walk. Nesting it is how this becomes a `BorrowMutError`.
     fn flush_layout(&self) {
+        self.flush_layout_of(&self.frames.pre_order());
+    }
+
+    /// [`Self::flush_layout`] for some of them.
+    fn flush_layout_of(&self, frames: &[Rc<frame::Frame>]) {
         let is_next_frame = self.note_animation_frame();
         self.drain_style_updates();
         // One budget for the whole walk, not one per frame: fifty iframes must
@@ -8917,8 +8964,8 @@ impl Page {
         let budget = self.layout_budget.get();
         let _budget = oxidepage_layout::arm_layout_budget(budget);
         let mut aborted = None;
-        for frame in self.frames.pre_order() {
-            self.size_frame_to_its_owner(&frame);
+        for frame in frames {
+            self.size_frame_to_its_owner(frame);
             let shared = frame.shared();
             let mut dom = shared.dom.borrow_mut();
             let mut style = shared.style.borrow_mut();

@@ -278,6 +278,8 @@ pub struct DomTree {
     /// through `note_children_changed`/`note_subtree_mutation`). Lets CSSOM views
     /// cache resolved values and invalidate them exactly when the DOM changes.
     style_version: Cell<u64>,
+    /// How many of those changes were [`Self::note_animation_moved`].
+    animation_moves: Cell<u64>,
     /// The time that animations and transitions are at, in seconds since an
     /// arbitrary start: [`DomTree::animation_time`].
     animation_time: Cell<f64>,
@@ -340,6 +342,8 @@ pub struct DomTree {
     /// tagged with the `structure_version` it was built at. See
     /// [`DomTree::find_slot`].
     slot_cache: RefCell<HashMap<NodeId, SlotMap>>,
+    /// The shadow hosts whose slots have changed, for [`Self::forget_unslotted`].
+    reslotted_hosts: HashSet<NodeId>,
     /// The focused element (`document.activeElement`), source of the `:focus`
     /// and `:focus-within` element states. See [`crate::form`].
     pub(crate) focused: Option<NodeId>,
@@ -414,6 +418,7 @@ impl DomTree {
             frame_updates: Vec::new(),
             frame_connect_signal: Cell::new(false),
             style_version: Cell::new(0),
+            animation_moves: Cell::new(0),
             animation_time: Cell::new(0.0),
             structure_version: Cell::new(0),
             base_url_cache: RefCell::new(None),
@@ -428,6 +433,7 @@ impl DomTree {
             shadow_roots: HashSet::new(),
             shadow_cascade: HashMap::new(),
             slot_cache: RefCell::new(HashMap::new()),
+            reslotted_hosts: HashSet::new(),
             focused: None,
             hovered: None,
             active: None,
@@ -559,6 +565,13 @@ impl DomTree {
         self.style_version.get()
     }
 
+    /// [`Self::style_version`] without what only animations have moved. A layout
+    /// that has failed at it is not worth another try.
+    #[must_use]
+    pub fn mutation_version(&self) -> u64 {
+        self.style_version.get() - self.animation_moves.get()
+    }
+
     /// The time that animations and transitions are at: the same for all that one
     /// task reads, whatever the clock says by then (ADR-0061).
     ///
@@ -578,15 +591,17 @@ impl DomTree {
     /// The styles of `element` are to be computed again, because an animation or
     /// a transition of it, or of a pseudo-element of it, is somewhere else now.
     ///
-    /// Not a mutation: no selector can tell, so the rest of its subtree is looked
-    /// at only as far as it inherits what has changed.
+    /// Not a mutation: no selector can tell, so only the values of the animations are
+    /// taken anew, and the rest of its subtree is looked at only as far as it inherits
+    /// what has changed.
     pub fn note_animation_moved(&mut self, element: NodeId) {
         self.style_version.set(self.style_version.get() + 1);
+        self.animation_moves.set(self.animation_moves.get() + 1);
         let node = self.arena.node_mut(element);
         node.flags
             .insert(NodeFlags::STYLE_DIRTY | NodeFlags::LAYOUT_DIRTY | NodeFlags::PAINT_DIRTY);
         if let Some(el) = node.as_element_mut() {
-            el.stylo.data.insert_hint(RestyleHint::RESTYLE_SELF);
+            el.stylo.data.insert_hint(RestyleHint::for_animations());
         }
         self.mark_dirty_ancestors(element);
     }
@@ -1848,10 +1863,72 @@ impl DomTree {
                 el.stylo.data.insert_hint(RestyleHint::restyle_subtree());
             }
         }
+        self.note_reslotted(host);
         if let Some(el) = self.arena.node_mut(host).as_element_mut() {
             el.stylo.dirty_descendants.set(true);
         }
         self.mark_dirty_ancestors(host);
+    }
+
+    /// Has [`Self::forget_unslotted`] look at `host`, if it has slots.
+    fn note_reslotted(&mut self, host: NodeId) {
+        if self.shadow_root(host).is_some() {
+            self.reslotted_hosts.insert(host);
+        }
+    }
+
+    /// Drops the styles of what has left the flat tree of `document` with its slot,
+    /// as those of what leaves the document are. No traversal would come to it, and
+    /// it is new when it is slotted again. Has what a slot shows instead computed.
+    ///
+    /// For the next look at the styles and not for the mutation: until then script
+    /// may have put another slot in the place of the last.
+    pub fn forget_unslotted(&mut self, document: NodeId) {
+        if self.reslotted_hosts.is_empty() {
+            return;
+        }
+        let hosts = std::mem::take(&mut self.reslotted_hosts);
+        for host in hosts {
+            // What is not rendered has no styles to drop.
+            if !self.get(host).is_some_and(Node::is_connected) {
+                continue;
+            }
+            if self.containing_document(host) != Some(document) {
+                self.reslotted_hosts.insert(host);
+                continue;
+            }
+            let Some(shadow) = self.shadow_root(host) else {
+                continue;
+            };
+            // What a slot has for when nothing is assigned to it.
+            let slots: Vec<NodeId> = (self.inclusive_descendants(shadow))
+                .filter(|&id| self.is_slot_element(id))
+                .collect();
+            let (unused, used): (Vec<_>, Vec<_>) = slots
+                .into_iter()
+                .partition(|&slot| !self.assigned_slot_nodes(slot).is_empty());
+            let has_data = |&node: &NodeId| {
+                let element = self.node(node).as_element();
+                element.map(|el| el.stylo.data.has_data())
+            };
+            let gone: Vec<NodeId> = (unused.iter())
+                .flat_map(|&slot| self.children(slot))
+                .chain((self.children(host)).filter(|&child| self.assigned_slot(child).is_none()))
+                .filter(|child| has_data(child) == Some(true))
+                .collect();
+            let come: Vec<NodeId> = (used.iter())
+                .flat_map(|&slot| self.children(slot))
+                .filter(|child| has_data(child) == Some(false))
+                .collect();
+            for root in gone {
+                for id in self.shadow_including_inclusive_descendants(root) {
+                    self.forget_style(id);
+                }
+            }
+            for child in come {
+                self.mark_dirty_ancestors(child);
+            }
+        }
     }
 
     /// Whether the subtree rooted at `node` contains an HTML `<slot>`.
@@ -2234,6 +2311,25 @@ impl DomTree {
             return self.assigned_slot(node);
         }
         Some(parent)
+    }
+
+    /// The document that renders `node`: the one at the top of its flat tree.
+    /// `None` for what is in no document, for what is under a shadow host but in none
+    /// of its slots, and for what a slot has in vain, as something is assigned to it.
+    #[must_use]
+    pub fn rendering_document(&self, node: NodeId) -> Option<NodeId> {
+        let mut top = node;
+        while let Some(parent) = self.flat_tree_parent(top) {
+            if self.is_slot_element(parent)
+                && self.node(top).parent == Some(parent)
+                && !self.assigned_slot_nodes(parent).is_empty()
+            {
+                return None;
+            }
+            top = parent;
+        }
+        let is_document = self.node(top).data().kind() == crate::node::NodeKind::Document;
+        is_document.then_some(top)
     }
 
     // === Traversal ===
@@ -3599,12 +3695,8 @@ impl DomTree {
             }
             // What comes in has no style from before, not even what was just taken
             // out: no transition begins at it, and its animations start over.
-            if was_connected
-                && !connected
-                && let Some(el) = self.arena.node_mut(id).as_element_mut()
-            {
-                el.stylo.data = StyloData::default();
-                el.stylo.may_have_animations.set(false);
+            if was_connected && !connected {
+                self.forget_style(id);
             }
             // Entering or leaving the document is exactly when an element
             // enters or leaves the `id` index.
@@ -3618,6 +3710,13 @@ impl DomTree {
                     self.index_remove(&el_id, id);
                 }
             }
+        }
+    }
+
+    fn forget_style(&mut self, node: NodeId) {
+        if let Some(el) = self.arena.node_mut(node).as_element_mut() {
+            el.stylo.data = StyloData::default();
+            el.stylo.may_have_animations.set(false);
         }
     }
 
@@ -3636,6 +3735,7 @@ impl DomTree {
             .insert(NodeFlags::STYLE_DIRTY | NodeFlags::LAYOUT_DIRTY | NodeFlags::PAINT_DIRTY);
         self.mark_dirty_ancestors(parent);
         self.note_stylo_restyle(parent);
+        self.note_reslotted(parent);
         self.note_script_source(parent);
     }
 

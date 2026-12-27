@@ -1189,7 +1189,10 @@ fn dispatch_inner(
 
     let global = &cx.state.frame.global;
     let hearing = || match scope {
-        DispatchScope::EveryRuntime => cx.worlds_hearing(home, &event.borrow().event_type),
+        DispatchScope::EveryRuntime => {
+            let event = event.borrow();
+            cx.worlds_hearing(home, heard_as(&event.event_type, event.is_trusted))
+        }
         DispatchScope::ThisRuntime => vec![cx.state.id],
     };
     let mut asked = global.listening_version();
@@ -1345,7 +1348,11 @@ fn invoke_listeners_in_worlds(
         cx.state.dom.try_borrow_mut().is_ok(),
         "cross-world event delivery must not run under a DOM borrow",
     );
-    let event_type = event.borrow().event_type.clone();
+    let (event_type, is_trusted) = {
+        let event = event.borrow();
+        (event.event_type.clone(), event.is_trusted)
+    };
+    let names = heard_as(&event_type, is_trusted);
     let global = &cx.state.frame.global;
     for &world in worlds {
         if event.borrow().stop_immediate_propagation {
@@ -1358,9 +1365,10 @@ fn invoke_listeners_in_worlds(
         }
         // A cheap probe before entering: nothing is minted, no scope is
         // entered, and a page whose utility worlds are idle pays only this.
-        if !global.world_has_listener(world, key, &event_type)
-            && !crate::handlers::awaits_compilation(cx, world, key, &event_type)
-        {
+        if !names.clone().any(|name| {
+            global.world_has_listener(world, key, name)
+                || crate::handlers::awaits_compilation(cx, world, key, name)
+        }) {
             continue;
         }
         if !cx.state.group.has(world) {
@@ -1408,20 +1416,28 @@ fn invoke_listeners(
     if inner_invoke(cx, key, event_value, event, phase)? {
         return Ok(());
     }
-    let own = {
-        let mut event = event.borrow_mut();
-        let legacy = event
-            .is_trusted
-            .then(|| legacy_type(&event.event_type))
-            .flatten();
-        let Some(legacy) = legacy else {
+    let (own, legacy) = {
+        let event = event.borrow();
+        let Some(legacy) = heard_as(&event.event_type, event.is_trusted).nth(1) else {
             return Ok(());
         };
-        std::mem::replace(&mut event.event_type, legacy.to_owned())
+        (event.event_type.clone(), legacy.to_owned())
     };
+    // A handler listens as well, though it is not called on the way down.
+    if phase == PHASE_CAPTURING && crate::handlers::is_set(cx, key, &own) {
+        return Ok(());
+    }
+    event.borrow_mut().event_type = legacy;
     let result = inner_invoke(cx, key, event_value, event, phase);
     event.borrow_mut().event_type = own;
     result.map(|_| ())
+}
+
+/// The names that what listens for an event may have given: its type, and for one
+/// that the engine has made the name of that type before it was a standard.
+fn heard_as(event_type: &str, is_trusted: bool) -> impl Iterator<Item = &str> + Clone {
+    let legacy = is_trusted.then(|| legacy_type(event_type)).flatten();
+    std::iter::once(event_type).chain(legacy)
 }
 
 fn legacy_type(event_type: &str) -> Option<&'static str> {

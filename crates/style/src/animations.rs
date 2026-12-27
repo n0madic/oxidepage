@@ -1,34 +1,33 @@
 //! CSS animations and transitions: the part that stylo leaves to its embedder
 //! (ADR-0061).
 //!
-//! Stylo starts and cancels them, while it computes a style, and says what values
-//! they give at a time. It moves nothing on by itself: which of them have begun,
-//! gone round or ended is worked out here, along with the events that say so.
-//! Those are only collected. They run script, and this runs under a read of
-//! `offsetWidth` as well; the page dispatches them from its event loop.
+//! Stylo computes what an animation or transition makes of a style at a time, and
+//! would start and cancel them too. What it does there goes wrong in many ways, so
+//! that is all done here and in [`matching`]: [`Animations::known`] says what every
+//! element has. Stylo is shown a picture of it, which stands still
+//! ([`Animations::sets`]). It is taken anew whenever time has moved, and after every
+//! restyle, whatever stylo has made of it.
 //!
-//! It also gets five things wrong, which [`Animations::note_restyle`] puts right:
-//! an animation that has ended is forgotten and started over; of several that an
-//! element has only the first is updated; the time of one whose style has changed is
-//! off; what an animation does to a property starts a transition of it; and a
-//! transition that is under way wins over an animation, even in its keyframes. The
-//! specifications can be read that way in the last case. Chrome does not.
+//! The events that say what has happened are only collected. They run script, and
+//! this runs under a read of `offsetWidth` as well; the page dispatches them from
+//! its event loop.
 
-use std::collections::HashMap;
+mod matching;
 
 use oxidepage_dom::stylo::node_id_from_opaque;
 use oxidepage_dom::{DomTree, NodeId};
 use servo_arc::Arc as ServoArc;
-use style::Atom;
 use style::animation::{
     Animation, AnimationSetKey, AnimationState, DocumentAnimationSet, ElementAnimationSet,
     KeyframesIterationState, Transition,
 };
-use style::properties::{ComputedValues, OwnedPropertyDeclarationId};
+use style::properties::ComputedValues;
+use style::rule_tree::StrongRuleNode;
 use style::selector_parser::PseudoElement;
-use style::values::specified::animation::{
-    AnimationDirection, AnimationFillMode, AnimationPlayState,
-};
+use style::values::specified::animation::{AnimationDirection, AnimationFillMode};
+use style::{Atom, FxHashMap, FxHashSet};
+
+pub(crate) use matching::{Matching, Restyle, Restyled, is_animated, refresh_pseudos};
 
 /// What an [`AnimationEvent`] says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,11 +91,12 @@ pub struct AnimationEvent {
 
 /// The animations and transitions of a document.
 pub(crate) struct Animations {
+    /// What stylo gets to see of [`Self::known`]: values, and no time that passes.
     pub(crate) sets: DocumentAnimationSet,
     document: NodeId,
     /// [`DomTree::structure_version`] when it was last seen who is in it.
     structure: u64,
-    /// What time [`Self::sets`] is at.
+    /// What time everything here is at.
     now: f64,
     /// What has happened, and was not taken yet.
     events: Vec<AnimationEvent>,
@@ -106,28 +106,68 @@ pub(crate) struct Animations {
     next_iteration: Option<f64>,
     /// Whether any of them comes to an end by itself.
     ending: bool,
-    known: HashMap<AnimationSetKey, Known>,
+    known: FxHashMap<AnimationSetKey, Known>,
+    /// The elements that have to be styled again for no other reason than that one
+    /// of theirs has moved.
+    moved: FxHashSet<NodeId>,
+    /// How many [`Track::picture`] have been made.
+    pictures: u64,
 }
 
-/// What stylo does not keep of the animations of an element, or a pseudo-element.
+/// What an element has, or a pseudo-element.
+#[derive(Default)]
 struct Known {
-    /// The style that they were last matched against.
+    base: Option<Base>,
+    /// The animations, in the order of `animation-name`. One that is over is here
+    /// for as long as it is named: it must not start again.
+    tracks: Vec<Track>,
+    /// Those that are over are here as well, until the property gets another value
+    /// or is not listed any more. They must not start again either.
+    transitions: Vec<Transition>,
+}
+
+/// What the keyframes of an element were computed from: its style as it would be
+/// without any animation or transition of its own.
+struct Base {
+    rules: StrongRuleNode,
+    parent: Option<ServoArc<ComputedValues>>,
     style: ServoArc<ComputedValues>,
-    /// Where each was when it was last looked at.
-    places: Vec<(Atom, Place)>,
-    /// Those that have ended and leave nothing behind, but are still in the style.
-    over: Vec<Animation>,
-    /// What was taken out so that stylo starts all animations, and finds no
-    /// transition when it does.
-    aside: Option<(Vec<Animation>, Vec<Transition>)>,
-    /// The properties that an animation has let go of, until a restyle has found
-    /// nothing more to do.
-    let_go: Vec<OwnedPropertyDeclarationId>,
-    /// The transitions of properties that an animation sets. They go on, but have no
-    /// effect before it lets go; stylo would have them win.
-    masked: Vec<Transition>,
-    /// Whether stylo had any of them when it matched the style.
-    in_set: bool,
+}
+
+/// One of the animations that a style names.
+struct Track {
+    name: Atom,
+    /// Where it is in the list.
+    index: usize,
+    timing: Timing,
+    clock: Clock,
+    place: Place,
+    /// The keyframes, for stylo to find a value between them. It is paused, in a
+    /// first iteration that runs forwards; [`Self::shown_at`] says where.
+    picture: Animation,
+    /// Whether one before it sets any of them. Then a value that its keyframes leave
+    /// out is the one that that gives, and changes all the time.
+    leans: bool,
+}
+
+/// What the style says about the time of an animation, in seconds.
+#[derive(Clone, Copy)]
+struct Timing {
+    duration: f64,
+    delay: f64,
+    /// How many iterations there are, if there is an end of them.
+    limit: Option<f64>,
+    direction: AnimationDirection,
+    fill: AnimationFillMode,
+}
+
+/// What time it is for an animation. Its delay counts as well.
+#[derive(Clone, Copy)]
+enum Clock {
+    /// It was started then, and has not stopped since.
+    Since(f64),
+    /// It is paused there.
+    Held(f64),
 }
 
 /// Where an animation is in its time.
@@ -136,7 +176,6 @@ struct Place {
     phase: Phase,
     /// How many iterations it has behind it.
     iteration: f64,
-    clock: Clock,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,100 +186,194 @@ enum Phase {
     After,
 }
 
-/// What time it is for an animation. Its delay counts as well.
-#[derive(Clone, Copy, PartialEq)]
-enum Clock {
-    /// It was started then, and has not stopped since.
-    Since(f64),
-    /// It is paused there.
-    Held(f64),
+impl Clock {
+    fn time(self, now: f64) -> f64 {
+        match self {
+            Self::Since(origin) => now - origin,
+            Self::Held(time) => time,
+        }
+    }
+
+    /// The same time from now on, whether it was paused or goes on again.
+    fn turn(self, is_paused: bool, now: f64) -> Self {
+        match (self, is_paused) {
+            (Self::Since(origin), true) => Self::Held(now - origin),
+            (Self::Held(time), false) => Self::Since(now - time),
+            (clock, _) => clock,
+        }
+    }
 }
 
-impl Place {
-    /// That of an animation, unless it was canceled.
-    fn of(animation: &Animation, now: f64) -> Option<Self> {
-        let iteration = iterations_done(animation);
-        let before = animation.delay + iteration * animation.duration;
-        let clock = match animation.state {
-            AnimationState::Paused(progress) => Clock::Held(before + progress * animation.duration),
-            _ => Clock::Since(animation.started_at - before),
+impl Timing {
+    /// How long it runs from its beginning to its end.
+    fn active(&self) -> f64 {
+        self.limit
+            .map_or(f64::INFINITY, |limit| limit * self.duration)
+    }
+
+    /// How many iterations it is past its delay. Negative before that.
+    fn iterations(&self, clock: Clock, now: f64) -> f64 {
+        (clock.time(now) - self.delay) / self.duration
+    }
+
+    fn place(&self, clock: Clock, now: f64) -> Place {
+        // It is compared with the very times that `Track::due` names, or rounding may
+        // have it never get there.
+        let (time, begins) = match clock {
+            Clock::Since(origin) => (now, origin + self.delay),
+            Clock::Held(time) => (time, self.delay),
         };
-        let phase = match animation.state {
-            AnimationState::Canceled => return None,
-            AnimationState::Finished => Phase::After,
-            AnimationState::Pending => Phase::Before,
-            AnimationState::Running => Phase::Active,
-            AnimationState::Paused(progress) if progress < 0.0 => Phase::Before,
-            AnimationState::Paused(_) if animation.has_ended(now) => Phase::After,
-            AnimationState::Paused(_) => Phase::Active,
+        let phase = if time < begins {
+            Phase::Before
+        } else if self.limit.is_some() && time >= begins + self.active() {
+            Phase::After
+        } else {
+            Phase::Active
         };
-        Some(Self {
+        let mut iteration = self.iterations(clock, now).floor().max(0.0);
+        if time >= begins + (iteration + 1.0) * self.duration {
+            iteration += 1.0;
+        }
+        // The last one is not left.
+        let last = self.limit.map_or(f64::INFINITY, |limit| limit.ceil() - 1.0);
+        Place {
             phase,
-            iteration,
-            clock,
+            iteration: iteration.min(last).max(0.0),
+        }
+    }
+
+    /// How far it is between its keyframes, unless it has no effect.
+    fn progress(&self, place: Place, clock: Clock, now: f64) -> Option<f64> {
+        use AnimationFillMode::{Backwards, Both, Forwards};
+        let limit = self.limit.unwrap_or(f64::INFINITY);
+        let total = match (place.phase, self.fill) {
+            (Phase::Before, Backwards | Both) => 0.0,
+            (Phase::Active, _) => self.iterations(clock, now),
+            (Phase::After, Forwards | Both) => limit,
+            _ => return None,
+        };
+        let progress = total - place.iteration;
+        // Times out of all proportion may be infinite.
+        let progress = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let is_odd = place.iteration % 2.0 == 1.0;
+        let runs_back = match self.direction {
+            AnimationDirection::Normal => false,
+            AnimationDirection::Reverse => true,
+            AnimationDirection::Alternate => is_odd,
+            AnimationDirection::AlternateReverse => !is_odd,
+        };
+        Some(if runs_back { 1.0 - progress } else { progress })
+    }
+}
+
+impl Track {
+    /// What stylo is to show of it.
+    fn shown_at(&self, now: f64) -> Option<AnimationState> {
+        let progress = self.timing.progress(self.place, self.clock, now)?;
+        Some(AnimationState::Paused(progress))
+    }
+
+    /// Whether it looks different at `now` than when it was last looked at.
+    fn moves_by(&self, now: f64) -> bool {
+        matches!(self.clock, Clock::Since(_))
+            && (self.place.phase == Phase::Active
+                || self.timing.place(self.clock, now) != self.place)
+    }
+
+    /// Goes on to where it is at `now`, and says so.
+    fn step(
+        &mut self,
+        before: Option<Place>,
+        of: Of<'_>,
+        now: f64,
+        events: &mut Vec<AnimationEvent>,
+    ) {
+        self.place = self.timing.place(self.clock, now);
+        self.say(before, of, now, events);
+    }
+
+    /// The events of having gone from one place to another. The table is that of CSS
+    /// Animations 2, "Event dispatch".
+    fn say(&self, before: Option<Place>, of: Of<'_>, now: f64, events: &mut Vec<AnimationEvent>) {
+        use AnimationEventKind::{AnimationEnd, AnimationIteration, AnimationStart};
+        let (timing, after) = (&self.timing, self.place);
+        let duration = timing.active();
+        let first = skipped(timing.delay, duration);
+        let mut say = |kind, elapsed: f64| {
+            let at = match self.clock {
+                Clock::Held(_) => now,
+                // Later than now if its end was moved away.
+                Clock::Since(origin) => (origin + timing.delay + elapsed).min(now),
+            };
+            events.push(of.event(kind, &self.name, elapsed, at));
+        };
+        let phase = before.map_or(Phase::Before, |place| place.phase);
+        match (phase, after.phase) {
+            (Phase::Before, Phase::Active) => say(AnimationStart, first),
+            (Phase::Before, Phase::After) => {
+                say(AnimationStart, first);
+                say(AnimationEnd, duration);
+            }
+            (Phase::Active, Phase::Active) => {
+                let was = before.map_or(0.0, |place| place.iteration);
+                if was != after.iteration {
+                    let boundary = after.iteration + f64::from(u8::from(was > after.iteration));
+                    say(AnimationIteration, boundary * timing.duration);
+                }
+            }
+            (Phase::Active, Phase::After) => say(AnimationEnd, duration),
+            (Phase::Active, Phase::Before) => say(AnimationEnd, first),
+            (Phase::After, Phase::Active) => say(AnimationStart, duration),
+            (Phase::After, Phase::Before) => {
+                say(AnimationStart, duration);
+                say(AnimationEnd, first);
+            }
+            (Phase::Before, Phase::Before) | (Phase::After, Phase::After) => {}
+        }
+    }
+
+    /// The event of having been taken away, unless it had come to its end.
+    fn cancel(&self, of: Of<'_>, now: f64, events: &mut Vec<AnimationEvent>) {
+        if self.place.phase == Phase::After {
+            return;
+        }
+        let ran = self.clock.time(now) - self.timing.delay;
+        events.push(of.event(
+            AnimationEventKind::AnimationCancel,
+            &self.name,
+            ran.clamp(0.0, self.timing.active().max(0.0)),
+            f64::NEG_INFINITY,
+        ));
+    }
+
+    fn due(&self) -> Option<Due> {
+        let Clock::Since(origin) = self.clock else {
+            return None;
+        };
+        let begins = origin + self.timing.delay;
+        let end = self.timing.limit.map(|_| begins + self.timing.active());
+        let (at, iterates) = match self.place.phase {
+            Phase::Before => (begins, false),
+            Phase::Active => {
+                let round = begins + (self.place.iteration + 1.0) * self.timing.duration;
+                match end {
+                    Some(end) if end <= round => (end, false),
+                    _ => (round, true),
+                }
+            }
+            Phase::After => return None,
+        };
+        Some(Due {
+            at,
+            iterates,
+            end,
+            ends: end.is_some(),
         })
     }
-
-    /// Has the clock of `animation`, whose style may be another one now, go on from
-    /// here. Returns whether it was anywhere else.
-    fn go_on(self, animation: &mut Animation, is_paused: bool, now: f64) -> bool {
-        let clock = match (self.clock, is_paused) {
-            (Clock::Since(origin), true) => Clock::Held(now - origin),
-            (Clock::Held(time), false) => Clock::Since(now - time),
-            (clock, _) => clock,
-        };
-        let time = match clock {
-            Clock::Since(origin) => now - origin,
-            Clock::Held(time) => time,
-        };
-        let limit = match animation.iteration_state {
-            KeyframesIterationState::Infinite(_) => f64::INFINITY,
-            KeyframesIterationState::Finite(_, limit) => limit,
-        };
-        let total = (time - animation.delay) / animation.duration;
-        // The last one is not left.
-        let iteration = total.floor().min(limit.ceil() - 1.0).max(0.0);
-        let state = match clock {
-            Clock::Held(_) => AnimationState::Paused(total - iteration),
-            Clock::Since(_) if total < 0.0 => AnimationState::Pending,
-            // One that ends only now is left to `Look::step`.
-            Clock::Since(_) if total >= limit && self.phase == Phase::After => {
-                AnimationState::Finished
-            }
-            Clock::Since(_) => AnimationState::Running,
-        };
-        let started_at = now - (total - iteration) * animation.duration;
-        let direction = direction_of(animation, iteration);
-        let is_there = match (&animation.state, &state) {
-            (AnimationState::Paused(a), AnimationState::Paused(b)) => is_same_time(*a, *b),
-            // The start is that of an iteration, and may be on its way to the next.
-            (a, b) => a == b && is_same_time(animation.started_at, started_at),
-        } && iterations_done(animation) == iteration
-            && animation.current_direction == direction;
-        if is_there {
-            return false;
-        }
-        animation.state = state;
-        animation.started_at = started_at;
-        animation.current_direction = direction;
-        *iterations_done_mut(animation) = iteration;
-        true
-    }
-}
-
-/// Whether times are the same but for rounding.
-fn is_same_time(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
-}
-
-/// What has to follow a restyle.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Next {
-    Nothing,
-    /// Another one, as something has changed that the styles were computed with.
-    Restyle,
-    /// The same, and the animations have to be matched against the styles again.
-    Rematch,
 }
 
 impl Animations {
@@ -255,7 +388,9 @@ impl Animations {
             next_change: None,
             next_iteration: None,
             ending: false,
-            known: HashMap::new(),
+            known: FxHashMap::default(),
+            moved: FxHashSet::default(),
+            pictures: 0,
         }
     }
 
@@ -266,24 +401,118 @@ impl Animations {
     /// Moves everything on to the time of `tree`, and has the styles computed
     /// again that change with it. Cancels what was of elements that were taken out,
     /// even if they are in again: they have lost their style.
-    pub(crate) fn advance(&mut self, tree: &mut DomTree) {
+    ///
+    /// Returns whether [`Self::lean`] has to be called.
+    pub(crate) fn advance(&mut self, tree: &mut DomTree) -> bool {
         let now = tree.animation_time();
         let structure = tree.structure_version();
         if now <= self.now && structure == self.structure {
-            return;
+            return false;
         }
         self.now = now.max(self.now);
         self.structure = structure;
+        tree.forget_unslotted(self.document);
+        if self.known.is_empty() {
+            return false;
+        }
         let from = self.events.len();
-        self.each_set(tree, |look| {
+        self.drop_hidden(tree);
+        let now = self.now;
+        let mut leans = false;
+        for (key, known) in &mut self.known {
             // Before it moves: one that ends now has to give its place back.
-            let moves = moves_by(look.set, now);
-            look.step();
-            if moves {
-                look.tree.note_animation_moved(look.of.node);
+            if !known.moves_by(now) {
+                continue;
             }
-        });
+            let of = Of::from(key);
+            for track in &mut known.tracks {
+                track.step(Some(track.place), of, now, &mut self.events);
+                leans |= track.leans;
+            }
+            known.step_transitions(of, now, &mut self.events);
+            show(&self.sets, key, Some(known), now);
+            tree.note_animation_moved(of.node);
+            self.moved.insert(of.node);
+        }
+        self.survey(tree);
         self.sort_events(tree, from);
+        leans
+    }
+
+    /// Has the styles of `elements` computed again, for no other reason than that
+    /// they do not look like their animations and transitions.
+    pub(crate) fn note_moved(&mut self, tree: &mut DomTree, elements: Vec<NodeId>) {
+        for element in elements {
+            tree.note_animation_moved(element);
+            self.moved.insert(element);
+        }
+    }
+
+    /// Whether there are any such elements that have not been styled yet.
+    pub(crate) fn have_moved(&self) -> bool {
+        !self.moved.is_empty()
+    }
+
+    /// Takes note of who they are. The next restyle has to be told.
+    pub(crate) fn take_moved(&mut self) -> FxHashSet<NodeId> {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// Whether no element has any animation or transition.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.known.is_empty()
+    }
+
+    /// Cancels what is of elements that are not rendered any more. Those that still
+    /// have a style, for script to read, are to get one without.
+    pub(crate) fn drop_hidden(&mut self, tree: &mut DomTree) {
+        let (document, now) = (self.document, self.now);
+        let (events, moved, sets) = (&mut self.events, &mut self.moved, &self.sets);
+        self.known.retain(|key, known| {
+            let of = Of::from(key);
+            if shown_style(tree, document, of).is_some() {
+                return true;
+            }
+            for track in &known.tracks {
+                track.cancel(of, now, events);
+            }
+            for transition in known.transitions.iter().filter(|t| is_under_way(t)) {
+                events.push(of.canceled(transition, now));
+            }
+            show(sets, key, None, now);
+            if tree.containing_document(of.node) == Some(document)
+                && tree.primary_style(of.node).is_some()
+            {
+                tree.note_animation_moved(of.node);
+                moved.insert(of.node);
+            }
+            false
+        });
+    }
+
+    /// Finds out when something happens next.
+    pub(crate) fn survey(&mut self, tree: &DomTree) {
+        (self.next_change, self.next_iteration) = (None, None);
+        self.ending = false;
+        for (key, known) in &self.known {
+            let mut hears_iterations = None;
+            let transitions = known.transitions.iter().filter_map(transition_due);
+            for due in transitions.chain(known.tracks.iter().filter_map(Track::due)) {
+                self.ending |= due.ends;
+                let slot = if due.iterates
+                    && !*hears_iterations
+                        .get_or_insert_with(|| has_iteration_handler(tree, Of::from(key).node))
+                {
+                    &mut self.next_iteration
+                } else {
+                    &mut self.next_change
+                };
+                earliest(slot, due.at);
+                if let Some(end) = due.end {
+                    earliest(&mut self.next_change, end);
+                }
+            }
+        }
     }
 
     /// How many events have not been taken yet.
@@ -295,139 +524,6 @@ impl Animations {
     /// what has happened at once.
     pub(crate) fn sort_events(&mut self, tree: &DomTree, from: usize) {
         sort_events(tree, &mut self.events[from..]);
-    }
-
-    /// Takes note of what a restyle has started and canceled. `rematched` says
-    /// that it was one for which the rules had changed, `first` that it was not
-    /// one that this has asked for.
-    pub(crate) fn note_restyle(
-        &mut self,
-        tree: &mut DomTree,
-        rematched: bool,
-        first: bool,
-    ) -> Next {
-        let mut next = Next::Nothing;
-        let has_dropped = self.each_set(tree, |look| {
-            let mut again = look.take_back();
-            let is_wrong = first
-                && (look.were_not_all_matched(rematched)
-                    || look.matched_over_transitions(rematched));
-            // The style was computed with what the restyle has canceled.
-            again |= has_canceled(look.set);
-            let canceled = (look.set.animations.iter())
-                .filter(|animation| animation.state == AnimationState::Canceled);
-            look.known.let_go.extend(properties_of(canceled));
-            again |= look.drop_echoes();
-            if is_wrong {
-                look.set_aside();
-                next = Next::Rematch;
-                again = true;
-            } else {
-                again |= look.step();
-            }
-            if again {
-                look.tree.note_animation_moved(look.of.node);
-                if next == Next::Nothing {
-                    next = Next::Restyle;
-                }
-            } else {
-                look.known.let_go.clear();
-            }
-        });
-        if has_dropped && next == Next::Nothing {
-            next = Next::Restyle;
-        }
-        next
-    }
-
-    /// Calls `f` for the set of every element and pseudo-element that is rendered.
-    /// Has the events of what `f` and stylo have done to it, and drops what is
-    /// left of the others. Returns whether one of those has a style nevertheless,
-    /// which is `display: none` and has to be computed again.
-    fn each_set(&mut self, tree: &mut DomTree, mut f: impl FnMut(&mut Look<'_>)) -> bool {
-        let mut sets = self.sets.sets.write();
-        // An element whose animations are all over has no set any more.
-        for key in self.known.keys() {
-            if !sets.contains_key(key) {
-                sets.insert(key.clone(), ElementAnimationSet::default());
-            }
-        }
-        let now = self.now;
-        let (mut next_change, mut next_iteration) = (None, None);
-        self.ending = false;
-        let mut has_dropped = false;
-        let mut events = Vec::new();
-        for (key, set) in sets.iter_mut() {
-            let of = Of::from(key);
-            let Some(style) = shown_style(tree, self.document, of) else {
-                if !set.is_empty()
-                    && tree.containing_document(of.node) == Some(self.document)
-                    && tree.primary_style(of.node).is_some()
-                {
-                    tree.note_animation_moved(of.node);
-                    has_dropped = true;
-                }
-                let mut known = self.known.remove(key);
-                if let Some(known) = &mut known {
-                    set.transitions.append(&mut known.masked);
-                }
-                set.cancel_all_animations();
-                let places = known.as_ref().map_or(&[][..], |known| &known.places);
-                cancel_events(set, now, of, places, &mut events);
-                set.clear_canceled_animations();
-                continue;
-            };
-            let known = self.known.entry(key.clone()).or_insert_with(|| Known {
-                style: style.clone(),
-                places: Vec::new(),
-                over: Vec::new(),
-                aside: None,
-                let_go: Vec::new(),
-                masked: Vec::new(),
-                in_set: false,
-            });
-            let mut look = Look {
-                set,
-                of,
-                style,
-                known,
-                tree,
-                now,
-                events: &mut events,
-            };
-            look.unmask();
-            f(&mut look);
-            look.finish();
-
-            let hears_iterations = has_iteration_handler(tree, of.node, set);
-            let known = self.known.get(key);
-            let masked = known.map_or(&[][..], |known| &known.masked);
-            for due in set
-                .transitions
-                .iter()
-                .chain(masked)
-                .filter_map(transition_due)
-                .chain(set.animations.iter().filter_map(animation_due))
-            {
-                self.ending |= due.ends;
-                let slot = if due.iterates && !hears_iterations {
-                    &mut next_iteration
-                } else {
-                    &mut next_change
-                };
-                earliest(slot, due.at);
-                if let Some(end) = due.end {
-                    earliest(&mut next_change, end);
-                }
-            }
-        }
-        sets.retain(|_, set| !set.is_empty());
-        drop(sets);
-        self.known.retain(|_, known| !known.is_empty());
-        self.next_change = next_change;
-        self.next_iteration = next_iteration;
-        self.events.append(&mut events);
-        has_dropped
     }
 
     /// When there is an event to dispatch, as a time of [`DomTree`]. With
@@ -454,373 +550,139 @@ impl Animations {
 
 impl Known {
     fn is_empty(&self) -> bool {
-        self.places.is_empty()
-            && self.over.is_empty()
-            && self.aside.is_none()
-            && self.let_go.is_empty()
-            && self.masked.is_empty()
-    }
-}
-
-/// The animations and transitions of one element, or pseudo-element.
-struct Look<'a> {
-    set: &'a mut ElementAnimationSet,
-    of: Of<'a>,
-    style: ServoArc<ComputedValues>,
-    known: &'a mut Known,
-    tree: &'a mut DomTree,
-    now: f64,
-    events: &'a mut Vec<AnimationEvent>,
-}
-
-impl Look<'_> {
-    /// Puts back those animations that stylo did not know of when it started them
-    /// again. Returns whether there were any.
-    fn take_back(&mut self) -> bool {
-        // What the new ones have set in this restyle.
-        let started = self.set.animations.iter().filter(|a| a.is_new);
-        let set = properties_of(started);
-        let aside = self.known.aside.take();
-        let mut any = aside.is_some();
-        let (mut aside, transitions) = aside.unwrap_or_default();
-        // Without them stylo has started others in their place.
-        for transition in transitions {
-            let of = transition.property_animation.property_id();
-            let mine = &mut self.set.transitions;
-            mine.retain(|t| !t.is_new || t.property_animation.property_id() != of);
-            mine.push(transition);
-        }
-        let ui = self.style.get_ui();
-        let mut places = self.known.places.clone();
-        for animation in &mut self.set.animations {
-            if animation.state == AnimationState::Canceled {
-                continue;
-            }
-            if animation.is_new {
-                let is_it = |known: &Animation| known.name == animation.name;
-                for known in [&mut aside, &mut self.known.over] {
-                    if let Some(at) = known.iter().position(is_it) {
-                        known.remove(at);
-                        any = true;
-                        break;
-                    }
-                }
-            }
-            // Stylo has its own ideas of how time goes on when a style changes, and
-            // gets it wrong with a pause and in the middle of several iterations.
-            if let Some(place) = take_place(&mut places, &animation.name) {
-                let index = (ui.animation_name_iter())
-                    .position(|name| name.as_atom() == Some(&animation.name));
-                let is_paused = index.is_some_and(|index| {
-                    ui.animation_play_state_mod(index) == AnimationPlayState::Paused
-                });
-                any |= place.go_on(animation, is_paused, self.now);
-            }
-        }
-        if any {
-            self.known.let_go.extend(set);
-        }
-        // There are no keyframes of that name any more.
-        self.set
-            .animations
-            .extend(aside.into_iter().map(|mut animation| {
-                animation.state = AnimationState::Canceled;
-                animation
-            }));
-        self.known.over.retain(|animation| {
-            let mut names = self.style.get_ui().animation_name_iter();
-            names.any(|name| name.as_atom() == Some(&animation.name))
-        });
-        any
+        self.tracks.is_empty() && self.transitions.is_empty()
     }
 
-    /// Whether the style has several animations, of which stylo has passed over
-    /// some: it stops at the first that it knows already.
-    fn were_not_all_matched(&self, rematched: bool) -> bool {
-        let ui = self.style.get_ui();
-        self.known.in_set
-            && ui.animation_name_iter().count() > 1
-            && (rematched || !ui.animations_equals(self.known.style.get_ui()))
-    }
-
-    /// Whether the keyframes of an animation were computed while a transition of one
-    /// of its properties was under way.
-    fn matched_over_transitions(&self, rematched: bool) -> bool {
-        let mut transitions = (self.set.transitions.iter())
-            .filter(|t| !t.is_new && is_under_way(t))
-            .map(|t| t.property_animation.property_id().to_owned())
-            .peekable();
-        if transitions.peek().is_none() {
-            return false;
-        }
-        let old = self.known.style.get_ui();
-        let all = rematched || !self.style.get_ui().animations_equals(old);
-        let matched = self.set.animations.iter().filter(|a| all || a.is_new);
-        let set = properties_of(matched);
-        transitions.any(|property| set.contains(&property))
-    }
-
-    /// Takes all animations out, so that stylo starts every one of the style. What
-    /// is known of them comes back with [`Self::take_back`].
-    fn set_aside(&mut self) {
-        let (canceled, mut aside): (Vec<_>, Vec<_>) = std::mem::take(&mut self.set.animations)
-            .into_iter()
-            .partition(|animation| animation.state == AnimationState::Canceled);
-        self.set.animations = canceled;
-        aside.append(&mut self.known.over);
-        let (canceled, transitions) = std::mem::take(&mut self.set.transitions)
-            .into_iter()
-            .partition(|transition| transition.state == AnimationState::Canceled);
-        self.set.transitions = canceled;
-        self.known.aside = Some((aside, transitions));
-    }
-
-    /// Drops the transitions that were started because an animation has set a
-    /// property, or does not set it any longer. Returns whether there were any.
-    ///
-    /// They are kept as ended ones until the next restyle, which would start them
-    /// again: it finds the value that they began with.
-    fn drop_echoes(&mut self) -> bool {
-        if !self.set.transitions.iter().any(|t| t.is_new) {
-            return false;
-        }
-        let animated = self.set.get_value_map_for_active_animations(self.now);
-        let mut any = false;
-        for transition in self.set.transitions.iter_mut().filter(|t| t.is_new) {
-            let property = transition.property_animation.property_id().to_owned();
-            if self.known.let_go.contains(&property)
-                || (animated.as_ref()).is_some_and(|map| map.contains_key(&property))
-            {
-                transition.is_new = false;
-                transition.state = AnimationState::Finished;
-                any = true;
-            }
-        }
-        any
-    }
-
-    /// Brings the transitions back that [`Self::mask`] has hidden from stylo.
-    fn unmask(&mut self) {
-        if self.known.masked.is_empty() {
-            return;
-        }
-        let mut masked = std::mem::take(&mut self.known.masked);
-        for transition in &mut masked {
-            let property = transition.property_animation.property_id();
-            // Nothing else can be of the property, for as long as it was animated.
-            (self.set.transitions).retain(|t| t.property_animation.property_id() != property);
-            let mut listed = self.style.transition_properties();
-            if !listed.any(|of| of.property.as_borrowed() == property) {
-                transition.state = AnimationState::Canceled;
-            }
-        }
-        self.set.transitions.append(&mut masked);
-    }
-
-    /// Hides the transitions of the properties that an animation sets now.
-    fn mask(&mut self) {
-        if !self.set.transitions.iter().any(is_under_way) {
-            return;
-        }
-        let Some(animated) = self.set.get_value_map_for_active_animations(self.now) else {
-            return;
+    /// Whether the style of the element is another one at `now` than before.
+    fn moves_by(&self, now: f64) -> bool {
+        let moves = |transition: &Transition| match transition.state {
+            AnimationState::Running => true,
+            AnimationState::Pending => transition.start_time <= now,
+            _ => false,
         };
-        (self.known.masked, self.set.transitions) = std::mem::take(&mut self.set.transitions)
-            .into_iter()
-            .partition(|t| {
-                is_under_way(t)
-                    && animated.contains_key(&t.property_animation.property_id().to_owned())
-            });
+        self.transitions.iter().any(moves) || self.tracks.iter().any(|track| track.moves_by(now))
     }
 
-    /// Moves everything on to the time that it is now. Returns whether one of them
-    /// has come to its end.
-    fn step(&mut self) -> bool {
-        let (now, of) = (self.now, self.of);
-        // A transition says that it is there even while it is held up by its delay.
-        // One that a restyle has made and dropped again never was.
-        self.set
-            .transitions
-            .retain(|t| !(t.is_new && t.state == AnimationState::Canceled));
-        for transition in self.set.transitions.iter_mut().filter(|t| t.is_new) {
-            transition.is_new = false;
-            self.events.push(of.event(
-                AnimationEventKind::TransitionRun,
-                &transition_name(transition),
-                skipped(transition.delay, transition.property_animation.duration),
-                transition.start_time - transition.delay,
-            ));
-        }
-        let mut ended = false;
-        for transition in &mut self.set.transitions {
+    /// Moves the transitions on to the time that it is now, and drops those that were
+    /// canceled.
+    fn step_transitions(&mut self, of: Of<'_>, now: f64, events: &mut Vec<AnimationEvent>) {
+        self.transitions.retain(|transition| {
+            let is_canceled = transition.state == AnimationState::Canceled;
+            if is_canceled && !transition.is_new {
+                events.push(of.canceled(transition, now));
+            }
+            !is_canceled
+        });
+        for transition in &mut self.transitions {
             let duration = transition.property_animation.duration;
+            // One that turns another round is shorter, and leaves out less.
+            let delay = match transition.delay {
+                delay if delay < 0.0 => delay * transition.reversing_shortening_factor,
+                delay => delay,
+            };
+            let skipped = skipped(delay, duration);
+            let mut say = |kind, transition: &Transition, elapsed, at| {
+                events.push(of.event(kind, &transition_name(transition), elapsed, at));
+            };
+            // It says that it is there even while it is held up by its delay.
+            if std::mem::take(&mut transition.is_new) {
+                let at = transition.start_time - delay;
+                say(AnimationEventKind::TransitionRun, transition, skipped, at);
+            }
             if transition.state == AnimationState::Pending && transition.start_time <= now {
                 transition.state = AnimationState::Running;
-                let skipped = skipped(transition.delay, duration);
-                self.events.push(of.event(
-                    AnimationEventKind::TransitionStart,
-                    &transition_name(transition),
-                    skipped,
-                    transition.start_time + skipped,
-                ));
+                let at = transition.start_time + skipped;
+                say(AnimationEventKind::TransitionStart, transition, skipped, at);
             }
             if transition.state == AnimationState::Running && transition.has_ended(now) {
                 transition.state = AnimationState::Finished;
-                ended = true;
-                self.events.push(of.event(
-                    AnimationEventKind::TransitionEnd,
-                    &transition_name(transition),
-                    duration,
-                    transition.start_time + duration,
-                ));
+                let at = transition.start_time + duration;
+                say(AnimationEventKind::TransitionEnd, transition, duration, at);
             }
         }
-
-        let ends = |animation: &mut Animation| {
-            if animation.state == AnimationState::Pending && animation.started_at <= now {
-                animation.state = AnimationState::Running;
-            }
-            animation.state == AnimationState::Running && {
-                go_round(animation, now);
-                animation.has_ended(now)
-            }
-        };
-        let ending: Vec<bool> = self.set.animations.iter_mut().map(ends).collect();
-        if ending.contains(&true) {
-            ended = true;
-            let all = self.set.animations.iter().zip(&ending);
-            let ended = all
-                .filter(|(_, ends)| **ends)
-                .map(|(animation, _)| animation);
-            self.known.let_go.extend(properties_of(ended));
-            for (animation, _) in
-                (self.set.animations.iter_mut().zip(&ending)).filter(|(_, ends)| **ends)
-            {
-                animation.state = AnimationState::Finished;
-            }
-        }
-        ended
     }
 
-    /// Takes note of where everything is now, with the events of the animations.
-    fn finish(&mut self) {
-        let (now, of) = (self.now, self.of);
-        cancel_events(self.set, now, of, &self.known.places, self.events);
-        self.set.clear_canceled_animations();
-        self.mask();
-        self.known.style = self.style.clone();
-        if self.known.aside.is_some() {
-            // Nobody can tell yet.
-            return;
-        }
-        let mut before = std::mem::take(&mut self.known.places);
-        for animation in &mut self.set.animations {
-            animation.is_new = false;
-            if let Some(place) = Place::of(animation, now) {
-                let before = take_place(&mut before, &animation.name);
-                say(of, before, place, animation, now, self.events);
-                self.known.places.push((animation.name.clone(), place));
-            }
-        }
-        for animation in &self.known.over {
-            let place = Place::of(animation, now).map(|place| (animation.name.clone(), place));
-            self.known.places.extend(place);
-        }
-        // Stylo would forget those at the next restyle, and start them over at
-        // the one after it.
-        let animations = std::mem::take(&mut self.set.animations);
-        for animation in animations {
-            let fills = matches!(
-                animation.fill_mode,
-                AnimationFillMode::Forwards | AnimationFillMode::Both
-            );
-            if animation.state == AnimationState::Finished && !fills {
-                self.known.over.push(animation);
-            } else {
-                self.set.animations.push(animation);
-            }
-        }
-        self.known.in_set = !self.set.animations.is_empty();
+    /// The animations that have an effect at `now`, for stylo to see.
+    fn pictures(&self, now: f64) -> ElementAnimationSet {
+        pictures(&self.tracks, now)
     }
 }
 
-/// The properties that `animations` set while they are active.
-fn properties_of<'a>(
-    animations: impl Iterator<Item = &'a Animation>,
-) -> Vec<OwnedPropertyDeclarationId> {
-    // They only say so of a time when they have an effect.
-    let animations: Vec<_> = animations
-        .cloned()
-        .map(|mut animation| {
-            animation.state = AnimationState::Paused(0.0);
-            animation.fill_mode = AnimationFillMode::Both;
-            animation
-        })
-        .collect();
-    let set = ElementAnimationSet {
-        animations,
-        ..ElementAnimationSet::default()
+fn pictures(tracks: &[Track], now: f64) -> ElementAnimationSet {
+    let picture = |track: &Track| {
+        let state = track.shown_at(now)?;
+        let mut picture = track.picture.clone();
+        picture.state = state;
+        Some(picture)
     };
-    let map = set.get_value_map_for_active_animations(0.0);
-    map.into_iter().flatten().map(|(id, _)| id).collect()
+    ElementAnimationSet {
+        animations: tracks.iter().filter_map(picture).collect(),
+        ..ElementAnimationSet::default()
+    }
+}
+
+/// Has stylo see what there is of `known` at `now`.
+///
+/// A transition of a property that an animation sets is not there: it goes on, but
+/// has no effect before the animation lets go. Stylo would have it win. The
+/// specifications can be read that way as well, but Chrome does not.
+fn show(sets: &DocumentAnimationSet, key: &AnimationSetKey, known: Option<&Known>, now: f64) {
+    let mut sets = sets.sets.write();
+    let Some(known) = known else {
+        sets.remove(key);
+        return;
+    };
+    // The keyframes are not copied each time that they move.
+    let shown = known
+        .tracks
+        .iter()
+        .filter_map(|t| Some((t, t.shown_at(now)?)));
+    let mut old = sets.remove(key).map_or_else(Vec::new, |set| set.animations);
+    let is_same = shown.clone().count() == old.len()
+        && (shown.clone().zip(&old)).all(|((track, _), old)| is_same_picture(&track.picture, old));
+    let mut set = if is_same {
+        for ((_, state), old) in shown.zip(&mut old) {
+            old.state = state;
+        }
+        ElementAnimationSet {
+            animations: old,
+            ..ElementAnimationSet::default()
+        }
+    } else {
+        known.pictures(now)
+    };
+    if known.transitions.iter().any(is_under_way) {
+        let animated = set.get_value_map_for_active_animations(now);
+        let is_masked = |transition: &Transition| {
+            let property = transition.property_animation.property_id().to_owned();
+            animated
+                .as_ref()
+                .is_some_and(|map| map.contains_key(&property))
+        };
+        let shown = known
+            .transitions
+            .iter()
+            .filter(|t| is_under_way(t) && !is_masked(t));
+        set.transitions = shown.cloned().collect();
+    }
+    if !set.is_empty() {
+        sets.insert(key.clone(), set);
+    }
+}
+
+/// Whether stylo has left one alone since it was shown it. [`Track::picture`] says
+/// how they are told apart.
+fn is_same_picture(track: &Animation, shown: &Animation) -> bool {
+    track.started_at == shown.started_at
+        && !shown.is_new
+        && matches!(shown.state, AnimationState::Paused(_))
+        && matches!(shown.iteration_state, KeyframesIterationState::Infinite(done) if done == 0.0)
 }
 
 /// Whether a transition has not come to its end, in one way or the other.
 fn is_under_way(transition: &Transition) -> bool {
     let state = &transition.state;
     !matches!(state, AnimationState::Finished | AnimationState::Canceled)
-}
-
-fn take_place(places: &mut Vec<(Atom, Place)>, name: &Atom) -> Option<Place> {
-    // The same name may be there twice.
-    let at = places.iter().position(|(of, _)| of == name)?;
-    Some(places.remove(at).1)
-}
-
-/// The events of an animation that has gone from one place to another. The table
-/// is that of CSS Animations 2, "Event dispatch".
-fn say(
-    of: Of<'_>,
-    before: Option<Place>,
-    after: Place,
-    animation: &Animation,
-    now: f64,
-    events: &mut Vec<AnimationEvent>,
-) {
-    use AnimationEventKind::{AnimationEnd, AnimationIteration, AnimationStart};
-    let duration = active_duration(animation);
-    let first = skipped(animation.delay, duration);
-    let mut say = |kind, elapsed: f64| {
-        let at = match after.clock {
-            Clock::Held(_) => now,
-            // Later than now if its end was moved away.
-            Clock::Since(origin) => (origin + animation.delay + elapsed).min(now),
-        };
-        events.push(of.event(kind, &animation.name, elapsed, at));
-    };
-    let phase = before.map_or(Phase::Before, |place| place.phase);
-    match (phase, after.phase) {
-        (Phase::Before, Phase::Active) => say(AnimationStart, first),
-        (Phase::Before, Phase::After) => {
-            say(AnimationStart, first);
-            say(AnimationEnd, duration);
-        }
-        (Phase::Active, Phase::Active) => {
-            let was = before.map_or(0.0, |place| place.iteration);
-            if was != after.iteration {
-                let boundary = after.iteration + f64::from(u8::from(was > after.iteration));
-                say(AnimationIteration, boundary * animation.duration);
-            }
-        }
-        (Phase::Active, Phase::After) => say(AnimationEnd, duration),
-        (Phase::Active, Phase::Before) => say(AnimationEnd, first),
-        (Phase::After, Phase::Active) => say(AnimationStart, duration),
-        (Phase::After, Phase::Before) => {
-            say(AnimationStart, duration);
-            say(AnimationEnd, first);
-        }
-        (Phase::Before, Phase::Before) | (Phase::After, Phase::After) => {}
-    }
 }
 
 /// What a set is of.
@@ -854,13 +716,23 @@ impl Of<'_> {
             at,
         }
     }
+
+    fn canceled(&self, transition: &Transition, now: f64) -> AnimationEvent {
+        let duration = transition.property_animation.duration.max(0.0);
+        self.event(
+            AnimationEventKind::TransitionCancel,
+            &transition_name(transition),
+            (now - transition.start_time).clamp(0.0, duration),
+            f64::NEG_INFINITY,
+        )
+    }
 }
 
 /// The style of the element, or of its pseudo-element, if it is still rendered in
 /// `document`. What is not has no animations: it was taken out or is
 /// `display: none`.
 fn shown_style(tree: &DomTree, document: NodeId, of: Of<'_>) -> Option<ServoArc<ComputedValues>> {
-    if !tree.get(of.node)?.is_connected() || tree.containing_document(of.node) != Some(document) {
+    if !tree.get(of.node)?.is_connected() || tree.rendering_document(of.node) != Some(document) {
         return None;
     }
     let shown = |style: &ServoArc<ComputedValues>| !style.get_display().is_none();
@@ -873,10 +745,7 @@ fn shown_style(tree: &DomTree, document: NodeId, of: Of<'_>) -> Option<ServoArc<
 
 /// Whether markup at the element or around it asks for `animationiteration`. What
 /// script asks for is known to the page.
-fn has_iteration_handler(tree: &DomTree, node: NodeId, set: &ElementAnimationSet) -> bool {
-    if set.animations.is_empty() {
-        return false;
-    }
+fn has_iteration_handler(tree: &DomTree, node: NodeId) -> bool {
     let mut current = tree.get(node).map(|_| node);
     while let Some(id) = current {
         let node = tree.node(id);
@@ -893,100 +762,6 @@ fn has_iteration_handler(tree: &DomTree, node: NodeId, set: &ElementAnimationSet
         current = node.parent();
     }
     false
-}
-
-/// Whether the style of the element is another one at `now` than before. Of what is
-/// held up by its delay it is the same all the time.
-fn moves_by(set: &ElementAnimationSet, now: f64) -> bool {
-    let moves = |state: &AnimationState, start: f64| match state {
-        AnimationState::Running => true,
-        AnimationState::Pending => start <= now,
-        _ => false,
-    };
-    set.transitions
-        .iter()
-        .any(|t| moves(&t.state, t.start_time))
-        || set.animations.iter().any(|a| moves(&a.state, a.started_at))
-}
-
-fn has_canceled(set: &ElementAnimationSet) -> bool {
-    let mut states = set
-        .transitions
-        .iter()
-        .map(|transition| &transition.state)
-        .chain(set.animations.iter().map(|animation| &animation.state));
-    states.any(|state| *state == AnimationState::Canceled)
-}
-
-/// Moves a running animation to the iteration it is in at `now`, whatever number
-/// of them nobody has looked at.
-fn go_round(animation: &mut Animation, now: f64) {
-    let over = ((now - animation.started_at) / animation.duration).floor();
-    let times = match animation.iteration_state {
-        KeyframesIterationState::Infinite(_) => over,
-        // The last one is not left.
-        KeyframesIterationState::Finite(current, max) => over.min((max - current).ceil() - 1.0),
-    };
-    // Not `times < 1.0`: it may be no number.
-    if !(times >= 1.0 && times.is_finite()) {
-        return;
-    }
-    let iteration = iterations_done(animation) + times;
-    *iterations_done_mut(animation) = iteration;
-    animation.started_at += animation.duration * times;
-    animation.current_direction = direction_of(animation, iteration);
-}
-
-/// Which way an iteration runs.
-fn direction_of(animation: &Animation, iteration: f64) -> AnimationDirection {
-    let is_odd = iteration % 2.0 == 1.0;
-    match (animation.direction, is_odd) {
-        (AnimationDirection::Normal, _)
-        | (AnimationDirection::Alternate, false)
-        | (AnimationDirection::AlternateReverse, true) => AnimationDirection::Normal,
-        (AnimationDirection::Reverse, _)
-        | (AnimationDirection::Alternate, true)
-        | (AnimationDirection::AlternateReverse, false) => AnimationDirection::Reverse,
-    }
-}
-
-/// The events of those that were canceled, which had begun or been announced.
-fn cancel_events(
-    set: &ElementAnimationSet,
-    now: f64,
-    of: Of<'_>,
-    known: &[(Atom, Place)],
-    events: &mut Vec<AnimationEvent>,
-) {
-    let canceled = |state: &AnimationState| *state == AnimationState::Canceled;
-    let transitions = set.transitions.iter();
-    for transition in transitions.filter(|t| canceled(&t.state) && !t.is_new) {
-        let ran = now - transition.start_time;
-        events.push(of.event(
-            AnimationEventKind::TransitionCancel,
-            &transition_name(transition),
-            ran.clamp(0.0, transition.property_animation.duration.max(0.0)),
-            f64::NEG_INFINITY,
-        ));
-    }
-    for animation in set.animations.iter().filter(|a| canceled(&a.state)) {
-        let mut places = known.iter().filter(|(name, _)| *name == animation.name);
-        let time = match places.next() {
-            // It had come to its end, and has said so. Or nobody ever saw it.
-            None => continue,
-            Some((_, place)) if place.phase == Phase::After => continue,
-            Some((_, place)) => match place.clock {
-                Clock::Held(time) => time,
-                Clock::Since(origin) => now - origin,
-            },
-        };
-        events.push(of.event(
-            AnimationEventKind::AnimationCancel,
-            &animation.name,
-            (time - animation.delay).clamp(0.0, active_duration(animation).max(0.0)),
-            f64::NEG_INFINITY,
-        ));
-    }
 }
 
 /// When a running animation or transition has something to say.
@@ -1014,34 +789,8 @@ fn transition_due(transition: &Transition) -> Option<Due> {
     })
 }
 
-fn animation_due(animation: &Animation) -> Option<Due> {
-    let end = match animation.iteration_state {
-        KeyframesIterationState::Infinite(_) => None,
-        KeyframesIterationState::Finite(current, max) => {
-            Some(animation.started_at + (max - current) * animation.duration)
-        }
-    };
-    let (at, iterates) = match animation.state {
-        AnimationState::Pending => (animation.started_at, false),
-        AnimationState::Running => {
-            let round = animation.started_at + animation.duration;
-            match end {
-                Some(end) if end <= round => (end, false),
-                _ => (round, true),
-            }
-        }
-        _ => return None,
-    };
-    Some(Due {
-        at,
-        iterates,
-        end,
-        ends: end.is_some(),
-    })
-}
-
 fn earliest(slot: &mut Option<f64>, at: f64) {
-    if slot.is_none_or(|known| at < known) {
+    if at.is_finite() && slot.is_none_or(|known| at < known) {
         *slot = Some(at);
     }
 }
@@ -1060,28 +809,6 @@ fn skipped(delay: f64, duration: f64) -> f64 {
     (0.0 - delay).clamp(0.0, duration.max(0.0))
 }
 
-fn iterations_done(animation: &Animation) -> f64 {
-    match animation.iteration_state {
-        KeyframesIterationState::Infinite(current)
-        | KeyframesIterationState::Finite(current, _) => current,
-    }
-}
-
-fn iterations_done_mut(animation: &mut Animation) -> &mut f64 {
-    match &mut animation.iteration_state {
-        KeyframesIterationState::Infinite(current)
-        | KeyframesIterationState::Finite(current, _) => current,
-    }
-}
-
-/// How long an animation runs from its beginning to its end.
-fn active_duration(animation: &Animation) -> f64 {
-    match animation.iteration_state {
-        KeyframesIterationState::Infinite(_) => f64::INFINITY,
-        KeyframesIterationState::Finite(_, max) => max * animation.duration,
-    }
-}
-
 /// By the time they happened; at the same time those of transitions first, then
 /// by the order of the elements in the document, and those of the properties of
 /// one element by name.
@@ -1089,30 +816,46 @@ fn sort_events(tree: &DomTree, events: &mut [AnimationEvent]) {
     if events.len() < 2 {
         return;
     }
-    let mut places: Vec<NodeId> = events.iter().map(|event| event.node).collect();
-    places.sort_unstable_by_key(|node| (node.index(), node.generation()));
-    places.dedup();
-    let mut places: Vec<_> = places
-        .into_iter()
-        .map(|node| {
-            let place = tree
-                .get(node)
-                .map(|_| crate::engine::tree_order_key(tree, node));
-            (node, place)
-        })
-        .collect();
-    places.sort_by(|a, b| a.1.cmp(&b.1));
-    let place = |node| places.iter().position(|(known, _)| *known == node);
+    let places = places(tree, events);
     events.sort_by_cached_key(|event| {
         let name = event.kind.is_transition().then(|| event.name.clone());
         (
             Moment(event.at),
             !event.kind.is_transition(),
-            place(event.node),
+            places.get(&event.node),
             pseudo_rank(event.pseudo_element),
             name,
         )
     });
+}
+
+/// Where the elements of the events are in the order of the document, counted among
+/// themselves. All children of an element may be there, so that they are not counted
+/// anew for each.
+fn places(tree: &DomTree, events: &[AnimationEvent]) -> FxHashMap<NodeId, usize> {
+    let mut indices: FxHashMap<NodeId, usize> = FxHashMap::default();
+    let mut paths: FxHashMap<NodeId, Vec<usize>> = FxHashMap::default();
+    for event in events {
+        if paths.contains_key(&event.node) {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut current = tree.get(event.node).map(|_| event.node);
+        while let Some(node) = current {
+            current = tree.node(node).parent();
+            if let Some(parent) = current {
+                if !indices.contains_key(&node) {
+                    indices.extend(tree.children(parent).zip(0..));
+                }
+                path.push(indices.get(&node).copied().unwrap_or_default());
+            }
+        }
+        path.reverse();
+        paths.insert(event.node, path);
+    }
+    let mut nodes: Vec<_> = paths.into_iter().collect();
+    nodes.sort_by(|a, b| a.1.cmp(&b.1));
+    nodes.into_iter().map(|(node, _)| node).zip(0..).collect()
 }
 
 fn pseudo_rank(pseudo: &str) -> u8 {

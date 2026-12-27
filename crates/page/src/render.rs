@@ -446,7 +446,7 @@ impl Page {
         self.flush_layout();
         // Animations have moved since the event loop did this, and the color of
         // an icon may be one of the things that they change.
-        self.rasterize_inline_svgs();
+        self.rasterize_inline_svgs(&self.frames.pre_order());
         self.flush_layout();
         if self.render.consumer.get() {
             self.build_cached_display_list();

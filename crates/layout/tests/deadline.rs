@@ -104,6 +104,38 @@ fn a_second_reflow_at_the_same_stamp_fails_fast() {
     assert_eq!(layout.reflow_counts(), counts, "the retry redid the work");
 }
 
+/// An animation moves 60 times a second, and each time would cost the whole budget.
+#[test]
+fn an_animation_does_not_have_it_tried_again() {
+    let (mut dom, mut style, mut layout) = parsed(DOC);
+    let sheet = style.make_stylesheet(
+        "@keyframes k { to { opacity: 0 } } #a { animation: k 1s infinite }",
+        dom.url_extra_data(),
+    );
+    let owner = find_by_id(&dom, "a");
+    style.add_sheet_for_node(&dom, owner, sheet);
+    {
+        let _budget = arm_layout_budget(Duration::ZERO);
+        layout
+            .reflow(&mut dom, &mut style)
+            .expect_err("the zero budget trips");
+    }
+    let counts = layout.reflow_counts();
+    let version = dom.style_version();
+    for tick in 1..4 {
+        dom.set_animation_time(f64::from(tick) * 0.1);
+        layout
+            .reflow(&mut dom, &mut style)
+            .expect_err("nothing has changed that it depends on");
+    }
+    assert!(dom.style_version() > version, "nothing has moved");
+    assert_eq!(layout.reflow_counts(), counts, "the retry redid the work");
+    mutate(&mut dom);
+    layout
+        .reflow(&mut dom, &mut style)
+        .expect("a mutation has it tried again");
+}
+
 #[test]
 fn recovery_rebuilds_from_scratch() {
     // The reference: the same mutation applied to a document that never

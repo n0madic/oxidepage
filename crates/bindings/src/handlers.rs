@@ -161,6 +161,27 @@ pub(crate) fn resolve(
     .map(|function| (window, function))
 }
 
+/// Whether there is a handler at `key` for [`resolve`] to find, without compiling it.
+pub(crate) fn is_set(cx: &BindCx<'_>, key: EventTargetKey, event_type: &str) -> bool {
+    let (is_installed, reflected) = {
+        let registry = cx.state.group.listeners.borrow();
+        let slot = registry.handler(key, event_type);
+        (
+            slot.is_some_and(|slot| slot.function.is_some()),
+            slot.and_then(|slot| slot.reflected.clone()),
+        )
+    };
+    let source = source_element(cx, key, event_type)
+        .filter(|&element| {
+            window_showing(cx, element).is_some_and(|window| cx.state.group.has(window))
+        })
+        .map(|element| attribute_source(cx, element, event_type));
+    match source {
+        Some(source) if source != reflected => source.is_some(),
+        _ => is_installed,
+    }
+}
+
 /// Whether `world` has yet to compile a content attribute that handles
 /// `event_type` at `key`: a handler nobody has asked for so far, which no
 /// registry knows of.

@@ -441,6 +441,32 @@ fn a_utility_world_listener_sees_a_main_world_dispatch() {
     assert_eq!(eval_in(&page, Some(utility), "String(__seen)"), "1");
 }
 
+/// The names that some events had at first are heard there as in the page.
+#[test]
+fn a_utility_world_hears_an_event_under_its_old_name() {
+    let page = page();
+    page.load_html(
+        "<!DOCTYPE html><style>@keyframes fade { to { opacity: 0 } }
+         #b { width: 0 } #b.on { animation: fade .01s; transition: width .01s; width: 9px }
+         </style><div id=b></div>",
+    )
+    .expect("load");
+    let utility = page.create_isolated_world("utility").expect("created");
+    eval_in(
+        &page,
+        Some(utility.context_id),
+        "globalThis.__seen = [];
+         for (const type of ['webkitAnimationEnd', 'webkitTransitionEnd'])
+           document.addEventListener(type, (e) => { __seen.push(e.type); });",
+    );
+    eval_in(&page, None, "b.offsetWidth; b.className = 'on'; 0");
+    page.settle(std::time::Duration::from_secs(20));
+    assert_eq!(
+        eval_in(&page, Some(utility.context_id), "__seen.sort().join()"),
+        "webkitAnimationEnd,webkitTransitionEnd"
+    );
+}
+
 #[test]
 fn a_main_world_listener_sees_a_utility_world_dispatch() {
     let (page, utility) = page_with_utility();
