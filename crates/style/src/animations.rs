@@ -417,6 +417,10 @@ impl Animations {
         }
         let from = self.events.len();
         self.drop_hidden(tree);
+        // There may have been no restyle since they were noted, and what was taken out
+        // of the document in the meantime may not exist any more.
+        let document = self.document;
+        self.moved.retain(|&node| has_style(tree, document, node));
         let now = self.now;
         let mut leans = false;
         for (key, known) in &mut self.known {
@@ -446,6 +450,11 @@ impl Animations {
             tree.note_animation_moved(element);
             self.moved.insert(element);
         }
+    }
+
+    /// Undoes [`Self::take_moved`]: no restyle has been told.
+    pub(crate) fn put_back_moved(&mut self, moved: FxHashSet<NodeId>) {
+        self.moved = moved;
     }
 
     /// Whether there are any such elements that have not been styled yet.
@@ -480,9 +489,7 @@ impl Animations {
                 events.push(of.canceled(transition, now));
             }
             show(sets, key, None, now);
-            if tree.containing_document(of.node) == Some(document)
-                && tree.primary_style(of.node).is_some()
-            {
+            if has_style(tree, document, of.node) {
                 tree.note_animation_moved(of.node);
                 moved.insert(of.node);
             }
@@ -726,6 +733,14 @@ impl Of<'_> {
             f64::NEG_INFINITY,
         )
     }
+}
+
+/// Whether `node` still is an element of `document` that a style was computed for. It
+/// may be the id of one that is gone.
+fn has_style(tree: &DomTree, document: NodeId, node: NodeId) -> bool {
+    tree.get(node).is_some()
+        && tree.containing_document(node) == Some(document)
+        && tree.primary_style(node).is_some()
 }
 
 /// The style of the element, or of its pseudo-element, if it is still rendered in

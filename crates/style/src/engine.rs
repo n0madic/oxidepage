@@ -867,8 +867,8 @@ impl StyleEngine {
         if self.animations.advance(tree) {
             let moved = self.animations.take_moved();
             self.with_matching(tree, &[], &moved, |matching| matching.lean_all());
-            self.animations
-                .note_moved(tree, moved.into_iter().collect());
+            // They have been noted in the tree already.
+            self.animations.put_back_moved(moved);
         }
     }
 

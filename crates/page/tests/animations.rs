@@ -585,3 +585,25 @@ fn what_leaves_its_slot_stops() {
         "animationstart t fade,animationstart v fade,animationend t fade,animationend v fade"
     );
 }
+
+/// Elements that are taken out while they are animated, with nothing to look at them
+/// but the events of the others.
+#[test]
+fn what_is_animated_may_be_taken_out_at_any_time() {
+    let css = format!(
+        "{FADE} @keyframes half {{ to {{ opacity: .5 }} }}\
+         p {{ animation: fade .02s 20 }} #t {{ animation: fade .3s, half .3s }}"
+    );
+    let page = page(
+        &css,
+        "<div id=t></div><div id=h></div><script>\
+           const some = '<p></p>'.repeat(5); let rounds = 0;\
+           addEventListener('animationiteration', () => {\
+             if (++rounds < 12) h.innerHTML = some;\
+           });\
+           h.innerHTML = some;\
+         </script>",
+    );
+    page.settle(LONG);
+    assert_eq!(s(&page, "rounds > 11 && now(t, 'opacity')"), "1");
+}

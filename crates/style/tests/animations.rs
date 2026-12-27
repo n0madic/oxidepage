@@ -59,6 +59,18 @@ impl Fixture {
         self
     }
 
+    /// Moves the animations on without a restyle, as the page does for their events.
+    fn only_advance(&mut self, seconds: f64) {
+        self.tree.set_animation_time(seconds);
+        self.engine.advance_animations(&mut self.tree);
+    }
+
+    /// Takes `node` out of the document, for good.
+    fn free(&mut self, node: NodeId) {
+        self.tree.remove(node);
+        assert!(self.tree.free_detached_tree_if_unpinned(node));
+    }
+
     fn get(&self, longhand: LonghandId) -> String {
         self.get_at(self.target, longhand)
     }
@@ -1046,6 +1058,28 @@ fn a_transition_that_is_turned_round_leaves_out_less() {
     assert_eq!(f.events(), ["transitionend opacity 0.5"]);
 }
 
+/// It has moved, no restyle has come to it since, and now there is no such element.
+#[test]
+fn an_element_may_be_gone_before_its_animation_is_seen() {
+    // One that leans on the animation before it, so that all that have moved are
+    // looked at again.
+    let css = "@keyframes a { from { opacity: 0 } } @keyframes b { to { opacity: .5 } }\
+        #t { animation: a 4s linear, b 4s linear } p { animation: a 4s linear }";
+    let mut f = fixture_of("<div id=t></div><p id=p></p><p id=q></p>", css);
+    f.at(0.0);
+    f.only_advance(1.0);
+    let (freed, removed) = (f.id("p"), f.id("q"));
+    f.free(freed);
+    f.tree.remove(removed);
+    f.only_advance(2.0);
+    f.only_advance(3.0);
+    // From .75 to .5, of which three quarters are over.
+    assert_eq!(f.at(3.0).opacity(), 0.563);
+    let events = f.events();
+    let canceled = |e: &&String| e.as_str() == "animationcancel a 2";
+    assert_eq!(events.iter().filter(canceled).count(), 2, "{events:?}");
+}
+
 /// Whatever happens in between, all that has begun ends, once, and the styles are in
 /// the end what they are in a document that nothing has happened to.
 #[test]
@@ -1102,11 +1136,33 @@ fn everything_comes_to_rest() {
             if random(6) == 0 {
                 f.add_sheet(CSS);
             }
+            match random(6) {
+                // Another element in its place.
+                0 => {
+                    let (old, parent) = (f.id("c"), f.id("b"));
+                    f.free(old);
+                    let name = f.tree.node(parent).as_element().unwrap().name.clone();
+                    let new = f.tree.create_element(name, Vec::new());
+                    f.set_at(new, "id", "c");
+                    f.set_at(new, "class", &names(&classes[2]));
+                    f.tree.append_child(parent, new).unwrap();
+                }
+                1 => {
+                    let (moved, parent) = (f.id("b"), f.id("a"));
+                    f.tree.append_child(parent, moved).unwrap();
+                }
+                _ => {}
+            }
             now += random(5) as f64 * 0.1;
-            f.at(now);
+            if random(3) == 0 {
+                f.only_advance(now);
+            } else {
+                f.at(now);
+            }
             heard.append(&mut f.engine.take_animation_events());
         }
-        f.at(now + 10.0);
+        // What the last changes start begins here.
+        f.at(now).at(now + 10.0);
         heard.append(&mut f.engine.take_animation_events());
         assert!(!f.engine.has_ending_animations(), "round {round}");
         assert_eq!(f.engine.next_animation_event(true), None, "round {round}");
