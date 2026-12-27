@@ -151,6 +151,15 @@ pub struct InputFields {
     pub input_type: String,
 }
 
+/// What an `AnimationEvent` or a `TransitionEvent` says.
+#[derive(Clone, Default)]
+pub struct AnimationFields {
+    /// `animationName`, or `propertyName`.
+    pub name: String,
+    pub elapsed: f64,
+    pub pseudo_element: String,
+}
+
 /// Which subinterface a [`UiPayload`] belongs to. The variant *is* the brand:
 /// a `MouseEvent` getter on a `KeyboardEvent` receiver fails here rather than
 /// on the wrapper's prototype, which is what makes every interface's members
@@ -184,6 +193,9 @@ pub enum UiKind {
         loaded: f64,
         total: f64,
     },
+    /// `AnimationEvent` and `TransitionEvent`, no UI events either.
+    Animation(Box<AnimationFields>),
+    Transition(Box<AnimationFields>),
 }
 
 /// The typed payload of a UI event.
@@ -1384,6 +1396,8 @@ fn world_event_wrapper(
     Ok(value)
 }
 
+/// Spec "invoke": what listens at `key` for the event, or else for the name that
+/// events of its type had when they were new.
 fn invoke_listeners(
     cx: &BindCx<'_>,
     key: EventTargetKey,
@@ -1391,6 +1405,44 @@ fn invoke_listeners(
     event: &Rc<RefCell<EventData>>,
     phase: u16,
 ) -> Result<(), JsThrow> {
+    if inner_invoke(cx, key, event_value, event, phase)? {
+        return Ok(());
+    }
+    let own = {
+        let mut event = event.borrow_mut();
+        let legacy = event
+            .is_trusted
+            .then(|| legacy_type(&event.event_type))
+            .flatten();
+        let Some(legacy) = legacy else {
+            return Ok(());
+        };
+        std::mem::replace(&mut event.event_type, legacy.to_owned())
+    };
+    let result = inner_invoke(cx, key, event_value, event, phase);
+    event.borrow_mut().event_type = own;
+    result.map(|_| ())
+}
+
+fn legacy_type(event_type: &str) -> Option<&'static str> {
+    Some(match event_type {
+        "animationend" => "webkitAnimationEnd",
+        "animationiteration" => "webkitAnimationIteration",
+        "animationstart" => "webkitAnimationStart",
+        "transitionend" => "webkitTransitionEnd",
+        _ => return None,
+    })
+}
+
+/// Returns whether anything listens at `key` for the type of the event, if only
+/// in another phase.
+fn inner_invoke(
+    cx: &BindCx<'_>,
+    key: EventTargetKey,
+    event_value: &JsValue,
+    event: &Rc<RefCell<EventData>>,
+    phase: u16,
+) -> Result<bool, JsThrow> {
     // Spec "inner invoke": snapshot; listeners added during dispatch on this
     // target do not run for this event.
     let snapshot = cx
@@ -1413,6 +1465,7 @@ fn invoke_listeners(
     } else {
         None
     };
+    let found = !snapshot.is_empty() || handler.is_some();
     // For the handler as much as for the listeners.
     {
         let mut ev = event.borrow_mut();
@@ -1485,7 +1538,7 @@ fn invoke_listeners(
         })
         .transpose()?;
     }
-    Ok(())
+    Ok(found)
 }
 
 /// `this` for what listens at `key`, as the window whose script it is sees it:
@@ -1670,6 +1723,54 @@ pub(crate) fn fire_message(
     if dispatch_event(cx, target, &data).is_ok() {
         crate::microtask_checkpoint(cx);
     }
+}
+
+/// Whether anything on the page has listened for `animationiteration`, by any
+/// name. Markup that does is not known here.
+pub fn hears_animation_iterations(global: &crate::state::PageGlobal) -> bool {
+    ["animationiteration", "webkitAnimationIteration"]
+        .iter()
+        .any(|event_type| {
+            let mut heard = false;
+            global.for_each_listening(event_type, |_| heard = true);
+            heard
+        })
+}
+
+/// Dispatches the event that an animation or a transition gave rise to, unless
+/// its element is gone by now.
+pub fn fire_animation_event(
+    cx: &BindCx<'_>,
+    event: &oxidepage_style::AnimationEvent,
+) -> Result<(), JsThrow> {
+    use oxidepage_style::AnimationEventKind;
+
+    if cx.state.dom.borrow().get(event.node).is_none() {
+        return Ok(());
+    }
+    let fields = Box::new(AnimationFields {
+        name: event.name.clone(),
+        elapsed: event.elapsed,
+        pseudo_element: event.pseudo_element.to_owned(),
+    });
+    let (interface, kind) = if event.kind.is_transition() {
+        ("TransitionEvent", UiKind::Transition(fields))
+    } else {
+        ("AnimationEvent", UiKind::Animation(fields))
+    };
+    let mut data = EventData::new(
+        event.kind.event_type().to_owned(),
+        /* bubbles */ true,
+        /* cancelable */ event.kind == AnimationEventKind::TransitionEnd,
+        /* composed */ false,
+    )
+    .with_ui(UiPayload::new(kind));
+    data.is_trusted = true;
+    data.time_stamp = cx.now_ms();
+    let data = cx.new_event_data(interface, data);
+    dispatch_event(cx, EventTargetKey::Node(event.node), &data)?;
+    crate::microtask_checkpoint(cx);
+    Ok(())
 }
 
 /// Creates and dispatches a simple engine-generated event (`DOMContentLoaded`,

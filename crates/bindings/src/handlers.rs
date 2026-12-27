@@ -282,7 +282,9 @@ fn attribute_source(cx: &BindCx<'_>, element: NodeId, event_type: &str) -> Optio
     if !cx.frame_for(element).sandbox().scripts {
         return None;
     }
-    let name = attr_name(LocalName::from(format!("on{event_type}")));
+    // The types of events with a prefix have capitals, attributes have none.
+    let name = format!("on{event_type}").to_ascii_lowercase();
+    let name = attr_name(LocalName::from(name));
     let dom = cx.state.dom.borrow();
     dom.get(element)?
         .as_element()?

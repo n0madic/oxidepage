@@ -2,6 +2,7 @@
 //! restyle, computed-value access, and the CSSOM-facing engine operations
 //! (design doc §10, ADR-0005).
 
+mod animations;
 pub mod computed;
 pub mod cssom;
 pub mod engine;
@@ -11,6 +12,7 @@ pub mod loader;
 pub mod page_rules;
 pub mod properties;
 
+pub use animations::{AnimationEvent, AnimationEventKind};
 pub use computed::{computed_style_for, serialize_property};
 pub use engine::{StyleEngine, Viewport};
 pub use font_faces::{FontFaceInfo, FontFaceSource, FontFaceStyle, FontFormatHint};

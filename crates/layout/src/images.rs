@@ -600,6 +600,8 @@ pub struct ImageStore {
     by_url: HashMap<String, Arc<DecodedImage>>,
     /// URLs whose load or decode failed (a placeholder is painted).
     broken: HashSet<String>,
+    /// The key of the image that each inline `<svg>` was last found to need.
+    inline_svgs: HashMap<NodeId, String>,
     next_id: u64,
     version: u64,
 }
@@ -609,6 +611,39 @@ impl ImageStore {
     #[must_use]
     pub fn get(&self, url: &str) -> Option<Arc<DecodedImage>> {
         self.by_url.get(url).cloned()
+    }
+
+    /// The image of the inline `<svg>` element `node`: that of `key`, or the one
+    /// it had before if that is not here yet. It has the size and all but the
+    /// newest colors, and is replaced within the turn of the event loop.
+    #[must_use]
+    pub fn get_inline_svg(&self, node: NodeId, key: &str) -> Option<Arc<DecodedImage>> {
+        self.get(key)
+            .or_else(|| self.get(self.inline_svgs.get(&node)?))
+    }
+
+    /// Notes that the inline `<svg>` element `node` needs the image of `key` from
+    /// now on, and drops the one it needed before if no other does.
+    pub fn set_inline_svg(&mut self, node: NodeId, key: &str) {
+        match self.inline_svgs.get_mut(&node) {
+            Some(known) if known == key => {}
+            Some(known) => {
+                let before = std::mem::replace(known, key.to_owned());
+                if !self.inline_svgs.values().any(|other| *other == before) {
+                    self.by_url.remove(&before);
+                    self.broken.remove(&before);
+                }
+            }
+            None => {
+                self.inline_svgs.insert(node, key.to_owned());
+            }
+        }
+    }
+
+    /// Forgets the inline `<svg>` elements that `is_gone` says are. Their images
+    /// stay: the same icon tends to come back in another element.
+    pub fn forget_inline_svgs(&mut self, is_gone: impl Fn(NodeId) -> bool) {
+        self.inline_svgs.retain(|&node, _| !is_gone(node));
     }
 
     /// Whether `url` is known to have failed to load/decode.
@@ -679,7 +714,45 @@ impl ImageStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_svg_key, inline_svg_source, referenced_var_names, substitute_vars};
+    use std::num::NonZeroU32;
+    use std::sync::Arc;
+
+    use oxidepage_base::NodeId;
+
+    use super::{
+        ImageStore, inline_svg_key, inline_svg_source, referenced_var_names, substitute_vars,
+    };
+
+    /// An icon whose color is animated needs another image in every frame.
+    #[test]
+    fn an_inline_svg_keeps_one_image() {
+        let node = |index| NodeId::from_parts(index, NonZeroU32::MIN);
+        let (a, b) = (node(1), node(2));
+        let mut store = ImageStore::default();
+        let add = |store: &mut ImageStore, key: &str| {
+            store.insert_vector(key.to_owned(), 1, 1, Arc::default());
+        };
+        store.set_inline_svg(a, "red");
+        assert!(store.get_inline_svg(a, "red").is_none());
+        add(&mut store, "red");
+        store.set_inline_svg(b, "red");
+
+        // The next is not here yet, and until then the last one does.
+        assert!(store.get_inline_svg(a, "blue").is_some());
+        assert!(store.get_inline_svg(node(3), "blue").is_none());
+
+        store.set_inline_svg(a, "blue");
+        assert!(store.get("red").is_some(), "the other element needs it");
+        add(&mut store, "blue");
+        store.set_inline_svg(b, "blue");
+        assert!(store.get("red").is_none());
+
+        // One that is gone does not hold on to an image, nor take it along.
+        store.forget_inline_svgs(|node| node == b);
+        assert!(store.get("blue").is_some());
+        store.set_inline_svg(a, "green");
+        assert!(store.get("blue").is_none());
+    }
 
     const BLACK: [u8; 4] = [0, 0, 0, 255];
     const GREEN: [u8; 4] = [0, 128, 0, 255];

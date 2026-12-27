@@ -18,6 +18,7 @@ use oxidepage_base::NodeId;
 use selectors::matching::ElementSelectorFlags;
 use selectors::sink::Push;
 use servo_arc::{Arc as ServoArc, ArcBorrow};
+use style::animation::AnimationSetKey;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::context::{QuirksMode, SharedStyleContext};
 use style::data::{ElementDataMut, ElementDataRef};
@@ -403,45 +404,73 @@ impl<'a> TElement for NodeRef<'a> {
     }
 
     fn may_have_animations(&self) -> bool {
-        false
+        self.element().stylo.may_have_animations.get()
     }
 
     fn set_may_have_animations(&self) {
-        // Animations are not run: `may_have_animations` above stays false.
+        self.element().stylo.may_have_animations.set(true);
     }
 
-    fn has_animations(&self, _context: &SharedStyleContext<'_>) -> bool {
-        false
+    fn has_animations(&self, context: &SharedStyleContext<'_>) -> bool {
+        // Elements that share a style must not have one of their own, and that
+        // of a pseudo-element is shared with the element's.
+        self.may_have_animations()
+            && [
+                None,
+                Some(PseudoElement::Before),
+                Some(PseudoElement::After),
+            ]
+            .into_iter()
+            .any(|pseudo| {
+                let key = AnimationSetKey::new(TNode::opaque(self), pseudo);
+                context
+                    .animations
+                    .has_active_animations_or_transitions(&key)
+            })
     }
 
     fn has_css_animations(
         &self,
-        _context: &SharedStyleContext<'_>,
-        _pseudo_element: Option<PseudoElement>,
+        context: &SharedStyleContext<'_>,
+        pseudo_element: Option<PseudoElement>,
     ) -> bool {
-        false
+        self.may_have_animations()
+            && context
+                .animations
+                .has_active_animations(&AnimationSetKey::new(TNode::opaque(self), pseudo_element))
     }
 
     fn has_css_transitions(
         &self,
-        _context: &SharedStyleContext<'_>,
-        _pseudo_element: Option<PseudoElement>,
+        context: &SharedStyleContext<'_>,
+        pseudo_element: Option<PseudoElement>,
     ) -> bool {
-        false
+        self.may_have_animations()
+            && context
+                .animations
+                .has_active_transitions(&AnimationSetKey::new(TNode::opaque(self), pseudo_element))
     }
 
     fn animation_rule(
         &self,
-        _context: &SharedStyleContext<'_>,
+        context: &SharedStyleContext<'_>,
     ) -> Option<ServoArc<Locked<PropertyDeclarationBlock>>> {
-        None
+        context.animations.get_animation_declarations(
+            &AnimationSetKey::new_for_non_pseudo(TNode::opaque(self)),
+            context.current_time_for_animations,
+            self.tree().style_lock(),
+        )
     }
 
     fn transition_rule(
         &self,
-        _context: &SharedStyleContext<'_>,
+        context: &SharedStyleContext<'_>,
     ) -> Option<ServoArc<Locked<PropertyDeclarationBlock>>> {
-        None
+        context.animations.get_transition_declarations(
+            &AnimationSetKey::new_for_non_pseudo(TNode::opaque(self)),
+            context.current_time_for_animations,
+            self.tree().style_lock(),
+        )
     }
 
     fn shadow_root(&self) -> Option<<Self::ConcreteNode as TNode>::ConcreteShadowRoot> {

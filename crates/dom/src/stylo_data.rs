@@ -172,6 +172,9 @@ pub struct StyloElementState {
     pub has_snapshot: Cell<bool>,
     /// Whether the pending snapshot has already been handled this pass.
     pub snapshot_handled: AtomicBool,
+    /// Whether the element or a pseudo-element of it has ever been animated.
+    /// Without it stylo does not ask any further.
+    pub may_have_animations: Cell<bool>,
 }
 
 impl Default for StyloElementState {
@@ -184,6 +187,7 @@ impl Default for StyloElementState {
             dirty_descendants: Cell::new(false),
             has_snapshot: Cell::new(false),
             snapshot_handled: AtomicBool::new(false),
+            may_have_animations: Cell::new(false),
         }
     }
 }

@@ -66,6 +66,7 @@ pub use remote::{
 use style::selector_parser::PseudoElement;
 use style::stylesheets::Origin;
 
+mod animations;
 mod command;
 mod domnode;
 mod frame;
@@ -1803,6 +1804,8 @@ pub struct Page {
     render: render::RenderState,
     /// Earliest time the next rendering opportunity may run (16 ms cadence).
     next_render_at: Cell<Instant>,
+    /// What time it is for CSS animations and transitions.
+    animations: animations::AnimationClock,
     /// Per-task wall-clock budget enforced through the realm's interrupt.
     script_budget: Rc<ScriptBudget>,
     /// Per-flush wall-clock budget for layout, the Rust-side twin of
@@ -2143,6 +2146,7 @@ impl Page {
             viewport: Cell::new(viewport),
             render: render::RenderState::default(),
             next_render_at: Cell::new(Instant::now()),
+            animations: animations::AnimationClock::new(),
             script_budget,
             layout_budget: Cell::new(layout_budget.unwrap_or(DEFAULT_LAYOUT_BUDGET)),
             layout_aborted: Cell::new(None),
@@ -4997,6 +5001,7 @@ impl Page {
         [
             self.hooks.timers.next_deadline(),
             render_at,
+            self.next_animation_events(),
             self.net.next_pause_deadline(),
             // A deferred await is the same shape of work as a paused request:
             // nothing is waiting on a clock, so an otherwise idle page would
@@ -5126,6 +5131,7 @@ impl Page {
     pub fn is_idle(&self) -> bool {
         !self.hooks.timers.has_live()
             && !self.hooks.has_pending_raf()
+            && !self.has_ending_animations()
             && self.in_flight.get() == 0
             && self.ready_scripts.borrow().is_empty()
             && !self.script_net_pending()
@@ -5474,6 +5480,9 @@ impl Page {
             // next timer, which must find the page told: a handler that comes by
             // a timer comes late (ADR-0057).
             progressed |= self.notify_rejections();
+            // The ends of animations, too, come before the next timer: a page
+            // often sets one for the case that it will not hear of them.
+            progressed |= self.run_animations();
             if let Some(timer) = self.hooks.timers.pop_due(Instant::now()) {
                 self.fire_timer(timer);
                 progressed = true;
@@ -7244,7 +7253,7 @@ impl Page {
         };
         self.last_inline_svg_scan.set(version);
 
-        let sources: Vec<(String, String)> = {
+        let sources: Vec<(NodeId, String, String)> = {
             let dom = self.shared.dom.borrow();
             self.rendered_nodes(&dom)
                 .into_iter()
@@ -7260,14 +7269,25 @@ impl Page {
                     let vars = oxidepage_layout::images::svg_var_substitutions(&markup, &style);
                     let key = oxidepage_layout::images::inline_svg_key(&markup, color, &vars);
                     let source = oxidepage_layout::images::inline_svg_source(&markup, color, &vars);
-                    Some((key, source))
+                    Some((node, key, source))
                 })
                 .collect()
         };
 
-        for (key, source) in sources {
+        {
+            let dom = self.shared.dom.borrow();
+            let store = self.shared.layout.borrow().image_store();
+            store
+                .borrow_mut()
+                .forget_inline_svgs(|node| dom.get(node).is_none());
+        }
+        for (node, key, source) in sources {
             {
                 let layout = self.shared.layout.borrow();
+                // While its color is animated an icon has another source in
+                // every frame, and nobody will ask for the last one again.
+                let store = layout.image_store();
+                store.borrow_mut().set_inline_svg(node, &key);
                 if layout.images().get(&key).is_some() || layout.images().is_broken(&key) {
                     continue;
                 }
@@ -8547,6 +8567,9 @@ impl Page {
             return Some(self.with_cx(f));
         }
         let owns_budget = self.script_budget.arm();
+        if owns_budget {
+            self.note_animation_frame();
+        }
         let mut slot = None;
         let mut once = Some(f);
         let entered = ENTERED_PAGE.set(self, || {
@@ -8578,6 +8601,9 @@ impl Page {
 
     fn with_cx_entered<T>(&self, f: impl FnOnce(&BindCx<'_>) -> T) -> T {
         let owns_budget = self.script_budget.arm();
+        if owns_budget {
+            self.note_animation_frame();
+        }
         // Arms the main world's re-entry latch for the lifetime of this scope
         // (ADR-0033 D4). `with_cx` is the main world's only entry, so this is
         // where the guard has to live; `with_cx_in` checks it before delegating
@@ -8882,6 +8908,7 @@ impl Page {
     /// The `dom` borrow is taken and released **once per frame** rather than
     /// held across the walk. Nesting it is how this becomes a `BorrowMutError`.
     fn flush_layout(&self) {
+        let is_next_frame = self.note_animation_frame();
         self.drain_style_updates();
         // One budget for the whole walk, not one per frame: fifty iframes must
         // not buy fifty deadlines (ADR-0037 D1). Each engine's own limit,
@@ -8911,6 +8938,9 @@ impl Page {
             if let Err(reason) = layout.reflow(&mut dom, &mut style) {
                 aborted.get_or_insert(reason);
             }
+        }
+        if is_next_frame {
+            self.hold_animation_frame();
         }
         // Written in full either way: a `None` left standing from an abort
         // nobody collected would fail an unrelated later capture (D7).

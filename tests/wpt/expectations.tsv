@@ -1,5 +1,16 @@
 # WPT expectations: every expected non-PASS outcome, one per line.
 # Format: <file>\t<subtest>\t<status>. Regenerate: cargo xtask wpt --update
+css/css-animations/animation-iteration-event-001.html	__harness__	OK
+css/css-animations/animation-iteration-event-002.html	__harness__	OK
+css/css-animations/animationevent-interface.html	AnimationEventInit animation property sets value	FAIL
+css/css-animations/animationevent-interface.html	__harness__	OK
+css/css-animations/animationevent-marker-pseudoelement.html	AnimationEvent should have the correct pseudoElement memeber	TIMEOUT
+css/css-animations/animationevent-marker-pseudoelement.html	__harness__	TIMEOUT
+css/css-animations/animationevent-pseudoelement.html	__harness__	OK
+css/css-animations/animationevent-types.html	__harness__	OK
+css/css-animations/animationevent-types.html	animationend event is instanceof AnimationEvent	FAIL
+css/css-animations/animationevent-types.html	animationiteration event is instanceof AnimationEvent	FAIL
+css/css-animations/animationevent-types.html	animationstart event is instanceof AnimationEvent	FAIL
 css/css-flexbox/align-content-horiz-001a.html	__harness__	OK
 css/css-flexbox/align-content-horiz-001b.html	__harness__	OK
 css/css-flexbox/align-content-horiz-002.html	__harness__	OK
@@ -563,6 +574,17 @@ css/css-flexbox/table-as-item-cross-size.html	__harness__	OK
 css/css-flexbox/table-with-percent-intrinsic-width.html	__harness__	OK
 css/css-flexbox/text-as-flexitem-size-001.html	__harness__	OK
 css/css-flexbox/total-min-max-violation-zero.html	__harness__	OK
+css/css-transitions/events-001.html	__harness__	OK
+css/css-transitions/events-002.html	__harness__	OK
+css/css-transitions/events-003.html	__harness__	OK
+css/css-transitions/events-004.html	__harness__	OK
+css/css-transitions/events-005.html	__harness__	OK
+css/css-transitions/events-006.html	__harness__	OK
+css/css-transitions/events-007.html	__harness__	OK
+css/css-transitions/events-008.html	__harness__	OK
+css/css-transitions/events-008.html	transitionend event has animation property and its value is the corresponding CSSTransition object	FAIL
+css/css-transitions/events-008.html	transitionrun event has animation property and its value is the corresponding CSSTransition object	FAIL
+css/css-transitions/events-008.html	transitionstart event has animation property and its value is the corresponding CSSTransition object	FAIL
 css/cssom-view/CaretPosition-001.html	__harness__	OK
 css/cssom-view/DOMRectList.html	Range getClientRects()	FAIL
 css/cssom-view/DOMRectList.html	__harness__	OK
@@ -2612,6 +2634,8 @@ dom/events/Event-dispatch-listener-order.window.js	__harness__	OK
 dom/events/Event-dispatch-multiple-cancelBubble.html	__harness__	OK
 dom/events/Event-dispatch-multiple-stopPropagation.html	__harness__	OK
 dom/events/Event-dispatch-omitted-capture.html	__harness__	OK
+dom/events/Event-dispatch-on-disabled-elements.html	Real clicks on disabled elements must not dispatch events.	FAIL
+dom/events/Event-dispatch-on-disabled-elements.html	__harness__	OK
 dom/events/Event-dispatch-order-at-target.html	Listeners are invoked in correct order (AT_TARGET phase)	FAIL
 dom/events/Event-dispatch-order-at-target.html	__harness__	OK
 dom/events/Event-dispatch-order.html	__harness__	OK
@@ -2712,6 +2736,7 @@ dom/events/EventListener-handleEvent.html	throws if `handleEvent` is falsy and n
 dom/events/EventListener-handleEvent.html	throws if `handleEvent` is thruthy and not callable	FAIL
 dom/events/EventListener-incumbent-global-1.sub.html	__harness__	OK
 dom/events/EventListener-incumbent-global-2.sub.html	__harness__	OK
+dom/events/EventListener-invoke-legacy.html	__harness__	OK
 dom/events/EventListenerOptions-capture.html	Supports capture option	FAIL
 dom/events/EventListenerOptions-capture.html	__harness__	OK
 dom/events/EventTarget-add-listener-platform-object.html	__harness__	OK
@@ -2812,6 +2837,10 @@ dom/events/relatedTarget.window.js	Reset targets on early return	FAIL
 dom/events/relatedTarget.window.js	__harness__	OK
 dom/events/remove-all-listeners.html	__harness__	OK
 dom/events/shadow-relatedTarget.html	__harness__	OK
+dom/events/webkit-animation-end-event.html	__harness__	OK
+dom/events/webkit-animation-iteration-event.html	__harness__	OK
+dom/events/webkit-animation-start-event.html	__harness__	OK
+dom/events/webkit-transition-end-event.html	__harness__	OK
 dom/events/window-composed-path.html	__harness__	OK
 dom/events/window-event-restored-after-throwing-onerror.html	__harness__	OK
 dom/events/window-event-restored-after-throwing-onerror.html	window.event is restored after a throwing window.onerror handler	FAIL

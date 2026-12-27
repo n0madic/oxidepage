@@ -430,7 +430,7 @@ impl Builder<'_> {
                 let color = crate::images::current_color(&style);
                 let vars = crate::images::svg_var_substitutions(&markup, &style);
                 let key = crate::images::inline_svg_key(&markup, color, &vars);
-                self.images.get(&key)
+                self.images.get_inline_svg(node, &key)
             }
         }
     }

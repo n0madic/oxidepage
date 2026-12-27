@@ -263,6 +263,10 @@ fn computed_value(
     // cached the answer on the node, and disagreed the moment a sheet arrived
     // after that (ADR-0035 D1).
     let style = &cx.frame_for(element).style;
+    // An animation may have moved since the last read, which the version says.
+    style
+        .borrow_mut()
+        .advance_animations(&mut cx.state.dom.borrow_mut());
     let engine_version = style.borrow().version();
     let dom_version = cx.state.dom.borrow().style_version();
     if let Some((ev, dv, cv)) = &*cache.borrow()

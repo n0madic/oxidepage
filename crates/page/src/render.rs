@@ -425,6 +425,7 @@ impl Page {
             // One moment for them all, which every window reads off its own
             // clock: that of `performance.now()`.
             let frame_time = Instant::now();
+            self.set_animation_time(frame_time);
             // Grouped by world so each is entered once, main world first.
             // A callback is a `JsValue` of the world that registered it and can
             // be invoked nowhere else (ADR-0033 D5).
@@ -442,6 +443,10 @@ impl Page {
                 });
             }
         }
+        self.flush_layout();
+        // Animations have moved since the event loop did this, and the color of
+        // an icon may be one of the things that they change.
+        self.rasterize_inline_svgs();
         self.flush_layout();
         if self.render.consumer.get() {
             self.build_cached_display_list();

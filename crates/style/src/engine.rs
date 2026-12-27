@@ -12,7 +12,6 @@ use oxidepage_dom::select::{NodeRef, enter_active_tree};
 use oxidepage_dom::stylo::node_id_from_opaque;
 use servo_arc::Arc as ServoArc;
 use style::Atom;
-use style::animation::DocumentAnimationSet;
 use style::context::{
     QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext,
     StyleContext,
@@ -41,6 +40,7 @@ use style::traversal_flags::TraversalFlags;
 
 use style::author_styles::AuthorStyles;
 
+use crate::animations::{AnimationEvent, Animations, Next};
 use crate::fonts::NoopFontMetricsProvider;
 
 /// A comparable key that orders nodes in document (tree) order: the child index
@@ -48,7 +48,7 @@ use crate::fonts::NoopFontMetricsProvider;
 /// comparison of these paths is exactly tree order.
 type TreeOrderKey = Vec<u32>;
 
-fn tree_order_key(tree: &DomTree, node: NodeId) -> TreeOrderKey {
+pub(crate) fn tree_order_key(tree: &DomTree, node: NodeId) -> TreeOrderKey {
     let mut path = Vec::new();
     let mut current = node;
     while let Some(parent) = tree.node(current).parent() {
@@ -176,7 +176,9 @@ pub struct StyleEngine {
     /// Clone of the document's shared style lock (must be the same lock the
     /// [`DomTree`] uses so locked stylesheet/attribute data is readable here).
     lock: SharedRwLock,
-    animations: DocumentAnimationSet,
+    animations: Animations,
+    /// The [`Self::version`] that the animations were last matched against.
+    animated_version: u64,
     /// Author stylesheets keyed by document-order position; the value carries
     /// the owning node so a sheet can be removed/replaced when its node changes.
     node_sheets: BTreeMap<TreeOrderKey, (NodeId, DocumentStyleSheet)>,
@@ -249,7 +251,8 @@ impl StyleEngine {
             document,
             stylist,
             lock,
-            animations: DocumentAnimationSet::default(),
+            animations: Animations::new(tree, document),
+            animated_version: 0,
             node_sheets: BTreeMap::new(),
             node_keys: std::collections::HashMap::new(),
             doc_adopted: Vec::new(),
@@ -823,14 +826,77 @@ impl StyleEngine {
     /// data through shared references (interior mutability) and then clears the
     /// snapshot map afterwards.
     pub fn resolve_styles(&mut self, tree: &mut DomTree) {
-        let Some(root_id) = tree.document_element_of(self.document) else {
-            return;
+        self.advance_animations(tree);
+        // The rules that define keyframes may be among those that have changed.
+        let version = self.version.get();
+        let mut rematch = std::mem::replace(&mut self.animated_version, version) != version;
+        let events = self.animations.event_count();
+        for pass in 0..Self::MAX_PASSES {
+            let root = tree.document_element_of(self.document);
+            let has_restyled = root.is_some_and(|root| self.restyle(tree, root, rematch));
+            // Every read of a computed style comes here, mostly for nothing.
+            if pass == 0 && !has_restyled {
+                break;
+            }
+            // An animation may be over when it starts, by a negative delay, and
+            // then its element has to look as if it had none.
+            match self.animations.note_restyle(tree, rematch, pass == 0) {
+                Next::Nothing => break,
+                next => rematch = next == Next::Rematch,
+            }
+        }
+        self.animations.sort_events(tree, events);
+    }
+
+    /// How often one [`Self::resolve_styles`] goes over the document. What the
+    /// last pass leaves is left to the next call.
+    const MAX_PASSES: usize = 3;
+
+    /// Moves the animations and transitions on to [`DomTree::animation_time`].
+    ///
+    /// Has to come before anything that compares [`DomTree::style_version`] with
+    /// the one a cached answer was computed at, which it changes if any of them
+    /// has moved.
+    pub fn advance_animations(&mut self, tree: &mut DomTree) {
+        self.animations.advance(tree);
+    }
+
+    /// The events that animations and transitions have given rise to since the
+    /// last call, in the order to dispatch them in.
+    pub fn take_animation_events(&mut self) -> Vec<AnimationEvent> {
+        self.animations.take_events()
+    }
+
+    /// When there will be such an event, as a [`DomTree::animation_time`]. One
+    /// that only says that an animation goes round is left out unless
+    /// `iterations`: there is no end of those.
+    #[must_use]
+    pub fn next_animation_event(&self, iterations: bool) -> Option<f64> {
+        self.animations.next_event(iterations)
+    }
+
+    /// Whether an animation or transition is under way that comes to an end by
+    /// itself.
+    #[must_use]
+    pub fn has_ending_animations(&self) -> bool {
+        self.animations.ending()
+    }
+
+    /// One pass over the document from its element `root_id`. With `rematch` the
+    /// animations are looked at even where nothing says that they have changed.
+    /// Returns whether there was anything to compute.
+    fn restyle(&mut self, tree: &mut DomTree, root_id: NodeId, rematch: bool) -> bool {
+        let traversal_flags = if rematch {
+            TraversalFlags::ForCSSRuleChanges
+        } else {
+            TraversalFlags::empty()
         };
 
         // Shadow-scoped author styles flush before the traversal so
         // `TShadowRoot::style_data` reads current cascade data.
         self.flush_shadow_scopes(tree);
 
+        let mut has_restyled = false;
         thread_state::enter(ThreadState::LAYOUT);
         {
             // Install the tree so `NodeRef` handles created during the
@@ -847,13 +913,13 @@ impl StyleEngine {
             invalidations.process_style::<NodeRef<'_>>(root, Some(tree.snapshots()));
 
             let context = SharedStyleContext {
-                traversal_flags: TraversalFlags::empty(),
+                traversal_flags,
                 stylist: &self.stylist,
                 options: GLOBAL_STYLE_DATA.options.clone(),
                 guards,
                 visited_styles_enabled: false,
-                animations: self.animations.clone(),
-                current_time_for_animations: 0.0,
+                animations: self.animations.sets.clone(),
+                current_time_for_animations: self.animations.now(),
                 snapshot_map: tree.snapshots(),
                 registered_speculative_painters: &NoPainters,
             };
@@ -862,7 +928,9 @@ impl StyleEngine {
             if token.should_traverse() {
                 let traverser = RecalcStyle::new(context);
                 driver::traverse_dom(&traverser, token, None);
-                self.restyled.append(&mut traverser.into_restyled());
+                let mut restyled = traverser.into_restyled();
+                has_restyled = !restyled.is_empty();
+                self.restyled.append(&mut restyled);
             }
         }
 
@@ -877,6 +945,7 @@ impl StyleEngine {
         // yet and clearing them would drop its invalidation (ADR-0035 D1).
         tree.clear_snapshots(self.document);
         thread_state::exit(ThreadState::LAYOUT);
+        has_restyled
     }
 }
 

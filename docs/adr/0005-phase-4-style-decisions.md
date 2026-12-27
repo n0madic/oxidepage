@@ -131,9 +131,10 @@ single-threaded event loop.
   nothing — `ElementState` is empty until interactivity exists (P6). This is a
   behavior change: those selectors were a `SyntaxError` in Phase 2.
 - Presentational hints (`width=`, `bgcolor=`), quirks mode (always
-  `NoQuirks`), Shadow DOM, container queries, animations/transitions
-  (`DocumentAnimationSet` is empty), and `@font-face` loading are not
-  implemented.
+  `NoQuirks`), Shadow DOM, container queries, animations/transitions,
+  and `@font-face` loading are not implemented. (Animations and transitions are
+  since ADR-0061. It was wrong that stylo's set of them was empty: stylo started
+  them, and as nothing moved them on, they held the style they had begun with.)
 - No real font metrics: a `NoopFontMetricsProvider` returns empty metrics and a
   fixed 16px (13px monospace) base size, which is enough for the cascade.
 

@@ -354,6 +354,8 @@ impl LayoutEngine {
         dom: &mut DomTree,
         style: &mut StyleEngine,
     ) -> Result<(), crate::budget::LayoutAborted> {
+        // First: it moves the version that the stamp is made of.
+        style.advance_animations(dom);
         let stamp = ReflowStamp {
             dom_version: dom.style_version(),
             style_version: style.version(),

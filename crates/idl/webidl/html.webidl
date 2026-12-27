@@ -57,6 +57,10 @@ interface Window : EventTarget {
 // halves of HTML's "install a handler" cannot drift apart.
 interface mixin GlobalEventHandlers {
   attribute EventHandler onabort;
+  attribute EventHandler onanimationcancel;
+  attribute EventHandler onanimationend;
+  attribute EventHandler onanimationiteration;
+  attribute EventHandler onanimationstart;
   attribute EventHandler onauxclick;
   attribute EventHandler onbeforeinput;
   attribute EventHandler onbeforematch;
@@ -124,8 +128,16 @@ interface mixin GlobalEventHandlers {
   attribute EventHandler onsuspend;
   attribute EventHandler ontimeupdate;
   attribute EventHandler ontoggle;
+  attribute EventHandler ontransitioncancel;
+  attribute EventHandler ontransitionend;
+  attribute EventHandler ontransitionrun;
+  attribute EventHandler ontransitionstart;
   attribute EventHandler onvolumechange;
   attribute EventHandler onwaiting;
+  attribute EventHandler onwebkitanimationend;
+  attribute EventHandler onwebkitanimationiteration;
+  attribute EventHandler onwebkitanimationstart;
+  attribute EventHandler onwebkittransitionend;
   attribute EventHandler onwheel;
 };
 HTMLElement includes GlobalEventHandlers;

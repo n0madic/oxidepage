@@ -178,7 +178,7 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
         "Event" | "CustomEvent" | "PopStateEvent" | "SubmitEvent" | "UIEvent" | "MouseEvent"
         | "WheelEvent" | "PointerEvent" | "KeyboardEvent" | "FocusEvent" | "InputEvent"
         | "CompositionEvent" | "ProgressEvent" | "MessageEvent" | "ErrorEvent"
-        | "PromiseRejectionEvent" => "this_event",
+        | "PromiseRejectionEvent" | "AnimationEvent" | "TransitionEvent" => "this_event",
         // Brands with no state of their own: a Location *is* the document URL,
         // and the session history lives in `FrameShared::history`.
         "Location" => "this_location",
@@ -655,6 +655,18 @@ fn convert_args(
         }
     }
     Ok((out, variadic))
+}
+
+/// The type of the events that the handler attribute `name` is for. In lower
+/// case all of them, except those from before the types lost their prefix.
+fn handler_event_type(name: &str) -> Option<&str> {
+    Some(match name.strip_prefix("on")? {
+        "webkitanimationend" => "webkitAnimationEnd",
+        "webkitanimationiteration" => "webkitAnimationIteration",
+        "webkitanimationstart" => "webkitAnimationStart",
+        "webkittransitionend" => "webkitTransitionEnd",
+        event_type => event_type,
+    })
 }
 
 /// Whether an attribute is declared `EventHandler` — the codegen's marker for
@@ -1603,7 +1615,7 @@ fn emit_interface(
             }
             Member::Iterable => has_iterable = true,
             Member::EventHandler { name: attr_name } => {
-                let Some(event_type) = attr_name.strip_prefix("on") else {
+                let Some(event_type) = handler_event_type(attr_name) else {
                     return err(format!(
                         "event handler attribute `{attr_name}` must be named `on<type>`"
                     ));

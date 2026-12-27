@@ -32,6 +32,7 @@ const VENDOR_DIRS: &[&str] = &[
     "dom/nodes",
     "dom/nodes/support",
     "dom/events",
+    "dom/events/resources",
     "dom/events/support",
     "custom-elements",
     "custom-elements/resources",
@@ -132,6 +133,39 @@ const VENDOR_DIRS: &[&str] = &[
 /// design ADR-0006 §10).
 const VENDOR_TESTHARNESS_ONLY: &[&str] = &["css/css-flexbox", "css/cssom-view"];
 
+/// Directories of which only the files named here are vendored. The others of
+/// these are reftests, or drive animations through the Web Animations API, which
+/// there is none of (ADR-0061).
+const VENDOR_FILES: &[(&str, &[&str])] = &[
+    (
+        "css/css-animations",
+        &[
+            "animation-iteration-event-001.html",
+            "animation-iteration-event-002.html",
+            "animationevent-interface.html",
+            "animationevent-interface.js",
+            "animationevent-marker-pseudoelement.html",
+            "animationevent-pseudoelement.html",
+            "animationevent-types.html",
+        ],
+    ),
+    ("css/css-animations/support", &["testcommon.js"]),
+    (
+        "css/css-transitions",
+        &[
+            "events-001.html",
+            "events-002.html",
+            "events-003.html",
+            "events-004.html",
+            "events-005.html",
+            "events-006.html",
+            "events-007.html",
+            "events-008.html",
+        ],
+    ),
+    ("css/css-transitions/support", &["helper.js"]),
+];
+
 /// Test directories the runner executes. Every one of them runs over a loopback
 /// [`TestServer`] rooted at the vendor tree: the engine navigates to the test and
 /// fetches its scripts, sheets, images and fonts over the real network stack.
@@ -143,6 +177,8 @@ const RUN_DIRS: &[&str] = &[
     "css/cssom",
     "css/cssom-view",
     "css/css-flexbox",
+    "css/css-animations",
+    "css/css-transitions",
     "html/dom/elements/the-innertext-and-outertext-properties",
     "html/semantics/scripting-1/the-script-element",
     "html/semantics/scripting-1/the-script-element/execution-timing",
@@ -206,20 +242,11 @@ const URL_SKIP: &[&str] = &["idlharness", "IdnaTestV2", "historical"];
 ///   probe O(1) `NodeList` indexing — unreachable under QuickJS-NG's non-JIT
 ///   throughput ceiling (design doc §3.3); the O(n)-per-access design is
 ///   ADR-0003 §5.
-/// - CSS animation/transition event tests: OxidePage has no animation engine
-///   (ADR-0005 v1: `DocumentAnimationSet` is empty), so `animation*`/`transition*`
-///   events never fire and the tests wait until testharness's timeout. They
-///   expose no passing subtests, so skipping loses no coverage. (Phase 4 gave
-///   these `el.style`, so they now reach the event wait instead of failing fast
-///   at `elem.style.transition = …`, which is why their harness flipped
-///   `OK`→`TIMEOUT`.)
+/// - `handler-count`: clicks through WPT's `test_driver` protocol, like
+///   `mouseEvent-offsetXY-svg` below.
 const SKIP_SUBSTRINGS: &[&str] = &[
     "NodeList-static-length-getter-tampered",
-    "Event-dispatch-on-disabled-elements",
-    "EventListener-invoke-legacy",
     "handler-count",
-    "webkit-animation",
-    "webkit-transition",
     // `javascript-urls`, `event-global-extra` and the iframe-driven files
     // (`iframe`, `Frame`, `frameElement`, `elementsFromPoint-iframes`,
     // `scrollIntoView-container`) used to be listed here. `javascript:` URLs
@@ -232,8 +259,8 @@ const SKIP_SUBSTRINGS: &[&str] = &[
     // a second instead of at the budget. Both are deterministic outcomes, and
     // those belong in the expectations, not in a list of files nobody runs.
     // === css/cssom-view impossibilities in Phase 5 v1 (ADR-0006) ===
-    // Smooth scrolling is out of scope (ADR-0023): there is no animation
-    // timeline, so these async tests wait for a scroll animation forever.
+    // Smooth scrolling is out of scope (ADR-0023), so these async tests wait for
+    // a scroll animation forever.
     // `scrollIntoView` itself is implemented and no longer skipped — it treats
     // `behavior: "smooth"` as instant.
     "smooth-scroll",
@@ -325,6 +352,13 @@ fn expectations_path(workspace: &Path) -> PathBuf {
 
 // === fetch-wpt ===
 
+/// Every directory to vendor, with the names of the files if not all of them.
+fn vendored_dirs() -> impl Iterator<Item = (&'static str, Option<&'static [&'static str]>)> {
+    let whole = VENDOR_DIRS.iter().map(|dir| (*dir, None));
+    let parts = VENDOR_FILES.iter().map(|(dir, files)| (*dir, Some(*files)));
+    whole.chain(parts)
+}
+
 /// Vendors the WPT subsets via a sparse, shallow checkout at [`WPT_REV`].
 pub fn fetch(workspace: &Path) -> ExitCode {
     let tmp = workspace.join("target/wpt-checkout");
@@ -358,7 +392,7 @@ pub fn fetch(workspace: &Path) -> ExitCode {
         vec!["sparse-checkout", "init", "--no-cone"],
         vec!["sparse-checkout", "set", "--no-cone"]
             .into_iter()
-            .chain(VENDOR_DIRS.iter().map(|d| {
+            .chain(vendored_dirs().map(|(d, _)| {
                 // top-level files of each dir only
                 Box::leak(format!("/{d}/*").into_boxed_str()) as &str
             }))
@@ -384,7 +418,7 @@ pub fn fetch(workspace: &Path) -> ExitCode {
     let dest_root = vendor_root(workspace);
     let _ = std::fs::remove_dir_all(&dest_root);
     let mut copied = 0usize;
-    for dir in VENDOR_DIRS {
+    for (dir, only) in vendored_dirs() {
         let src_dir = tmp.join(dir);
         // Some listed dirs (e.g. dom/events/support) may not exist upstream;
         // skip them rather than fail.
@@ -403,11 +437,14 @@ pub fn fetch(workspace: &Path) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let harness_only = VENDOR_TESTHARNESS_ONLY.contains(dir);
+        let harness_only = VENDOR_TESTHARNESS_ONLY.contains(&dir);
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_file() {
                 let name = path.file_name().expect("file has a name");
+                if only.is_some_and(|only| !only.iter().any(|only| *only == name)) {
+                    continue;
+                }
                 // Reftest-heavy suites: commit only testharness tests (plus
                 // non-HTML helpers); reftests and their references cannot
                 // run before paint exists.

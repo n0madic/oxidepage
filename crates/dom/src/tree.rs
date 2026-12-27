@@ -43,6 +43,7 @@ use crate::node::{DocumentData, ElementData, Node, NodeData, NodeFlags, NodeKind
 use crate::observer::{MutationObserverRegistry, RecordContents, RecordKind};
 use crate::shadow::{ShadowMode, is_valid_shadow_host_name};
 use crate::stylo::opaque_node;
+use crate::stylo_data::StyloData;
 
 /// A stylesheet-owning element whose relevance to the style set changed and
 /// that the style engine must (re)process. Drained via
@@ -277,6 +278,9 @@ pub struct DomTree {
     /// through `note_children_changed`/`note_subtree_mutation`). Lets CSSOM views
     /// cache resolved values and invalidate them exactly when the DOM changes.
     style_version: Cell<u64>,
+    /// The time that animations and transitions are at, in seconds since an
+    /// arbitrary start: [`DomTree::animation_time`].
+    animation_time: Cell<f64>,
     /// Monotonic counter bumped on layout-structural mutations: child-list
     /// changes, character-data changes, and attribute changes other than
     /// `style`/`class`/`id` (which only affect styles, visible to layout via
@@ -383,7 +387,9 @@ impl DomTree {
     /// stylo panics when it is given a rule or a declaration block of another.
     #[must_use]
     pub fn successor(&self) -> Self {
-        Self::build(self.arena.next_generation_base(), self.style_lock.clone())
+        let next = Self::build(self.arena.next_generation_base(), self.style_lock.clone());
+        next.animation_time.set(self.animation_time.get());
+        next
     }
 
     fn build(base: NonZeroU32, style_lock: SharedRwLock) -> Self {
@@ -408,6 +414,7 @@ impl DomTree {
             frame_updates: Vec::new(),
             frame_connect_signal: Cell::new(false),
             style_version: Cell::new(0),
+            animation_time: Cell::new(0.0),
             structure_version: Cell::new(0),
             base_url_cache: RefCell::new(None),
             ids: HashMap::new(),
@@ -550,6 +557,38 @@ impl DomTree {
     #[must_use]
     pub fn style_version(&self) -> u64 {
         self.style_version.get()
+    }
+
+    /// The time that animations and transitions are at: the same for all that one
+    /// task reads, whatever the clock says by then (ADR-0061).
+    ///
+    /// It is here because every read of a style or of the layout has the tree at
+    /// hand, and must not find an animation where it was before.
+    #[must_use]
+    pub fn animation_time(&self) -> f64 {
+        self.animation_time.get()
+    }
+
+    /// Moves the time of animations on. It never goes back.
+    pub fn set_animation_time(&self, seconds: f64) {
+        self.animation_time
+            .set(self.animation_time.get().max(seconds));
+    }
+
+    /// The styles of `element` are to be computed again, because an animation or
+    /// a transition of it, or of a pseudo-element of it, is somewhere else now.
+    ///
+    /// Not a mutation: no selector can tell, so the rest of its subtree is looked
+    /// at only as far as it inherits what has changed.
+    pub fn note_animation_moved(&mut self, element: NodeId) {
+        self.style_version.set(self.style_version.get() + 1);
+        let node = self.arena.node_mut(element);
+        node.flags
+            .insert(NodeFlags::STYLE_DIRTY | NodeFlags::LAYOUT_DIRTY | NodeFlags::PAINT_DIRTY);
+        if let Some(el) = node.as_element_mut() {
+            el.stylo.data.insert_hint(RestyleHint::RESTYLE_SELF);
+        }
+        self.mark_dirty_ancestors(element);
     }
 
     /// A counter that increases on every layout-structural mutation (see the
@@ -3557,6 +3596,15 @@ impl DomTree {
             // disconnect so detached subtrees still free (design §5.3).
             if track_pins && was_connected != connected && self.pins.contains_key(&id) {
                 self.pinned_connectivity.push((id, connected));
+            }
+            // What comes in has no style from before, not even what was just taken
+            // out: no transition begins at it, and its animations start over.
+            if was_connected
+                && !connected
+                && let Some(el) = self.arena.node_mut(id).as_element_mut()
+            {
+                el.stylo.data = StyloData::default();
+                el.stylo.may_have_animations.set(false);
             }
             // Entering or leaving the document is exactly when an element
             // enters or leaves the `id` index.

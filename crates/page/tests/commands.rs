@@ -158,6 +158,35 @@ fn an_idle_page_parks_instead_of_spinning() {
     handle.join().unwrap();
 }
 
+/// So does one with an animation that never ends, though a style that is asked for
+/// says each time where it is (ADR-0061).
+#[test]
+fn an_endless_animation_does_not_keep_the_page_awake() {
+    let (tx, handle) = spawn_loop(
+        "<style>@keyframes spin { to { width: 1000px } }\
+         #t { width: 0; animation: spin 10s linear infinite }</style><p id=t></p>",
+    );
+    let width = |page: &Page| {
+        let width = page.eval_to_string("getComputedStyle(t).width").unwrap();
+        width.trim_end_matches("px").parse::<f64>().unwrap()
+    };
+    let first = call(&tx, Duration::from_secs(5), width);
+    let before = call(&tx, Duration::from_secs(5), Page::loop_stats);
+    std::thread::sleep(Duration::from_millis(300));
+    let after = call(&tx, Duration::from_secs(5), Page::loop_stats);
+    assert!(
+        after.blocking_waits - before.blocking_waits <= 4 && after.turns - before.turns <= 40,
+        "{} extra waits, {} extra turns",
+        after.blocking_waits - before.blocking_waits,
+        after.turns - before.turns
+    );
+    let second = call(&tx, Duration::from_secs(5), width);
+    assert!(second >= first + 25.0, "{first} and 300 ms later {second}");
+
+    tx.send(PageJob::control(Page::request_close)).unwrap();
+    handle.join().unwrap();
+}
+
 /// A page holding a deferred await still **parks** (ADR-0034 D1).
 ///
 /// The drain is a task source, and a task source that always reports progress

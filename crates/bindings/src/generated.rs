@@ -12,6 +12,10 @@ use crate::state::GlobalKind;
 pub(crate) const EVENT_HANDLER_TYPES: &[&str] = &[
     "abort",
     "afterprint",
+    "animationcancel",
+    "animationend",
+    "animationiteration",
+    "animationstart",
     "auxclick",
     "beforeinput",
     "beforematch",
@@ -92,10 +96,18 @@ pub(crate) const EVENT_HANDLER_TYPES: &[&str] = &[
     "suspend",
     "timeupdate",
     "toggle",
+    "transitioncancel",
+    "transitionend",
+    "transitionrun",
+    "transitionstart",
     "unhandledrejection",
     "unload",
     "volumechange",
     "waiting",
+    "webkitAnimationEnd",
+    "webkitAnimationIteration",
+    "webkitAnimationStart",
+    "webkitTransitionEnd",
     "wheel",
 ];
 
@@ -1605,6 +1617,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor(
         &proto_document,
+        "onanimationcancel",
+        gen_document_get_onanimationcancel,
+        gen_document_set_onanimationcancel,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onanimationend",
+        gen_document_get_onanimationend,
+        gen_document_set_onanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onanimationiteration",
+        gen_document_get_onanimationiteration,
+        gen_document_set_onanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onanimationstart",
+        gen_document_get_onanimationstart,
+        gen_document_set_onanimationstart,
+    )?;
+    cx.define_accessor(
+        &proto_document,
         "onauxclick",
         gen_document_get_onauxclick,
         gen_document_set_onauxclick,
@@ -2007,6 +2043,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor(
         &proto_document,
+        "ontransitioncancel",
+        gen_document_get_ontransitioncancel,
+        gen_document_set_ontransitioncancel,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "ontransitionend",
+        gen_document_get_ontransitionend,
+        gen_document_set_ontransitionend,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "ontransitionrun",
+        gen_document_get_ontransitionrun,
+        gen_document_set_ontransitionrun,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "ontransitionstart",
+        gen_document_get_ontransitionstart,
+        gen_document_set_ontransitionstart,
+    )?;
+    cx.define_accessor(
+        &proto_document,
         "onvolumechange",
         gen_document_get_onvolumechange,
         gen_document_set_onvolumechange,
@@ -2016,6 +2076,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "onwaiting",
         gen_document_get_onwaiting,
         gen_document_set_onwaiting,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onwebkitanimationend",
+        gen_document_get_onwebkitanimationend,
+        gen_document_set_onwebkitanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onwebkitanimationiteration",
+        gen_document_get_onwebkitanimationiteration,
+        gen_document_set_onwebkitanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onwebkitanimationstart",
+        gen_document_get_onwebkitanimationstart,
+        gen_document_set_onwebkitanimationstart,
+    )?;
+    cx.define_accessor(
+        &proto_document,
+        "onwebkittransitionend",
+        gen_document_get_onwebkittransitionend,
+        gen_document_set_onwebkittransitionend,
     )?;
     cx.define_accessor(
         &proto_document,
@@ -2664,6 +2748,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor(
         &proto_window,
+        "onanimationcancel",
+        gen_window_get_onanimationcancel,
+        gen_window_set_onanimationcancel,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onanimationend",
+        gen_window_get_onanimationend,
+        gen_window_set_onanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onanimationiteration",
+        gen_window_get_onanimationiteration,
+        gen_window_set_onanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onanimationstart",
+        gen_window_get_onanimationstart,
+        gen_window_set_onanimationstart,
+    )?;
+    cx.define_accessor(
+        &proto_window,
         "onauxclick",
         gen_window_get_onauxclick,
         gen_window_set_onauxclick,
@@ -3066,6 +3174,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor(
         &proto_window,
+        "ontransitioncancel",
+        gen_window_get_ontransitioncancel,
+        gen_window_set_ontransitioncancel,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "ontransitionend",
+        gen_window_get_ontransitionend,
+        gen_window_set_ontransitionend,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "ontransitionrun",
+        gen_window_get_ontransitionrun,
+        gen_window_set_ontransitionrun,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "ontransitionstart",
+        gen_window_get_ontransitionstart,
+        gen_window_set_ontransitionstart,
+    )?;
+    cx.define_accessor(
+        &proto_window,
         "onvolumechange",
         gen_window_get_onvolumechange,
         gen_window_set_onvolumechange,
@@ -3075,6 +3207,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "onwaiting",
         gen_window_get_onwaiting,
         gen_window_set_onwaiting,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onwebkitanimationend",
+        gen_window_get_onwebkitanimationend,
+        gen_window_set_onwebkitanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onwebkitanimationiteration",
+        gen_window_get_onwebkitanimationiteration,
+        gen_window_set_onwebkitanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onwebkitanimationstart",
+        gen_window_get_onwebkitanimationstart,
+        gen_window_set_onwebkitanimationstart,
+    )?;
+    cx.define_accessor(
+        &proto_window,
+        "onwebkittransitionend",
+        gen_window_get_onwebkittransitionend,
+        gen_window_set_onwebkittransitionend,
     )?;
     cx.define_accessor(
         &proto_window,
@@ -3299,6 +3455,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "onabort",
         gen_html_element_get_onabort,
         gen_html_element_set_onabort,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onanimationcancel",
+        gen_html_element_get_onanimationcancel,
+        gen_html_element_set_onanimationcancel,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onanimationend",
+        gen_html_element_get_onanimationend,
+        gen_html_element_set_onanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onanimationiteration",
+        gen_html_element_get_onanimationiteration,
+        gen_html_element_set_onanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onanimationstart",
+        gen_html_element_get_onanimationstart,
+        gen_html_element_set_onanimationstart,
     )?;
     cx.define_accessor(
         &proto_html_element,
@@ -3704,6 +3884,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     )?;
     cx.define_accessor(
         &proto_html_element,
+        "ontransitioncancel",
+        gen_html_element_get_ontransitioncancel,
+        gen_html_element_set_ontransitioncancel,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "ontransitionend",
+        gen_html_element_get_ontransitionend,
+        gen_html_element_set_ontransitionend,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "ontransitionrun",
+        gen_html_element_get_ontransitionrun,
+        gen_html_element_set_ontransitionrun,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "ontransitionstart",
+        gen_html_element_get_ontransitionstart,
+        gen_html_element_set_ontransitionstart,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
         "onvolumechange",
         gen_html_element_get_onvolumechange,
         gen_html_element_set_onvolumechange,
@@ -3713,6 +3917,30 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         "onwaiting",
         gen_html_element_get_onwaiting,
         gen_html_element_set_onwaiting,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onwebkitanimationend",
+        gen_html_element_get_onwebkitanimationend,
+        gen_html_element_set_onwebkitanimationend,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onwebkitanimationiteration",
+        gen_html_element_get_onwebkitanimationiteration,
+        gen_html_element_set_onwebkitanimationiteration,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onwebkitanimationstart",
+        gen_html_element_get_onwebkitanimationstart,
+        gen_html_element_set_onwebkitanimationstart,
+    )?;
+    cx.define_accessor(
+        &proto_html_element,
+        "onwebkittransitionend",
+        gen_html_element_get_onwebkittransitionend,
+        gen_html_element_set_onwebkittransitionend,
     )?;
     cx.define_accessor(
         &proto_html_element,
@@ -6241,6 +6469,56 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         },
     )?;
 
+    let proto_animation_event = cx.begin_interface("AnimationEvent", Some("Event"))?;
+    cx.define_getter(
+        &proto_animation_event,
+        "animationName",
+        gen_animation_event_get_animation_name,
+    )?;
+    cx.define_getter(
+        &proto_animation_event,
+        "elapsedTime",
+        gen_animation_event_get_elapsed_time,
+    )?;
+    cx.define_getter(
+        &proto_animation_event,
+        "pseudoElement",
+        gen_animation_event_get_pseudo_element,
+    )?;
+    cx.finish_interface(
+        "AnimationEvent",
+        &proto_animation_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_animation_event_constructor,
+        },
+    )?;
+
+    let proto_transition_event = cx.begin_interface("TransitionEvent", Some("Event"))?;
+    cx.define_getter(
+        &proto_transition_event,
+        "propertyName",
+        gen_transition_event_get_property_name,
+    )?;
+    cx.define_getter(
+        &proto_transition_event,
+        "elapsedTime",
+        gen_transition_event_get_elapsed_time,
+    )?;
+    cx.define_getter(
+        &proto_transition_event,
+        "pseudoElement",
+        gen_transition_event_get_pseudo_element,
+    )?;
+    cx.finish_interface(
+        "TransitionEvent",
+        &proto_transition_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_transition_event_constructor,
+        },
+    )?;
+
     Ok(())
 }
 
@@ -7964,6 +8242,66 @@ fn gen_document_set_onabort(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue,
     Ok(JsValue::Undefined)
 }
 
+fn gen_document_get_onanimationcancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationcancel"))
+}
+
+fn gen_document_set_onanimationcancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationcancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onanimationend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationend"))
+}
+
+fn gen_document_set_onanimationend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationiteration"))
+}
+
+fn gen_document_set_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationiteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onanimationstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationstart"))
+}
+
+fn gen_document_set_onanimationstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationstart", value);
+    Ok(JsValue::Undefined)
+}
+
 fn gen_document_get_onauxclick(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_document(&call.this)?;
     Ok(imp::event_handler(cx, this, "auxclick"))
@@ -8780,6 +9118,66 @@ fn gen_document_set_ontoggle(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue
     Ok(JsValue::Undefined)
 }
 
+fn gen_document_get_ontransitioncancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitioncancel"))
+}
+
+fn gen_document_set_ontransitioncancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitioncancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_ontransitionend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionend"))
+}
+
+fn gen_document_set_ontransitionend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_ontransitionrun(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionrun"))
+}
+
+fn gen_document_set_ontransitionrun(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionrun", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_ontransitionstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionstart"))
+}
+
+fn gen_document_set_ontransitionstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionstart", value);
+    Ok(JsValue::Undefined)
+}
+
 fn gen_document_get_onvolumechange(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_document(&call.this)?;
     Ok(imp::event_handler(cx, this, "volumechange"))
@@ -8801,6 +9199,78 @@ fn gen_document_set_onwaiting(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValu
     let this = cx.this_document(&call.this)?;
     let value = call.arg(0);
     imp::set_event_handler(cx, this, "waiting", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationEnd"))
+}
+
+fn gen_document_set_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationEnd", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationIteration"))
+}
+
+fn gen_document_set_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationIteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationStart"))
+}
+
+fn gen_document_set_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationStart", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_document_get_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitTransitionEnd"))
+}
+
+fn gen_document_set_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_document(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitTransitionEnd", value);
     Ok(JsValue::Undefined)
 }
 
@@ -10543,6 +11013,60 @@ fn gen_window_set_onabort(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, J
     Ok(JsValue::Undefined)
 }
 
+fn gen_window_get_onanimationcancel(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationcancel"))
+}
+
+fn gen_window_set_onanimationcancel(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationcancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onanimationend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationend"))
+}
+
+fn gen_window_set_onanimationend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationiteration"))
+}
+
+fn gen_window_set_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationiteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onanimationstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationstart"))
+}
+
+fn gen_window_set_onanimationstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationstart", value);
+    Ok(JsValue::Undefined)
+}
+
 fn gen_window_get_onauxclick(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window(&call.this)?;
     Ok(imp::event_handler(cx, this, "auxclick"))
@@ -11353,6 +11877,54 @@ fn gen_window_set_ontoggle(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, 
     Ok(JsValue::Undefined)
 }
 
+fn gen_window_get_ontransitioncancel(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitioncancel"))
+}
+
+fn gen_window_set_ontransitioncancel(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitioncancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_ontransitionend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionend"))
+}
+
+fn gen_window_set_ontransitionend(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_ontransitionrun(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionrun"))
+}
+
+fn gen_window_set_ontransitionrun(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionrun", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_ontransitionstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionstart"))
+}
+
+fn gen_window_set_ontransitionstart(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionstart", value);
+    Ok(JsValue::Undefined)
+}
+
 fn gen_window_get_onvolumechange(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_window(&call.this)?;
     Ok(imp::event_handler(cx, this, "volumechange"))
@@ -11374,6 +11946,78 @@ fn gen_window_set_onwaiting(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue,
     let this = cx.this_window(&call.this)?;
     let value = call.arg(0);
     imp::set_event_handler(cx, this, "waiting", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationEnd"))
+}
+
+fn gen_window_set_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationEnd", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationIteration"))
+}
+
+fn gen_window_set_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationIteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationStart"))
+}
+
+fn gen_window_set_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationStart", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_window_get_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitTransitionEnd"))
+}
+
+fn gen_window_set_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_window(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitTransitionEnd", value);
     Ok(JsValue::Undefined)
 }
 
@@ -11833,6 +12477,78 @@ fn gen_html_element_set_onabort(cx: &BindCx<'_>, call: &HostCall) -> Result<JsVa
     let this = cx.this_element(&call.this)?;
     let value = call.arg(0);
     imp::set_event_handler(cx, this, "abort", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onanimationcancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationcancel"))
+}
+
+fn gen_html_element_set_onanimationcancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationcancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationend"))
+}
+
+fn gen_html_element_set_onanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationiteration"))
+}
+
+fn gen_html_element_set_onanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationiteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "animationstart"))
+}
+
+fn gen_html_element_set_onanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "animationstart", value);
     Ok(JsValue::Undefined)
 }
 
@@ -12700,6 +13416,78 @@ fn gen_html_element_set_ontoggle(cx: &BindCx<'_>, call: &HostCall) -> Result<JsV
     Ok(JsValue::Undefined)
 }
 
+fn gen_html_element_get_ontransitioncancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitioncancel"))
+}
+
+fn gen_html_element_set_ontransitioncancel(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitioncancel", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_ontransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionend"))
+}
+
+fn gen_html_element_set_ontransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionend", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_ontransitionrun(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionrun"))
+}
+
+fn gen_html_element_set_ontransitionrun(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionrun", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_ontransitionstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "transitionstart"))
+}
+
+fn gen_html_element_set_ontransitionstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "transitionstart", value);
+    Ok(JsValue::Undefined)
+}
+
 fn gen_html_element_get_onvolumechange(
     cx: &BindCx<'_>,
     call: &HostCall,
@@ -12727,6 +13515,78 @@ fn gen_html_element_set_onwaiting(cx: &BindCx<'_>, call: &HostCall) -> Result<Js
     let this = cx.this_element(&call.this)?;
     let value = call.arg(0);
     imp::set_event_handler(cx, this, "waiting", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationEnd"))
+}
+
+fn gen_html_element_set_onwebkitanimationend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationEnd", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationIteration"))
+}
+
+fn gen_html_element_set_onwebkitanimationiteration(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationIteration", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitAnimationStart"))
+}
+
+fn gen_html_element_set_onwebkitanimationstart(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitAnimationStart", value);
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_element_get_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(imp::event_handler(cx, this, "webkitTransitionEnd"))
+}
+
+fn gen_html_element_set_onwebkittransitionend(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let value = call.arg(0);
+    imp::set_event_handler(cx, this, "webkitTransitionEnd", value);
     Ok(JsValue::Undefined)
 }
 
@@ -18451,4 +19311,78 @@ fn gen_xml_http_request_get_response_xml(
 
 fn gen_xml_http_request_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     imp::xml_http_request::constructor(cx, call)
+}
+
+fn gen_animation_event_get_animation_name(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::animation_event::animation_name(
+        cx, this,
+    )?))
+}
+
+fn gen_animation_event_get_elapsed_time(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::Number(imp::animation_event::elapsed_time(
+        cx, this,
+    )?))
+}
+
+fn gen_animation_event_get_pseudo_element(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::animation_event::pseudo_element(
+        cx, this,
+    )?))
+}
+
+fn gen_animation_event_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 1, "AnimationEvent constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::animation_event::constructor(cx, call, a0, a1)
+}
+
+fn gen_transition_event_get_property_name(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::transition_event::property_name(
+        cx, this,
+    )?))
+}
+
+fn gen_transition_event_get_elapsed_time(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::Number(imp::transition_event::elapsed_time(
+        cx, this,
+    )?))
+}
+
+fn gen_transition_event_get_pseudo_element(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::transition_event::pseudo_element(
+        cx, this,
+    )?))
+}
+
+fn gen_transition_event_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 1, "TransitionEvent constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::transition_event::constructor(cx, call, a0, a1)
 }

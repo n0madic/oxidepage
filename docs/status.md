@@ -104,7 +104,7 @@ v1 limits.
   properties nothing here reads, so they round-trip and cascade without any
   effect — `user-select`, `touch-action`, `interactivity`,
   `box-decoration-break`, `text-wrap-style`, `font-synthesis-*`,
-  `font-variant-alternates`, `dominant-baseline`, `animation-*`, and the SVG
+  `font-variant-alternates`, `dominant-baseline`, and the SVG
   geometry and paint properties (`cx`, `r`, `d`, `fill`, `stroke`, …; an SVG
   image styles itself). `@page` is parsed beside stylo, which accepts it only in its Gecko
   build, and spliced into stylo's own rule lists at its source position
@@ -366,6 +366,16 @@ v1 limits.
   What a redirect takes off a request stays off when a driver answers an auth
   challenge after it, and credentials among a driver's own headers do not follow
   a redirect to another origin.
+- **CSS animations and transitions (ADR-0061)**: done, in real time. An element with
+  a `transition` used to keep the style it had before a change for good, invisible
+  menus and dialogs among them. Styles, geometry and pictures now have an animation
+  where it is at that moment, pseudo-elements and frames included, and the events
+  come with their old `webkit` names as well. An element that is taken out and put
+  back in starts over, as it now loses its computed style. `settle` waits for an animation that
+  ends and not for one that repeats for ever, which does not keep an idle page awake
+  either. Not there: the Web Animations API (`element.animate()`,
+  `getAnimations()`), `display` in an animation or a transition, `@starting-style`,
+  scroll-driven animations, animations of `::marker`.
 - **A page hears of its own errors (ADR-0057)**: done. `window.onerror`, `error`,
   `unhandledrejection` and `rejectionhandled` fire on the page, in frames and in
   workers. The embedder hears of what they leave unhandled, and of a rejection as

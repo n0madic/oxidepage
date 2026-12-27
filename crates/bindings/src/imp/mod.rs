@@ -8,6 +8,7 @@
 
 pub(crate) mod abort_controller;
 pub(crate) mod abort_signal;
+pub(crate) mod animation_event;
 pub(crate) mod attr;
 pub(crate) mod blob;
 pub(crate) mod body;
@@ -119,6 +120,7 @@ pub(crate) mod svg_element;
 pub(crate) mod svga_element;
 pub(crate) mod text;
 pub(crate) mod text_selection;
+pub(crate) mod transition_event;
 pub(crate) mod ui_event;
 pub(crate) mod url;
 pub(crate) mod url_parts;
