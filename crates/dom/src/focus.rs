@@ -5,6 +5,8 @@
 //! What this cannot know is whether an element is shown, which takes its box and
 //! its style: whoever asks says so.
 
+use std::collections::{HashSet, VecDeque};
+
 use html5ever::local_name;
 use oxidepage_base::NodeId;
 
@@ -17,7 +19,7 @@ use crate::tree::DomTree;
 /// are in.
 #[derive(Default)]
 pub(crate) struct Autofocus {
-    candidates: Vec<NodeId>,
+    candidates: VecDeque<NodeId>,
     is_over: bool,
 }
 
@@ -198,21 +200,49 @@ impl DomTree {
     /// HTML's "focus delegate": what in `id` has the focus for it. In a dialog that
     /// is something that `Tab` stops at. A shadow tree in there is not looked
     /// into, but by way of a host that delegates.
+    ///
+    /// How deep such hosts are in each other is up to the page, so this does not
+    /// recurse, and it looks into each of them once.
     #[must_use]
     pub fn focus_delegate(&self, id: NodeId, is_shown: IsShown<'_>) -> Option<NodeId> {
+        let focused = self.focused();
+        let around_focused: HashSet<NodeId> = focused
+            .into_iter()
+            .flat_map(|focused| self.with_shadow_hosts(focused).skip(1))
+            .collect();
+        let mut open = vec![self.focus_candidates(id)];
+        while let Some(candidates) = open.last_mut() {
+            let Some(id) = candidates.next() else {
+                open.pop();
+                continue;
+            };
+            if self.is_focusable(id) {
+                if is_shown(id) {
+                    return Some(id);
+                }
+            } else if self.delegates_focus(id) {
+                if around_focused.contains(&id) {
+                    return focused;
+                }
+                open.push(self.focus_candidates(id));
+            }
+        }
+        None
+    }
+
+    /// What in `id` may have the focus for it, in the order of preference: what has
+    /// `autofocus`, then the rest. Nothing comes twice: a host that has nothing to
+    /// focus has nothing the second time either.
+    fn focus_candidates(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         let tab_stops_only = self.is_dialog(id);
         let within = self.shadow_root(id).unwrap_or(id);
-        let inside = || self.inclusive_descendants(within).skip(1);
-        inside()
-            .filter(|&id| self.has_autofocus(id))
-            .find_map(|id| self.focus_target(id, is_shown))
-            .or_else(|| {
-                inside()
-                    .filter(|&id| {
-                        !tab_stops_only || self.delegates_focus(id) || self.tab_index(id).is_some()
-                    })
-                    .find_map(|id| self.focus_target(id, is_shown))
-            })
+        let inside = move || self.inclusive_descendants(within).skip(1);
+        let preferred = inside().filter(|&id| self.has_autofocus(id));
+        let others = inside().filter(move |&id| {
+            !self.has_autofocus(id)
+                && (!tab_stops_only || self.delegates_focus(id) || self.tab_index(id).is_some())
+        });
+        preferred.chain(others)
     }
 
     /// The element's `tabindex` for sequential navigation: the parsed attribute,
@@ -277,27 +307,25 @@ impl DomTree {
     /// An element has come into a rendered document.
     pub(crate) fn note_autofocus(&mut self, id: NodeId) {
         if !self.autofocus.is_over && self.has_autofocus(id) {
-            self.autofocus.candidates.push(id);
+            self.autofocus.candidates.push_back(id);
         }
     }
 
     /// The first of the elements that wait to have the focus, if any does.
     #[must_use]
     pub fn autofocus_candidate(&self) -> Option<NodeId> {
-        self.autofocus.candidates.first().copied()
+        self.autofocus.candidates.front().copied()
     }
 
     /// Passes over [`Self::autofocus_candidate`].
     pub fn drop_autofocus_candidate(&mut self) {
-        if !self.autofocus.candidates.is_empty() {
-            self.autofocus.candidates.remove(0);
-        }
+        self.autofocus.candidates.pop_front();
     }
 
     /// Nothing has the focus for its `autofocus` any more on this page.
     pub fn end_autofocus(&mut self) {
         self.autofocus = Autofocus {
-            candidates: Vec::new(),
+            candidates: VecDeque::new(),
             is_over: true,
         };
     }

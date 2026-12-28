@@ -5,7 +5,7 @@ use oxidepage_base::DomExceptionKind;
 use oxidepage_dom::node::{attr_name, html_name};
 use oxidepage_dom::{
     CustomElementReaction, CustomElementState, DomTree, FrameUpdate, NodeId, ParseOptions,
-    ShadowMode, StyleUpdate, parse_document,
+    ShadowInit, ShadowMode, StyleUpdate, parse_document,
 };
 
 fn parse(html: &str) -> DomTree {
@@ -297,4 +297,53 @@ fn shadow_including_tree_order_visits_the_shadow_tree_before_the_children() {
         tree.shadow_including_inclusive_descendants(host),
         vec![host, shadow, first, second, light]
     );
+}
+
+/// Hosts that leave the focus to what is in them, `depth` of them one in the shadow
+/// tree of the other, each with `autofocus`, and an `<input autofocus>` in the last.
+fn nested_delegating_hosts(depth: usize) -> (DomTree, NodeId, NodeId) {
+    let mut tree = parse("<div></div>");
+    let outermost = find_element(&tree, "div");
+    let mut host = outermost;
+    for level in 1..=depth {
+        let init = ShadowInit {
+            delegates_focus: true,
+            ..ShadowMode::Open.into()
+        };
+        let root = tree.attach_shadow(host, init).unwrap();
+        host = new_element(&mut tree, if level == depth { "input" } else { "div" });
+        tree.set_attribute(host, attr_name("autofocus".into()), "".into());
+        tree.append_child(root, host).unwrap();
+    }
+    (tree, outermost, host)
+}
+
+/// A host that has nothing to focus is not looked into again because it has
+/// `autofocus`: that would double the work with every tree inside of another.
+#[test]
+fn a_host_is_searched_for_the_focus_once() {
+    let (tree, host, input) = nested_delegating_hosts(12);
+    let asked = std::cell::Cell::new(0);
+    let is_shown = |id| {
+        assert_eq!(id, input);
+        asked.set(asked.get() + 1);
+        false
+    };
+    assert_eq!(tree.focus_target(host, &is_shown), None);
+    assert_eq!(asked.get(), 1);
+}
+
+/// The search goes down without recursion, so a page cannot use up the stack.
+#[test]
+fn the_search_for_the_focus_goes_as_deep_as_the_page() {
+    let found = std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let (tree, host, input) = nested_delegating_hosts(3000);
+            tree.focus_target(host, &|_| true) == Some(input)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(found);
 }
