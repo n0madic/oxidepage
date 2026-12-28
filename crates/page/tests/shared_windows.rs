@@ -467,6 +467,25 @@ fn listeners_go_on_in_a_document_that_lost_its_window() {
     }
 }
 
+/// What a frame's window listens to there goes with the window, though the page keeps
+/// the object.
+#[test]
+fn the_visual_viewport_of_a_frame_keeps_no_window() {
+    let page = page_around("visualViewport.addEventListener('x', () => log.push('heard'))");
+    text(
+        &page,
+        "globalThis.v = f.contentWindow.visualViewport;
+         v.dispatchEvent(new Event('x')); f.remove(); ''",
+    );
+    page.settle(Duration::from_millis(200));
+    text(&page, "v.dispatchEvent(new Event('x')); ''");
+    assert_log(&page, &["heard"]);
+    assert_eq!(text(&page, "[v.width, v.scale].join()"), "0,0");
+    text(&page, "v = null; ''");
+    collect(&page);
+    assert_eq!((live_runtimes(), live_realms()), (1, 1));
+}
+
 /// A document without a window runs none of its own script, and nobody else's
 /// window runs it either.
 #[test]

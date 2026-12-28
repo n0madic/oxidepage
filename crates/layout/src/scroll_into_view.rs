@@ -28,6 +28,10 @@ pub enum Align {
     /// `scrollIntoView()` on something already on screen is a no-op. It is also
     /// the whole of "scroll into view *if needed*".
     Nearest,
+    /// To the middle what is out of sight, and [`Align::Nearest`] otherwise: where
+    /// Chrome scrolls to what has the focus. HTML would have it in the middle
+    /// even if it can be seen where it is.
+    CenterIfNeeded,
 }
 
 /// Scrolls every scroll container on `element`'s containing-block chain,
@@ -159,6 +163,15 @@ fn aligned_offset(
 
 fn axis_offset(start: f32, size: f32, view: f32, current: f32, align: Align) -> f32 {
     match align {
+        Align::CenterIfNeeded => {
+            let is_out_of_sight = start + size <= 0.0 || start >= view;
+            let align = if is_out_of_sight {
+                Align::Center
+            } else {
+                Align::Nearest
+            };
+            axis_offset(start, size, view, current, align)
+        }
         Align::Start => current + start,
         Align::Center => current + start - (view - size) / 2.0,
         Align::End => current + start - (view - size),

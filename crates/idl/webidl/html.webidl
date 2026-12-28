@@ -195,7 +195,7 @@ interface HTMLElement : Element {
   attribute DOMString nonce;
   [SameObject] readonly attribute DOMStringMap dataset;
   undefined click();
-  undefined focus();
+  undefined focus(optional any options);
   undefined blur();
 };
 
@@ -578,6 +578,19 @@ interface Screen {
   readonly attribute unsigned long availHeight;
   readonly attribute unsigned long colorDepth;
   readonly attribute unsigned long pixelDepth;
+};
+
+// Nothing zooms the page or moves it within its viewport, so this is always all
+// of the layout viewport. The three `on*` attributes are left out: no event of
+// theirs is ever fired.
+interface VisualViewport : EventTarget {
+  readonly attribute double offsetLeft;
+  readonly attribute double offsetTop;
+  readonly attribute double pageLeft;
+  readonly attribute double pageTop;
+  readonly attribute double width;
+  readonly attribute double height;
+  readonly attribute double scale;
 };
 
 [Exposed=(Window,Worker)]

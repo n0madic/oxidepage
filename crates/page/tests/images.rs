@@ -366,6 +366,26 @@ fn inline_svg_rerasterizes_after_style_only_attribute_change() {
     );
 }
 
+/// An `<input>` that becomes an image button loads its picture, and has its size.
+#[test]
+fn an_image_button_loads_its_picture() {
+    let data = format!("data:image/png;base64,{}", base64_encode(&png_bytes(6, 4)));
+    let (page, _) = run(&format!("<input id='i' src='{data}'>"));
+    let image = |page: &Page| {
+        page.display_list()
+            .to_json()
+            .contains("\"type\": \"Image\"")
+    };
+    assert!(!image(&page), "it is a text field yet");
+    page.eval("document.getElementById('i').type = 'image'")
+        .unwrap();
+    page.settle(Duration::from_secs(5));
+    assert!(image(&page), "it is painted");
+    let size =
+        "const r = document.getElementById('i').getBoundingClientRect(); r.width + 'x' + r.height";
+    assert_eq!(page.eval_to_string(size).unwrap(), "6x4");
+}
+
 /// Regression: a `background-image` on a `::before` pseudo-element must be
 /// scanned and loaded (not only element primary styles), so it actually paints.
 #[test]

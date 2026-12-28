@@ -2283,6 +2283,16 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     let proto_shadow_root = cx.begin_interface("ShadowRoot", Some("DocumentFragment"))?;
     cx.define_getter(&proto_shadow_root, "host", gen_shadow_root_get_host)?;
     cx.define_getter(&proto_shadow_root, "mode", gen_shadow_root_get_mode)?;
+    cx.define_getter(
+        &proto_shadow_root,
+        "delegatesFocus",
+        gen_shadow_root_get_delegates_focus,
+    )?;
+    cx.define_getter(
+        &proto_shadow_root,
+        "activeElement",
+        gen_shadow_root_get_active_element,
+    )?;
     cx.define_accessor_ce(
         &proto_shadow_root,
         "innerHTML",
@@ -5741,6 +5751,44 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
     cx.define_getter(&proto_screen, "colorDepth", gen_screen_get_color_depth)?;
     cx.define_getter(&proto_screen, "pixelDepth", gen_screen_get_pixel_depth)?;
     cx.finish_interface("Screen", &proto_screen, CtorSpec::Illegal)?;
+
+    let proto_visual_viewport = cx.begin_interface("VisualViewport", Some("EventTarget"))?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "offsetLeft",
+        gen_visual_viewport_get_offset_left,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "offsetTop",
+        gen_visual_viewport_get_offset_top,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "pageLeft",
+        gen_visual_viewport_get_page_left,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "pageTop",
+        gen_visual_viewport_get_page_top,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "width",
+        gen_visual_viewport_get_width,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "height",
+        gen_visual_viewport_get_height,
+    )?;
+    cx.define_getter(
+        &proto_visual_viewport,
+        "scale",
+        gen_visual_viewport_get_scale,
+    )?;
+    cx.finish_interface("VisualViewport", &proto_visual_viewport, CtorSpec::Illegal)?;
 
     let proto_performance_timing = cx.begin_interface("PerformanceTiming", None)?;
     cx.define_getter(
@@ -9594,6 +9642,23 @@ fn gen_shadow_root_get_mode(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue,
     Ok(JsValue::String(imp::shadow_root::mode(cx, this)?))
 }
 
+fn gen_shadow_root_get_delegates_focus(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_shadow_root(&call.this)?;
+    Ok(JsValue::Bool(imp::shadow_root::delegates_focus(cx, this)?))
+}
+
+fn gen_shadow_root_get_active_element(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_shadow_root(&call.this)?;
+    let ret = imp::shadow_root::active_element(cx, this)?;
+    cx.opt_node_to_js(ret)
+}
+
 fn gen_shadow_root_get_inner_html(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_shadow_root(&call.this)?;
     Ok(JsValue::String(imp::shadow_root::inner_html(cx, this)?))
@@ -12514,7 +12579,8 @@ fn gen_html_element_click(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, J
 
 fn gen_html_element_focus(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_element(&call.this)?;
-    imp::html_element::focus(cx, this)?;
+    let a0 = call.arg(0);
+    imp::html_element::focus(cx, this, a0)?;
     Ok(JsValue::Undefined)
 }
 
@@ -17086,6 +17152,49 @@ fn gen_screen_get_color_depth(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValu
 fn gen_screen_get_pixel_depth(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
     let this = cx.this_screen(&call.this)?;
     Ok(JsValue::Number(imp::screen::pixel_depth(cx, this)?))
+}
+
+fn gen_visual_viewport_get_offset_left(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::offset_left(
+        cx, this,
+    )?))
+}
+
+fn gen_visual_viewport_get_offset_top(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::offset_top(cx, this)?))
+}
+
+fn gen_visual_viewport_get_page_left(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::page_left(cx, this)?))
+}
+
+fn gen_visual_viewport_get_page_top(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::page_top(cx, this)?))
+}
+
+fn gen_visual_viewport_get_width(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::width(cx, this)?))
+}
+
+fn gen_visual_viewport_get_height(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::height(cx, this)?))
+}
+
+fn gen_visual_viewport_get_scale(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_visual_viewport(&call.this)?;
+    Ok(JsValue::Number(imp::visual_viewport::scale(cx, this)?))
 }
 
 fn gen_performance_get_time_origin(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {

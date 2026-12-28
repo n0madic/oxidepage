@@ -192,6 +192,7 @@ fn this_unwrap(interface: &str) -> Result<&'static str, CodegenError> {
         "WorkerNavigator" => "this_worker_navigator",
         "WorkerLocation" => "this_worker_location",
         "Screen" => "this_screen",
+        "VisualViewport" => "this_visual_viewport",
         "Performance" => "this_performance",
         "PerformanceTiming" => "this_performance_timing",
         "FontFaceSet" => "this_font_face_set",

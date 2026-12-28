@@ -530,7 +530,9 @@ fn a_form_of_the_dialog_method_closes_it_with_the_button_s_value() {
     assert_eq!(after("$('no').click()"), "false,old");
     assert_eq!(after("$('s').click()"), "false,sub");
     assert_eq!(after("$('other').click()"), "false,fm");
-    assert_eq!(after("$('f').submit()"), "false,old");
+    // No button at all is not one without a value.
+    assert_eq!(after("$('f').submit()"), "false,");
+    assert_eq!(after("$('f').requestSubmit()"), "false,");
     assert_eq!(after("$('f').requestSubmit($('ok'))"), "false,yes");
     assert_eq!(after("$('outside').click()"), "true,old");
     eval(&page, "$('i').focus()");
@@ -621,5 +623,73 @@ fn removing_the_frame_of_an_open_one_leaves_nothing_behind() {
     assert_eq!(
         eval(&page, "$('g').contentDocument.activeElement.localName"),
         "body"
+    );
+}
+
+#[test]
+fn a_style_can_ask_whether_it_is_open() {
+    let page = load(
+        "<style>:open { text-indent: 3px }</style><dialog id=d>x</dialog>\
+         <details id=e><summary>s</summary></details><p id=p>",
+    );
+    let state = "[d, e, p].map(x => x.matches(':open') + getComputedStyle(x).textIndent).join()";
+    assert_eq!(eval(&page, state), "false0px,false0px,false0px");
+    eval(&page, "d.show(); e.open = true");
+    assert_eq!(eval(&page, state), "true3px,true3px,false0px");
+    eval(
+        &page,
+        "d.close(); e.open = false; p.setAttribute('open', '')",
+    );
+    assert_eq!(eval(&page, state), "false0px,false0px,false0px");
+}
+
+/// The dialog scrolls what is in it, which is no matter to what it does not contain.
+#[test]
+fn a_fixed_element_in_it_is_seen_outside_of_it() {
+    let fixed = "position: fixed; left: 0; width: 10px; height: 10px; background: #00f";
+    let page = load(&format!(
+        "<dialog id=d>text<i style='{fixed}; top: 0'></i>\
+           <div style='{fixed}; top: 20px'></div></dialog><script>d.showModal()</script>"
+    ));
+    assert_eq!(pixel(&page, 5, 5), [0, 0, 255], "in a line of text");
+    assert_eq!(pixel(&page, 5, 25), [0, 0, 255], "in a block");
+}
+
+#[test]
+fn a_hidden_ancestor_or_a_table_column_around_it() {
+    let page = load(
+        "<div style='visibility: hidden'><dialog id=d>x</dialog></div>\
+         <div style='display: table-column'><dialog id=e>y</dialog></div>",
+    );
+    eval(&page, "d.showModal()");
+    assert_eq!(
+        eval(&page, "getComputedStyle(d).visibility"),
+        "visible",
+        "nothing around it matters to it"
+    );
+    eval(&page, "d.close(); e.showModal()");
+    assert_eq!(
+        eval(&page, "rect(e)"),
+        "0,0,0,0",
+        "a column has no contents"
+    );
+}
+
+/// An image that sends the form tells where it was clicked.
+#[test]
+fn an_image_button_of_it_returns_where_it_was_clicked() {
+    let page = load(
+        "<dialog id=d style='position: fixed; inset: 0; margin: 0'>\
+           <form method=dialog><input type=image id=i width=40 height=30></form></dialog>\
+         <script>d.showModal(); hear('d')</script>",
+    );
+    assert_eq!(eval(&page, "rect(i)"), "0,0,40,30");
+    click(&page, 12.0, 7.0);
+    assert_eq!(eval(&page, "d.open + d.returnValue"), "false12,7");
+    eval(&page, "d.showModal(); i.click()");
+    assert_eq!(
+        eval(&page, "d.returnValue"),
+        "0,0",
+        "a click of script is nowhere"
     );
 }

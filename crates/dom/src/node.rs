@@ -16,7 +16,7 @@ use style::stylesheets::{CssRuleType, UrlExtraData};
 
 use crate::custom_element::CustomElementState;
 use crate::form::FormState;
-use crate::shadow::ShadowMode;
+use crate::shadow::ShadowInit;
 use crate::stylo_data::StyloElementState;
 use crate::tree::make_url_extra_data;
 
@@ -195,8 +195,7 @@ impl Node {
     #[must_use]
     pub fn is_image_element(&self) -> bool {
         self.as_element().is_some_and(|el| {
-            el.is_html_element()
-                && el.name.local == local_name!("img")
+            (el.is_html(&local_name!("img")) || el.is_image_button())
                 && el
                     .attr(&attr_name(local_name!("src")))
                     .is_some_and(|src| !src.is_empty())
@@ -209,11 +208,11 @@ pub enum NodeData {
     Document(DocumentData),
     /// A `DocumentFragment`; also used for `<template>` contents and shadow
     /// roots, in which case `host` points back at the owning element.
-    /// `shadow` is `Some(mode)` exactly for shadow roots (template contents
+    /// `shadow` is `Some` exactly for shadow roots (template contents
     /// and plain fragments carry `None`).
     DocumentFragment {
         host: Option<NodeId>,
-        shadow: Option<ShadowMode>,
+        shadow: Option<ShadowInit>,
     },
     Doctype {
         name: StrTendril,
@@ -503,6 +502,12 @@ impl ElementData {
             form: None,
             dialog: None,
         }
+    }
+
+    /// An `<input type=image>`: a submit button that shows a picture.
+    #[must_use]
+    pub fn is_image_button(&self) -> bool {
+        self.is_html(&local_name!("input")) && crate::input_type(self) == "image"
     }
 
     #[must_use]

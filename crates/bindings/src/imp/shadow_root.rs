@@ -24,6 +24,15 @@ pub(crate) fn mode(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
     Ok(mode.as_str().to_owned())
 }
 
+pub(crate) fn delegates_focus(cx: &BindCx<'_>, this: NodeId) -> Result<bool, JsThrow> {
+    let init = cx.state.dom.borrow().shadow_init(this);
+    Ok(init.is_some_and(|init| init.delegates_focus))
+}
+
+pub(crate) fn active_element(cx: &BindCx<'_>, this: NodeId) -> Result<Option<NodeId>, JsThrow> {
+    Ok(crate::imp::focus::active_element_of_shadow_root(cx, this))
+}
+
 pub(crate) fn inner_html(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
     Ok(oxidepage_dom::serialize::inner_html(
         &cx.state.dom.borrow(),

@@ -421,7 +421,7 @@ and whose effect is out of reach, so the page keeps running and the gap is
 announced rather than swallowed (`BindCx::warn`).
 
 - **`<input type=image>`** — not a listed control, so it has no coordinates to
-  submit.
+  submit. *(Landed with ADR-0065.)*
 - **The `formdata` event.**
 - **Constraint validation.** `novalidate` and `formNoValidate` reflect, but
   nothing validates; `checkValidity()`, `validity` and `:valid`/`:invalid` remain

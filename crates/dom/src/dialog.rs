@@ -4,6 +4,7 @@
 use html5ever::local_name;
 use oxidepage_base::NodeId;
 
+use crate::focus::IsShown;
 use crate::tree::DomTree;
 
 /// What a dialog has that no attribute says.
@@ -72,23 +73,16 @@ impl DomTree {
         self.get(previous)?.is_connected().then_some(previous)
     }
 
-    /// The elements to give the focus to when `dialog` is shown, the best first:
-    /// those with `autofocus`, then those that `Tab` stops at. The caller takes
-    /// the first that is seen, or else the dialog.
-    ///
-    /// A shadow tree in the dialog is not looked into: that takes
-    /// `delegatesFocus`, which is not implemented.
+    /// What to give the focus to when `dialog` is shown: HTML's "dialog focusing
+    /// steps". `None` if not even the dialog can have it.
     #[must_use]
-    pub fn dialog_focus_candidates(&self, dialog: NodeId) -> Vec<NodeId> {
-        let autofocus = |id: NodeId| self.has_plain_attr(id, local_name!("autofocus"));
-        if autofocus(dialog) {
-            return Vec::new();
-        }
-        let inside = || self.inclusive_descendants(dialog).skip(1);
-        inside()
-            .filter(|&id| autofocus(id) && self.is_focusable(id))
-            .chain(inside().filter(|&id| self.tab_index(id).is_some()))
-            .collect()
+    pub fn dialog_focus_target(&self, dialog: NodeId, is_shown: IsShown<'_>) -> Option<NodeId> {
+        let inside = if self.has_autofocus(dialog) {
+            None
+        } else {
+            self.focus_delegate(dialog, is_shown)
+        };
+        inside.or_else(|| self.focus_target(dialog, is_shown))
     }
 
     fn has_plain_attr(&self, id: NodeId, name: html5ever::LocalName) -> bool {

@@ -10,6 +10,7 @@ mod playwright;
 mod puppeteer;
 mod reftest;
 mod test262;
+mod testdriver;
 mod testserver;
 mod wpt;
 

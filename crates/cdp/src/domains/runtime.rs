@@ -215,7 +215,8 @@ struct CallFunctionOnParams {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CallArgumentParams {
-    #[serde(default)]
+    /// `null` is a value, and not the lack of one.
+    #[serde(default, deserialize_with = "present")]
     value: Option<Value>,
     #[serde(default)]
     object_id: Option<String>,
@@ -223,6 +224,11 @@ struct CallArgumentParams {
     /// spell, which a driver sends back exactly as it received them.
     #[serde(default)]
     unserializable_value: Option<String>,
+}
+
+/// For a member that may be `null` or absent, which serde takes for the same.
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
 }
 
 /// CDP's `objectId` is an opaque *string*; the engine's is a `u64`.

@@ -138,6 +138,7 @@ pub fn build_display_list(
         text_clip_glyphs: 0,
         origins: Vec::new(),
         positioned_inline: Vec::new(),
+        open: Vec::new(),
     };
     builder.compute_origins(root);
     builder.compute_positioned_inline(root);
@@ -188,6 +189,20 @@ pub(crate) struct Builder<'a> {
     /// otherwise re-walk the IFCs for nothing (see
     /// [`Self::compute_positioned_inline`]).
     positioned_inline: Vec<bool>,
+    /// What is open around the box being painted, the innermost last.
+    open: Vec<Open>,
+}
+
+enum Open {
+    Clip(OverflowClip),
+    Layer,
+}
+
+/// The clip of a box whose `overflow` is not `visible`.
+struct OverflowClip {
+    of: BoxId,
+    rect: Rect,
+    radii: BorderRadii,
 }
 
 impl<'a> Builder<'a> {
@@ -406,6 +421,7 @@ impl<'a> Builder<'a> {
         if layered {
             self.items
                 .push(DisplayItem::PushLayer { opacity, transform });
+            self.open.push(Open::Layer);
         }
 
         // Step 1: the box's own background + border (never clipped).
@@ -437,7 +453,7 @@ impl<'a> Builder<'a> {
                 rect.origin.y = top;
                 rect.size.height = bottom - top;
             }
-            self.items.push(DisplayItem::PushClip { rect, radii });
+            self.push_overflow_clip(box_id, rect, radii);
         }
 
         // Step 5: the box's own inline content (glyph runs + atomic inline
@@ -487,6 +503,7 @@ impl<'a> Builder<'a> {
                         transform,
                     });
                 }
+                self.open.push(Open::Layer);
 
                 self.paint_box(*flow);
                 // Text inside a `position: relative` inline paints in the
@@ -498,6 +515,7 @@ impl<'a> Builder<'a> {
                     self.paint_positioned_inline_text(*flow);
                 }
 
+                self.open.pop();
                 if layered {
                     self.items.push(DisplayItem::PopLayer);
                 }
@@ -506,6 +524,7 @@ impl<'a> Builder<'a> {
         }
 
         // Steps 2/3/6/7: children in back-to-front stacking order.
+        let mut left = Vec::new();
         for child in self.ordered_children(box_id) {
             if inline_children.contains(&child) {
                 continue;
@@ -513,8 +532,11 @@ impl<'a> Builder<'a> {
             if multicol.as_ref().is_some_and(|(flow, ..)| *flow == child) {
                 continue;
             }
+            let count = self.clips_not_around(child, &left);
+            self.leave_clips(&mut left, count);
             self.paint_box(child);
         }
+        self.leave_clips(&mut left, 0);
 
         // Steps 6–8: text inside a positioned inline element paints above the
         // positioned descendants, not with the in-flow inline content. It is
@@ -531,13 +553,85 @@ impl<'a> Builder<'a> {
         }
 
         if clip_x || clip_y {
-            self.items.push(DisplayItem::PopClip);
+            self.pop_overflow_clip();
         }
         if layered {
+            self.open.pop();
             self.items.push(DisplayItem::PopLayer);
         }
         if viewport_anchored {
             self.items.push(DisplayItem::PopViewportAnchor);
+        }
+    }
+
+    fn push_overflow_clip(&mut self, of: BoxId, rect: Rect, radii: BorderRadii) {
+        self.items.push(DisplayItem::PushClip { rect, radii });
+        self.open.push(Open::Clip(OverflowClip { of, rect, radii }));
+    }
+
+    fn pop_overflow_clip(&mut self) {
+        self.open.pop();
+        self.close_clip();
+    }
+
+    fn close_clip(&mut self) {
+        // Nothing was painted since: often a clip that was gone back into after the
+        // last child had left it. A clip costs a mask, so it is not left in the list.
+        if matches!(self.items.last(), Some(DisplayItem::PushClip { .. })) {
+            self.items.pop();
+        } else {
+            self.items.push(DisplayItem::PopClip);
+        }
+    }
+
+    /// How many of the innermost clips do not apply to `child`, those in `left`
+    /// included, which are left already. A box is clipped by what is around its
+    /// containing block, and an out-of-flow one is painted from further in than
+    /// that. It does not get out of a layer, nor out of the clips around one.
+    fn clips_not_around(&self, child: BoxId, left: &[OverflowClip]) -> usize {
+        let tree = self.engine.tree();
+        let (containing, built_under) = {
+            let child = tree.box_(child);
+            (child.parent, child.static_parent)
+        };
+        let mut clips = left
+            .iter()
+            .map(|clip| clip.of)
+            .chain(self.open.iter().rev().map_while(|open| match open {
+                Open::Clip(clip) => Some(clip.of),
+                Open::Layer => None,
+            }))
+            .peekable();
+        let mut count = 0;
+        let mut current = built_under;
+        while let Some(id) = current
+            && current != containing
+            && let Some(&innermost) = clips.peek()
+        {
+            if id == innermost {
+                clips.next();
+                count += 1;
+            }
+            let b = tree.box_(id);
+            current = b.static_parent.or(b.parent);
+        }
+        count
+    }
+
+    /// Leaves the innermost `count` clips, of which `left` are left already, or
+    /// goes back into those that are too many.
+    fn leave_clips(&mut self, left: &mut Vec<OverflowClip>, count: usize) {
+        while left.len() < count {
+            let Some(Open::Clip(clip)) = self.open.pop() else {
+                return;
+            };
+            self.close_clip();
+            left.push(clip);
+        }
+        while left.len() > count
+            && let Some(clip) = left.pop()
+        {
+            self.push_overflow_clip(clip.of, clip.rect, clip.radii);
         }
     }
 
@@ -862,11 +956,11 @@ impl<'a> Builder<'a> {
                 let origin = self.origins[child.index()];
                 let child_style = self.style_for(child_node, child_pseudo);
                 let (rect, radii) = self.padding_box_clip(child, origin, child_style.as_deref());
-                self.items.push(DisplayItem::PushClip { rect, radii });
+                self.push_overflow_clip(child, rect, radii);
             }
             self.paint_positioned_inline_text(child);
             if clips {
-                self.items.push(DisplayItem::PopClip);
+                self.pop_overflow_clip();
             }
         }
 
@@ -938,7 +1032,10 @@ impl<'a> Builder<'a> {
     /// wrote the box's placement into its layout, so its origin — like every
     /// other box's — comes from [`Self::origins`].
     pub(crate) fn paint_inline_box(&mut self, box_id: BoxId) {
+        let mut left = Vec::new();
+        self.leave_clips(&mut left, self.clips_not_around(box_id, &[]));
         self.paint_box(box_id);
+        self.leave_clips(&mut left, 0);
     }
 
     /// Access to the layout engine (borrowed for the builder's whole life, so

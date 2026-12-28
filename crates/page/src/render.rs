@@ -417,11 +417,12 @@ impl Page {
         key
     }
 
-    /// The HTML "update the rendering" step (ADR-0007 D8): fire pending
-    /// animation-frame callbacks with the time of the frame, run a
-    /// microtask checkpoint, flush layout, and refresh the cached display list
-    /// when a consumer wants output.
+    /// The HTML "update the rendering" step (ADR-0007 D8): give the focus to what
+    /// has `autofocus`, fire pending animation-frame callbacks with the time of the
+    /// frame, run a microtask checkpoint, flush layout, and refresh the cached
+    /// display list when a consumer wants output.
     pub(crate) fn update_the_rendering(&self) {
+        self.flush_autofocus();
         let callbacks = self.hooks.take_raf_callbacks();
         if !callbacks.is_empty() {
             // One moment for them all, which every window reads off its own

@@ -43,6 +43,8 @@ pub struct FormState {
     /// `input.indeterminate`. Purely an IDL/`:indeterminate` concern — it has
     /// no content attribute and no dirty flag.
     pub(crate) indeterminate: bool,
+    /// Of an `<input type=image>`: where in the image it was clicked last.
+    pub(crate) selected_coordinate: (i32, i32),
     /// The text entry cursor, as UTF-16 offsets into the value — the units
     /// `selectionStart`/`selectionEnd` are defined in, and the units script
     /// will compare against `value.length`. Equal start and end is a collapsed
@@ -824,10 +826,49 @@ impl DomTree {
     /// attribute can associate a control that lives nowhere near its form.
     #[must_use]
     pub fn form_controls(&self, form: NodeId) -> Vec<NodeId> {
+        self.owned_by(form, |id| self.is_listed_control(id))
+    }
+
+    /// [`Self::form_controls`] with the image buttons, which take part in the
+    /// submission of the form all the same.
+    #[must_use]
+    pub fn submittable_controls(&self, form: NodeId) -> Vec<NodeId> {
+        self.owned_by(form, |id| {
+            self.is_listed_control(id) || self.is_image_button(id)
+        })
+    }
+
+    fn owned_by(&self, form: NodeId, is_control: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
         let root = self.root_of(form);
         self.inclusive_descendants(root)
-            .filter(|&id| self.is_listed_control(id) && self.form_owner(id) == Some(form))
+            .filter(|&id| is_control(id) && self.form_owner(id) == Some(form))
             .collect()
+    }
+
+    #[must_use]
+    pub fn is_image_button(&self, id: NodeId) -> bool {
+        self.get(id)
+            .and_then(|n| n.as_element())
+            .is_some_and(ElementData::is_image_button)
+    }
+
+    /// Where the user clicked an image button last, `(0, 0)` if they did not: what
+    /// the button submits.
+    #[must_use]
+    pub fn selected_coordinate(&self, id: NodeId) -> (i32, i32) {
+        self.get(id)
+            .and_then(|n| n.as_element())
+            .and_then(|el| el.form.as_deref())
+            .map_or((0, 0), |form| form.selected_coordinate)
+    }
+
+    /// Does nothing to what is no image button.
+    pub fn set_selected_coordinate(&mut self, id: NodeId, at: (i32, i32)) {
+        if self.is_image_button(id)
+            && let Some(el) = self.arena.node_mut(id).as_element_mut()
+        {
+            el.form_state_mut().selected_coordinate = at;
+        }
     }
 
     /// A fieldset's listed *descendants* — `fieldset.elements`. Unlike
@@ -1134,126 +1175,7 @@ impl DomTree {
             .is_some_and(|first_legend| first_legend == child)
     }
 
-    // -------------------------------------------------------------- focus
-
-    /// The focused element. Only a *connected* element can hold focus, so this
-    /// can never hand back a detached (or freed) node — see
-    /// [`clear_focus_if_disconnected`](Self::clear_focus_if_disconnected).
-    #[must_use]
-    pub fn focused(&self) -> Option<NodeId> {
-        self.focused
-            .filter(|&id| self.get(id).is_some_and(|n| n.is_connected()))
-    }
-
-    /// Moves focus, returning `(blurred, focused)` so the caller can fire the
-    /// events. Re-deriving the state of both elements (and their ancestors, for
-    /// `:focus-within`) is done here so `:focus` can never go stale.
-    ///
-    /// Focusing a disconnected element is a no-op, as in a browser.
-    pub fn set_focused(&mut self, id: Option<NodeId>) -> (Option<NodeId>, Option<NodeId>) {
-        let old = self.focused();
-        let new = id.filter(|&id| self.get(id).is_some_and(|n| n.is_connected()));
-        if old == new {
-            return (None, None);
-        }
-        self.focused = new;
-        // `:focus-within` matches every ancestor, so the whole old and new
-        // chains change state, not just the two elements.
-        if let Some(old) = old {
-            for a in self.inclusive_ancestors(old).collect::<Vec<_>>() {
-                self.update_element_state(a);
-            }
-        }
-        if let Some(new) = new {
-            for a in self.inclusive_ancestors(new).collect::<Vec<_>>() {
-                self.update_element_state(a);
-            }
-        }
-        (old, new)
-    }
-
-    /// Whether the element can take focus from a click or the Tab sequence.
-    ///
-    /// The set is deliberately the one this engine actually implements: form
-    /// controls that are not `actually_disabled`, hyperlinks with an `href`,
-    /// the summary of a `<details>`, an open `<dialog>`, and anything carrying a
-    /// `tabindex` attribute, unless a modal dialog is in the way. An element
-    /// with `tabindex="-1"` *is* focusable (script and clicks can focus it) but
-    /// is not in the sequential order — see [`DomTree::tab_index`].
-    #[must_use]
-    pub fn is_focusable(&self, id: NodeId) -> bool {
-        let Some(el) = self.get(id).and_then(|n| n.as_element()) else {
-            return false;
-        };
-        if !self.get(id).is_some_and(|n| n.is_connected()) || self.is_inert(id) {
-            return false;
-        }
-        if el
-            .attr(&crate::node::attr_name("tabindex".into()))
-            .is_some()
-        {
-            return !self.is_actually_disabled(id);
-        }
-        if !el.is_html_element() {
-            return false;
-        }
-        match &**el.local_name() {
-            "input" => {
-                // A hidden input has no box and cannot be focused; every other
-                // type can, unless disabled.
-                crate::input_type(el) != "hidden" && !self.is_actually_disabled(id)
-            }
-            "button" | "select" | "textarea" => !self.is_actually_disabled(id),
-            "a" | "area" => el.attr(&crate::node::attr_name("href".into())).is_some(),
-            "summary" => self.details_of_summary(id).is_some(),
-            // It takes a click that nothing in it does, and the focus when there
-            // is nothing in it to have it.
-            "dialog" => self.is_open_dialog(id),
-            _ => false,
-        }
-    }
-
-    /// The element's `tabindex` for sequential navigation: the parsed attribute,
-    /// or the default for a natively focusable element (0). `None` means the
-    /// element is not reachable by Tab at all.
-    #[must_use]
-    pub fn tab_index(&self, id: NodeId) -> Option<i32> {
-        let el = self.get(id).and_then(|n| n.as_element())?;
-        if let Some(attr) = el.attr(&crate::node::attr_name("tabindex".into())) {
-            // A malformed value is ignored, leaving the native default.
-            if let Ok(value) = attr.trim().parse::<i32>() {
-                return (value >= 0 && self.is_focusable(id)).then_some(value);
-            }
-        }
-        (self.is_focusable(id) && !self.is_dialog(id)).then_some(0)
-    }
-
-    /// The sequential focus order: the elements `Tab` visits, in order.
-    ///
-    /// HTML's rule, and the ordering real pages depend on: **positive
-    /// `tabindex` first, ascending**, ties broken by document order; then
-    /// everything with `tabindex="0"` or a native default, in document order.
-    /// `tabindex="-1"` is focusable but absent here — that is exactly what the
-    /// negative value means.
-    #[must_use]
-    pub fn sequential_focus_order(&self) -> Vec<NodeId> {
-        let Some(root) = self.document_element() else {
-            return Vec::new();
-        };
-        let mut ordered: Vec<(i32, usize, NodeId)> = Vec::new();
-        for (position, id) in self.inclusive_descendants(root).enumerate() {
-            if let Some(index) = self.tab_index(id) {
-                ordered.push((index, position, id));
-            }
-        }
-        // Positive indices sort before the zero/native group, ascending; within
-        // a group, document order.
-        ordered.sort_by_key(|&(index, position, _)| {
-            let group = if index > 0 { 0 } else { 1 };
-            (group, if index > 0 { index } else { 0 }, position)
-        });
-        ordered.into_iter().map(|(_, _, id)| id).collect()
-    }
+    // ------------------------------------------------------ the pointer
 
     /// The element the pointer is over (`:hover`), or `None`.
     #[must_use]
@@ -1326,30 +1248,6 @@ impl DomTree {
         }
     }
 
-    /// Drops focus if the focused element is no longer connected — removing the
-    /// focused element must not leave `document.activeElement` naming a detached
-    /// node (and, once its wrapper is collected, a freed one). Browsers move
-    /// focus back to the body, which is what `focused() == None` then reports.
-    ///
-    /// Called from `remove_internal` *after* the detach, with the parent the
-    /// subtree was removed from: the focused element's own ancestor chain no
-    /// longer reaches that parent, so it cannot be used to find the elements
-    /// that just lost `:focus-within`.
-    ///
-    /// The focused element itself needs nothing here — `remove_internal` already
-    /// re-derives the removed subtree, and by then `focused()` reports `None`
-    /// (it filters on connectedness), so its `:focus` bit is dropped.
-    pub(crate) fn clear_focus_if_disconnected(&mut self, old_parent: NodeId) {
-        let Some(focused) = self.focused else { return };
-        if self.get(focused).is_some_and(|n| n.is_connected()) {
-            return;
-        }
-        self.focused = None;
-        for a in self.inclusive_ancestors(old_parent).collect::<Vec<_>>() {
-            self.update_element_state(a);
-        }
-    }
-
     // ------------------------------------------------------- element state
 
     /// Re-derives stylo's [`ElementState`] for one element and, if it changed,
@@ -1404,8 +1302,10 @@ impl DomTree {
         if let Some(focused) = self.focused() {
             if focused == id {
                 state |= ElementState::FOCUS | ElementState::FOCUSRING;
+            } else if self.has_delegated_focus(id, focused) {
+                state |= ElementState::FOCUS;
             }
-            if self.inclusive_ancestors(focused).any(|a| a == id) {
+            if self.flat_tree_ancestors(focused).any(|a| a == id) {
                 state |= ElementState::FOCUS_WITHIN;
             }
         }
@@ -1437,6 +1337,9 @@ impl DomTree {
 
         if self.is_dialog(id) && self.is_in_top_layer(id) {
             state |= ElementState::MODAL;
+        }
+        if self.is_open_dialog(id) || self.is_open_details(id) {
+            state |= ElementState::OPEN;
         }
 
         // "Actually disabled" walks the ancestor chain, and both the
@@ -1509,6 +1412,7 @@ impl DomTree {
                 | "value"
                 | "form"
                 | "name"
+                | "open"
         )
     }
 

@@ -58,6 +58,7 @@ pub use events::{
 };
 pub use filedata::FileInput;
 pub use group::RealmGroup;
+pub use imp::focus::focus_automatically;
 pub use imp::geometry_support::fit_frame_viewport;
 pub use imp::input_synth::{
     KeyEventKind, KeyInput, MouseEventKind, MouseInput, WheelInput,
@@ -1126,6 +1127,12 @@ fn install_viewport(cx: &BindCx<'_>, global: &JsObject) -> Result<(), JsThrow> {
     cx.define_getter(global, "innerWidth", window_inner_width)?;
     cx.define_getter(global, "innerHeight", window_inner_height)?;
     cx.define_getter(global, "devicePixelRatio", window_device_pixel_ratio)?;
+    cx.define_getter(global, "visualViewport", |cx, _| {
+        if cx.window_is_gone() {
+            return Ok(JsValue::Null);
+        }
+        cx.visual_viewport()
+    })?;
     // There is no window frame, so the window is the page's viewport, and it is
     // at the corner of the screen.
     cx.define_getter(global, "outerWidth", |cx, _| {

@@ -125,7 +125,8 @@ v1 limits.
   dispatched as tasks). The whole CSSOM-View geometry surface is scripted:
   `getBoundingClientRect`/`getClientRects` (per-line rects for inline
   elements), `offset*`/`client*`/`scroll*`, `elementFromPoint`, the `DOMRect`
-  family, `window.innerWidth`/`scrollX`/`scrollTo`, and used values in
+  family, `window.innerWidth`/`scrollX`/`scrollTo`, `visualViewport` (always all of the layout
+  viewport, without events; ADR-0065), and used values in
   `getComputedStyle` for the layout-backed properties. The element scroll
   members follow CSSOM-View's root/body split in both modes: the root stands
   for the viewport in standards mode and scrolls nothing in quirks mode, where
@@ -539,7 +540,9 @@ v1 limits.
   exactly one selected option. `el.click()` runs the control's activation behavior
   (a checkbox toggles and fires `input`/`change`) unless a listener cancels it, and
   `focus()`/`blur()` move `document.activeElement`, firing the bubbling and
-  non-bubbling event pairs. ADR-0019 also recorded `form.submit()` and anchor
+  non-bubbling event pairs. The focus goes by the flat tree (ADR-0065): shadow trees with
+  `delegatesFocus` and an `activeElement` of their own, scrolling to what gets it unless
+  `preventScroll`, `autofocus` with the first rendering, and nothing that is not shown. ADR-0019 also recorded `form.submit()` and anchor
   activation as deliberately absent, because submitting and following an `href`
   are navigations and the engine had none; **both landed with navigation** — see
   the navigation entry below (ADR-0022). `input.files` was recorded as absent
@@ -554,13 +557,15 @@ v1 limits.
   contents; a click on the `<summary>` opens it, and `toggle` is a `ToggleEvent`.
   Checkboxes, radio buttons and `<input>` buttons have a size. **Not implemented:**
   groups of `<details>` by `name`, the look of form controls (frames, padding, their values), and any size for
-  `<input type=file|range|color|image>`.
+  `<input type=file|range|color>`. `<input type=image>` is an image, and sends where it
+  was clicked (ADR-0065).
 - **Dialogs and the top layer (ADR-0064)**: `show()`, `showModal()`, `close()`,
   `returnValue` and `<form method=dialog>`, with `beforetoggle`, `toggle`, `cancel` and
   `close`. A modal dialog is in the middle of the viewport above everything, over its
   `::backdrop`; the rest of the document gets neither clicks nor the focus; Escape closes
   it. Fixed boxes, and absolute ones that nothing contains, are placed in the viewport,
-  not in the page. Enter in a field clicks the default button of its form. **Not
+  not in the page. Enter in a field clicks the default button of its form. Gated by WPT's
+  own set for `<dialog>`, whose clicks and keys the runner carries out (ADR-0065). **Not
   implemented:** `popover`, `inert`, `requestClose()`, `closedby`, an animated
   `::backdrop`.
 - **`FormData`**: done. `new FormData(form)` runs HTML's "construct the entry list"
@@ -632,7 +637,7 @@ v1 limits.
   has that behavior even when it does nothing — the activation target is the
   innermost element with a behavior *at all*, so a label must shadow its
   ancestors or a click inside one activates the wrong element. **Not
-  implemented:** `<input type=image>`, the `formdata` event, constraint
+  implemented:** the `formdata` event, constraint
   validation,
   `<meta http-equiv=refresh>`, `beforeunload`/`unload`, real
   popups for `target` (a `target` link navigates in place and warns), bfcache, and

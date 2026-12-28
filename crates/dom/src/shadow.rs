@@ -2,7 +2,7 @@
 //!
 //! A shadow root is modeled like `<template>` contents: a `DocumentFragment`
 //! node linked bidirectionally to its host (element → `ElementData::shadow_root`,
-//! fragment → `NodeData::DocumentFragment { host, shadow: Some(mode) }`).
+//! fragment → `NodeData::DocumentFragment { host, shadow: Some(init) }`).
 //! Unlike template contents, a shadow tree *participates* in connectedness,
 //! style, layout (via the flat tree) and the composed event path.
 
@@ -20,6 +20,23 @@ impl ShadowMode {
         match self {
             ShadowMode::Open => "open",
             ShadowMode::Closed => "closed",
+        }
+    }
+}
+
+/// What `attachShadow` is told about a shadow root.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ShadowInit {
+    pub mode: ShadowMode,
+    /// The host leaves the focus to what is in the shadow tree.
+    pub delegates_focus: bool,
+}
+
+impl From<ShadowMode> for ShadowInit {
+    fn from(mode: ShadowMode) -> Self {
+        Self {
+            mode,
+            delegates_focus: false,
         }
     }
 }

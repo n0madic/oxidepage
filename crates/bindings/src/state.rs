@@ -198,6 +198,7 @@ pub(crate) enum HostData {
     /// The page's end of a worker.
     Worker(Rc<WorkerData>),
     Screen(Rc<ScreenData>),
+    VisualViewport(Rc<VisualViewportData>),
     Performance,
     /// `performance.timing` (state lives in [`WorldState::timing`]).
     PerformanceTiming,
@@ -316,6 +317,10 @@ impl HostData {
             }
             Self::CssRuleList(list) => {
                 list.items.take();
+            }
+            // Without its wrapper it answers as one of a document that is gone.
+            Self::VisualViewport(viewport) => {
+                viewport.wrapper.take();
             }
             Self::StyleSheet(sheet) => {
                 if let SheetData::Constructed { handle, rules } = &**sheet {
@@ -721,6 +726,14 @@ pub(crate) struct AbortSignalData {
 /// `event.target` can hand back the very object the script constructed. Same
 /// accepted wrapper-cycle leak class as [`AbortSignalData`].
 pub(crate) struct EventTargetData {
+    pub wrapper: RefCell<Option<JsValue>>,
+}
+
+/// `window.visualViewport`: an event target, as [`EventTargetData`] is, that
+/// knows whose window it is of.
+pub(crate) struct VisualViewportData {
+    pub frame: FrameId,
+    /// Held as long as the window is there.
     pub wrapper: RefCell<Option<JsValue>>,
 }
 
@@ -2046,6 +2059,8 @@ pub struct WorldState {
     /// `clientInformation` both return this exact object).
     pub(crate) navigator_js: RefCell<Option<JsValue>>,
     pub(crate) screen_js: RefCell<Option<JsValue>>,
+    /// `visualViewport`, once script has asked for it.
+    pub(crate) visual_viewport_js: RefCell<Option<JsValue>>,
     /// Realm-stable `performance` wrapper.
     pub(crate) performance_js: RefCell<Option<JsValue>>,
     /// Realm-stable `performance.timing` wrapper (`[SameObject]`).
@@ -3028,6 +3043,7 @@ impl WorldState {
             history_js: RefCell::new(None),
             navigator_js: RefCell::new(None),
             screen_js: RefCell::new(None),
+            visual_viewport_js: RefCell::new(None),
             performance_js: RefCell::new(None),
             performance_timing_js: RefCell::new(None),
             font_face_set_js: RefCell::new(None),
@@ -3183,6 +3199,7 @@ impl WorldState {
         *self.history_js.borrow_mut() = None;
         *self.navigator_js.borrow_mut() = None;
         *self.screen_js.borrow_mut() = None;
+        *self.visual_viewport_js.borrow_mut() = None;
         *self.performance_js.borrow_mut() = None;
         *self.performance_timing_js.borrow_mut() = None;
         *self.font_face_set_js.borrow_mut() = None;

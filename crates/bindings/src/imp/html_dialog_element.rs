@@ -3,13 +3,12 @@
 //! `oxidepage_dom::top_layer` knows about, with all that follows from it.
 
 use oxidepage_base::{DomExceptionKind, NodeId};
-use oxidepage_dom::DomTree;
 use oxidepage_js::JsThrow;
 
 use crate::cx::BindCx;
 use crate::events::fire_toggle_event;
-use crate::imp::geometry_support::flush_layout;
-use crate::imp::interaction::{fire_trusted_event, set_focus_from_input};
+use crate::imp::focus::{focus_target, give_focus, move_focus, with_shown};
+use crate::imp::interaction::fire_trusted_event;
 use crate::imp::reflect::bool_reflector;
 
 bool_reflector!(open, set_open, "open");
@@ -82,7 +81,7 @@ pub(crate) fn close(
     }
     // Where the focus goes: back, unless the user has taken it out of the dialog
     // themselves. It may have nowhere to go back to.
-    let refocus = {
+    let (was_inside, previous) = {
         let mut dom = cx.state.dom.borrow_mut();
         dom.note_toggle(this, false);
         dom.remove_attribute(this, &open_name());
@@ -93,12 +92,12 @@ pub(crate) fn close(
         let was_inside = dom
             .focused()
             .is_some_and(|focused| dom.is_shown_within(focused, this));
-        let previous = dom.take_previously_focused(this);
-        let previous = previous.filter(|&previous| dom.is_focusable(previous));
-        (was_inside || (was_modal && previous.is_some())).then_some(previous)
+        (was_inside, dom.take_previously_focused(this))
     };
-    if let Some(to) = refocus {
-        set_focus_from_input(cx, to)?;
+    let previous = previous.and_then(|previous| focus_target(cx, previous));
+    if was_inside || (was_modal && previous.is_some()) {
+        // The page stays where it is.
+        move_focus(cx, previous)?;
     }
     cx.state.dom.borrow_mut().note_closed(this);
     Ok(())
@@ -160,25 +159,22 @@ fn open_it(cx: &BindCx<'_>, dialog: NodeId, modal: bool) {
 
 /// The standard's "dialog focusing steps".
 fn focus_in(cx: &BindCx<'_>, dialog: NodeId) -> Result<(), JsThrow> {
-    let candidates = cx.state.dom.borrow().dialog_focus_candidates(dialog);
-    let to = flush_layout(cx, dialog, |dom, layout| {
-        candidates
-            .into_iter()
-            .chain([dialog])
-            .find(|&id| dom.is_focusable(id) && layout.generates_box(id) && is_visible(dom, id))
+    let to = with_shown(cx, dialog, |dom, is_shown| {
+        dom.dialog_focus_target(dialog, is_shown)
     });
     let lost = {
-        let dom = cx.state.dom.borrow();
+        let mut dom = cx.state.dom.borrow_mut();
+        // The page has seen to the focus itself, unless this is but a frame of
+        // another site.
+        let page = cx.state.frame.global.frame_of_document(dom.document());
+        if page.is_none_or(|page| cx.same_origin_frame(&page)) {
+            dom.end_autofocus();
+        }
         dom.focused().is_some_and(|focused| dom.is_inert(focused))
     };
-    if to.is_some() || lost {
-        set_focus_from_input(cx, to)?;
+    match to {
+        Some(to) => give_focus(cx, to, /* scrolls */ true),
+        None if lost => move_focus(cx, None),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn is_visible(dom: &DomTree, id: NodeId) -> bool {
-    use style::computed_values::visibility::T as Visibility;
-    dom.primary_style(id)
-        .is_some_and(|style| style.get_inherited_box().get_visibility() == &Visibility::Visible)
 }

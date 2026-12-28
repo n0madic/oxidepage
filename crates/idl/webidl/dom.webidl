@@ -385,6 +385,8 @@ interface DocumentFragment : Node {
 interface ShadowRoot : DocumentFragment {
   readonly attribute Element host;
   readonly attribute DOMString mode;
+  readonly attribute boolean delegatesFocus;
+  readonly attribute Element? activeElement;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerHTML;
   attribute any adoptedStyleSheets;
 };

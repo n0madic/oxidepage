@@ -557,7 +557,8 @@ fn what_a_slot_shows_instead_stops_when_something_comes() {
 /// It is not rendered any more then, and starts over when it is again.
 #[test]
 fn what_leaves_its_slot_stops() {
-    let css = format!("{FADE} b {{ animation: fade .2s }}");
+    // It must not end before it is taken out, however slow the machine is.
+    let css = format!("{FADE} b {{ animation: fade 100s }}");
     let page = page(
         &css,
         "<div id=h><b id=t slot=a>x</b><i id=u slot=a><b id=v>y</b></i></div><script>\
@@ -579,6 +580,10 @@ fn what_leaves_its_slot_stops() {
     assert_eq!(
         s(&page, types),
         format!("animationstart t fade,animationstart v fade,{cancels}")
+    );
+    s(
+        &page,
+        "t.style.animationDuration = v.style.animationDuration = '.2s'",
     );
     slot("a");
     page.settle(LONG);

@@ -866,6 +866,8 @@ css/cssom-view/matchMedia.html	iframe.matchMedia("(min-aspect-ratio: 1/1)") matc
 css/cssom-view/matchMedia.html	iframe.matchMedia("(min-width: 150px)") matches	FAIL
 css/cssom-view/matchMedia.html	iframe.matchMedia("(width: 200px)") matches	FAIL
 css/cssom-view/matchMedia.html	media query with syntax error is serialized as "not all"	FAIL
+css/cssom-view/mouseEvent-offsetXY-svg.html	MouseEvent.offsetX/Y returns coordinates relative to the root svg	NOTRUN
+css/cssom-view/mouseEvent-offsetXY-svg.html	__harness__	ERROR
 css/cssom-view/mouseEvent.html	__harness__	OK
 css/cssom-view/negativeMargins.html	__harness__	OK
 css/cssom-view/negativeMargins.html	cssom-view - elementFromPoint and elementsFromPoint dealing with negative margins	FAIL
@@ -1036,7 +1038,6 @@ css/cssom-view/scrollIntoView-align-scrollport-covering-child.html	__harness__	O
 css/cssom-view/scrollIntoView-container.html	__harness__	OK
 css/cssom-view/scrollIntoView-container.html	scrollIntoView({container: 'nearest'}) doesn't propagate to outer frames	FAIL
 css/cssom-view/scrollIntoView-container.html	scrollIntoView({container: 'nearest'}) only scrolls nearest scroll container	FAIL
-css/cssom-view/scrollIntoView-fixed-outside-of-viewport.html	Element.scrollIntoView doesn't scroll a position:fixed element outside of the layout viewport	FAIL
 css/cssom-view/scrollIntoView-fixed-outside-of-viewport.html	__harness__	OK
 css/cssom-view/scrollIntoView-fixed.html	[Box B] scrollIntoView from unscrollable position:fixed in iframe	FAIL
 css/cssom-view/scrollIntoView-fixed.html	[Box D] scrollIntoView from scrollable position:fixed in iframe	FAIL
@@ -2641,9 +2642,8 @@ dom/events/Event-dispatch-order.html	__harness__	OK
 dom/events/Event-dispatch-other-document.html	__harness__	OK
 dom/events/Event-dispatch-propagation-stopped.html	__harness__	OK
 dom/events/Event-dispatch-redispatch.html	Redispatching DOMContentLoaded event after being dispatched	FAIL
-dom/events/Event-dispatch-redispatch.html	Redispatching event which is being dispatched	TIMEOUT
-dom/events/Event-dispatch-redispatch.html	Redispatching mouseup event whose default action dispatches a click event	NOTRUN
-dom/events/Event-dispatch-redispatch.html	__harness__	TIMEOUT
+dom/events/Event-dispatch-redispatch.html	Redispatching mouseup event whose default action dispatches a click event	FAIL
+dom/events/Event-dispatch-redispatch.html	__harness__	OK
 dom/events/Event-dispatch-reenter.html	__harness__	OK
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <A></A> of parent <AREA></AREA>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <A></A> of parent <DETAILS><SUMMARY></SUMMARY></DETAILS>, only child should be activated.	FAIL
@@ -2670,17 +2670,8 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <A
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=reset></BUTTON></FORM> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <A></A>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <AREA></AREA>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <DETAILS><SUMMARY></SUMMARY></DETAILS>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <INPUT type=checkbox></INPUT>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <INPUT type=radio></INPUT>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <LABEL><BUTTON type=button></BUTTON></LABEL>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <LABEL><INPUT type=checkbox></INPUT><SPAN></SPAN></LABEL>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=reset></INPUT></FORM> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	FAIL
@@ -2748,7 +2739,7 @@ dom/events/EventTarget-removeEventListener.any.worker.html	__harness__	OK
 dom/events/EventTarget-this-of-listener.html	__harness__	OK
 dom/events/KeyEvent-initKeyEvent.html	__harness__	OK
 dom/events/click-on-absolute-pseudo.html	Click on pseudo-element that disappears on mousedown	FAIL
-dom/events/click-on-absolute-pseudo.html	__harness__	OK
+dom/events/click-on-absolute-pseudo.html	__harness__	ERROR
 dom/events/event-disabled-dynamic.html	__harness__	OK
 dom/events/event-global-extra.window.js	Listener from a different global	FAIL
 dom/events/event-global-extra.window.js	__harness__	OK
@@ -2775,14 +2766,14 @@ dom/events/event-global.html	window.event is undefined inside window.onerror if 
 dom/events/event-global.worker.html	__harness__	OK
 dom/events/event-handler-attribute-replace-preserves-passive.html	__harness__	OK
 dom/events/event-src-element-nullable.html	__harness__	OK
-dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	TIMEOUT
-dom/events/focus-event-document-move.html	__harness__	TIMEOUT
+dom/events/focus-event-document-move.html	__harness__	OK
+dom/events/handler-count.html?document	__harness__	OK
+dom/events/handler-count.html?element	__harness__	OK
+dom/events/handler-count.html?window	__harness__	OK
 dom/events/label-default-action.html	__harness__	OK
 dom/events/legacy-pre-activation-behavior.window.js	__harness__	OK
 dom/events/mouse-event-retarget.html	__harness__	OK
 dom/events/mouse-event-retarget.html	offsetX is correctly adjusted	FAIL
-dom/events/no-focus-events-at-clicking-editable-content-in-link.html	Click editable element in link	FAIL
-dom/events/no-focus-events-at-clicking-editable-content-in-link.html	Click editable link	FAIL
 dom/events/no-focus-events-at-clicking-editable-content-in-link.html	__harness__	OK
 dom/events/passive-by-default.html	__harness__	OK
 dom/events/passive-by-default.html	mousewheel listener is passive by default for Document	FAIL
@@ -2817,8 +2808,7 @@ dom/events/passive-by-default.html	wheel listener is passive with {passive:undef
 dom/events/passive-by-default.html	wheel listener is passive with {passive:undefined} for HTMLBodyElement	FAIL
 dom/events/passive-by-default.html	wheel listener is passive with {passive:undefined} for HTMLHtmlElement	FAIL
 dom/events/passive-by-default.html	wheel listener is passive with {passive:undefined} for Window	FAIL
-dom/events/pointer-event-document-move.html	Moving a node to new document should move the registered event listeners together	TIMEOUT
-dom/events/pointer-event-document-move.html	__harness__	TIMEOUT
+dom/events/pointer-event-document-move.html	__harness__	OK
 dom/events/preventDefault-during-activation-behavior.html	__harness__	OK
 dom/events/relatedTarget.window.js	Reset targets before activation behavior	FAIL
 dom/events/relatedTarget.window.js	Reset targets on early return	FAIL
@@ -4518,6 +4508,303 @@ html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-sp
 html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=pre-wrap&contenteditable=true	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/abspos-dialog-layout.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/backdrop-receives-element-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/centering.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/child-sequential-focus.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/closed-dialog-does-not-block-mouse-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/default-color.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-active-document.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-autofocus-just-once.html	An autofocus element in a dialog element should not try to get focus twice.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-autofocus-just-once.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-autofocus-multiple-times.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-autofocus.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-events.html	Test cancel event is fired when the dialog is closed by user close requests	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-preventDefault.html	Test cancel event with preventDefault on cancel event for dialog element	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-preventDefault.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-with-input.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-cancel-with-select.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-canceling.html	Modal dialogs should close when the escape key is pressed.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-canceling.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-close-event-async.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-close-event.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-close.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog show light dismisses when clicked outside of the bounds of both the dialog and the div	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog show light dismisses when clicked outside of the bounds of the dialog - where the X direction is in-line with the div still	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog show light dismisses when clicked outside of the bounds of the dialog - where the Y direction is in-line with the div still	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal light dismisses when clicked outside of the bounds of both the dialog and the div	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal light dismisses when clicked outside of the bounds of the dialog - where the X direction is in-line with the div still	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal light dismisses when clicked outside of the bounds of the dialog - where the Y direction is in-line with the div still	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal will not light dismiss if clicked inside of the dialog bounds	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal will not light dismiss if clicked inside of the dialog bounds (bottom right)	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal will not light dismiss if clicked inside the overflowing div bounds (bottom right)	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	Dialog showModal will not light dismiss if clicked inside the overflowing div bounds (center)	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle calls showModal, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle calls showModal, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle calls showModal, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle closes dialog, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle closes dialog, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when beforetoggle closes dialog, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin calls showModal, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin calls showModal, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin calls showModal, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin closes dialog, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin closes dialog, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin closes dialog, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin removes and reinserts, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin removes and reinserts, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Clicking outside, when focusin removes and reinserts, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle calls showModal, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle calls showModal, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle calls showModal, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle closes dialog, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle closes dialog, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when beforetoggle closes dialog, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin calls showModal, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin calls showModal, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin calls showModal, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin closes dialog, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin closes dialog, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin closes dialog, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin removes and reinserts, modal	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin removes and reinserts, modeless	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	Pressing escape, when focusin removes and reinserts, open	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-show-stacked.html	With an inner closedby=any, the outer dialog stays open but the inner dialogs should close, when Esc is pressed	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-show-stacked.html	With an inner closedby=any, the outer dialog stays open but the inner dialogs should close, when clicked outside	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-show-stacked.html	With an inner closedby=none, the outer & inner dialogs stays open when clicked outside	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-show-stacked.html	__harness__	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-start-open.html	Dialogs that start open and have closedby should still function	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby-start-open.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	__harness__	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=AnY, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=AnY, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=AnY, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=ClOsErEqUeSt, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=ClOsErEqUeSt, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=ClOsErEqUeSt, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=NoNe, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=NoNe, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=NoNe, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=any, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=any, modeless	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=any, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=closerequest, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=closerequest, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=closerequest, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=invalid, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=invalid, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=invalid, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=none, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=none, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=none, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=null, modal	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=null, modeless	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html	closedby=null, open	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-enabled.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html	Focus restore should not occur when the focused element is in a shadowroot outside of the dialog.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html	Focus restore should occur when the focused element is in a shadowroot inside the dialog.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html	Focus restore should occur when the focused element is slotted into a dialog.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-shadow-double-nested.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focus-shadow.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focusability.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-disconnected.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-inert.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-inert.html	dialog.show(): focusing steps should not change focus when dialog is inert	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-inert.html	dialog.showModal(): focusing steps should apply focus fixup rule when dialog is inert	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-prevent-autofocus.html	After showing a dialog, non-dialog autofocus processing won't work.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-prevent-autofocus.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-form-submission-unusual.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-inert.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-inert.html	dialog-inert	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-keydown-preventDefault.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-drag.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html	Light dismiss on dialog with mouse input with pointer capture.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html	Light dismiss on dialog with touch input with pointer capture.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html	Dialog light dismiss should work with touch and not trigger a click event.	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-no-throw-requested-state.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-open-2.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-open-movebefore-setup.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-open-movebefore-setup.html	reparenting a dialog should not cause it to move in the open dialogs list	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-open.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html	Opening and closing a modal dialog changes computed overlay to 'auto' and back to 'none'	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html	dialog computed overlay initially 'none'	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogA with modal dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogA with modal dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogA with modeless dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogA with modeless dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogB with modal dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogB with modal dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogB with modeless dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking dialogB with modeless dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking outside all with modal dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking outside all with modal dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking outside all with modeless dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking outside all with modeless dialogA and modeless dialogB, normal DOM nesting	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverA with modal dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverA with modal dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverA with modeless dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverA with modeless dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverB with modal dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverB with modal dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverB with modeless dialogA and modal dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html	clicking popoverB with modeless dialogA and modeless dialogB, normal DOM nesting	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Dialog closedby=any parent, popover child	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Dialog closedby=closerequest parent, popover child	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Dialog closedby=none parent, popover child	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Popover parent, dialog closedby=any child	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Popover parent, dialog closedby=closerequest child	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	Popover parent, dialog closedby=none child	NOTRUN
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-2.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-2.html	requestClose() should not close the dialog when disconnected	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-3.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-3.html	requestClose() should not close the dialog when is in inactive document	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-recurse.html	Calling requestClose inside of cancel event handler doesn't trigger another cancel event	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-recurse.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modal dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modeless dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for open dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	closedby has no effect on dialog.requestClose() for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose avoids abuse prevention logic for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modal dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modeless dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for open dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose basic behavior when dialog is open via attribute	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose can be cancelled for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modal dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modeless dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for open dialog with closedby=none	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires both cancel and close for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose fires cancel and close when dialog is open via attribute	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) doesn't change returnvalue when cancelled for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modal dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modal dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modal dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modeless dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modeless dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for modeless dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for open dialog with closedby=any	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for open dialog with closedby=closedrequest	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value for open dialog with closedby=null	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-requestclose.html	requestClose(returnValue) passes along the return value when dialog is open via attribute	FAIL
+html/semantics/interactive-elements/the-dialog-element/dialog-return-value.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-showModal-remove.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-synthetic-keydown.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/dialog-toggle-source.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/focus-after-close.html	Focus should not scroll if the previously focused element is outside the viewport	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/focus-after-close.html	__harness__	TIMEOUT
+html/semantics/interactive-elements/the-dialog-element/form-submit-dialog-shadow.html	<form method=dialog> should not submit across shadow boundaries.	FAIL
+html/semantics/interactive-elements/the-dialog-element/form-submit-dialog-shadow.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-does-not-match-disabled-selector.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-focus-in-frames.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/inert-inlines.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-label-focus.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-node-is-uneditable.html	Test that inert nodes cannot be edited. The test passes if the only text you can edit is in the dialog.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inert-node-is-uneditable.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-node-is-unfocusable.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html	Test that inert nodes cannot be selected. The test passes if the only text you can select is inside the dialog.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inert-svg-hittest.html	Hit-testing can reach contents of a no longer inert SVG	FAIL
+html/semantics/interactive-elements/the-dialog-element/inert-svg-hittest.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Initially, no node is inert	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialog in the inner iframe marks outer nodes in that iframe as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialog in the main document marks outer nodes as inert. Contents of the outer iframe aren't marked as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialog in the outer iframe marks outer nodes in that iframe as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialogs in both iframes mark outer nodes in these iframes as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialogs in the main document and both iframes mark outer nodes as inert. Contents of the outer iframe aren't marked as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialogs in the main document and inner iframe mark outer nodes as inert. Contents of the outer iframe aren't marked as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	Modal dialogs in the main document and outer iframe mark outer nodes as inert. Contents of the outer iframe aren't marked as inert.	FAIL
+html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-ancestor-is-inert.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-blocks-mouse-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-visibility-hidden.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-scroll-height.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html	'user-select: none' prevents text from being selected	FAIL
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html	By default, text inside a modal dialog can be selected	FAIL
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html	Clicking on backdrop doesn't select text	FAIL
+html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/multiple-centered-dialogs.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/non-modal-canceling.html	Non-modal dialogs should not be cancelable via ESC	FAIL
+html/semantics/interactive-elements/the-dialog-element/non-modal-canceling.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/non-modal-dialog-does-not-block-mouse-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/non-modal-dialog-layout.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/popover-dialog-does-not-block-mouse-events.html	Ensure that popover dialogs do not block mouse events. To test manually, click the red box. The test succeeds if the red box turns green.	FAIL
+html/semantics/interactive-elements/the-dialog-element/popover-dialog-does-not-block-mouse-events.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/remove-dialog-should-unblock-document.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/show-modal-focusing-steps.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/simulated-click-inert.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/submit-dialog-close-event.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/synthetic-click-inert.html	__harness__	OK
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	__harness__	ERROR
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	dialog.show() should not open if beforetoggle calls showPopover	FAIL
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	dialog.showModal() should coalesce asynchronous toggle events.	FAIL
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	dialog.showModal() should fire beforetoggle and toggle events.	FAIL
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	dialog.showModal() should fire cancelable beforetoggle which does not open dialog if canceled	FAIL
+html/semantics/interactive-elements/the-dialog-element/toggle-events.html	dialog.showModal() should not open if beforetoggle calls showPopover	FAIL
+html/semantics/interactive-elements/the-dialog-element/top-layer-position.html	__harness__	OK
 html/semantics/scripting-1/the-script-element/async_001.htm	__harness__	OK
 html/semantics/scripting-1/the-script-element/async_002.htm	__harness__	OK
 html/semantics/scripting-1/the-script-element/async_003.htm	An async script does not block the parser while downloading	FAIL

@@ -357,6 +357,11 @@ fn respond(
     if path.ends_with("testharnessreport.js") {
         return ("200 OK", "text/javascript", report_hook.as_bytes().to_vec());
     }
+    // As does the driver for the one that a browser's vendor is to supply.
+    if path.ends_with("/resources/testdriver-vendor.js") {
+        let script = crate::testdriver::VENDOR_SCRIPT;
+        return ("200 OK", "text/javascript", script.as_bytes().to_vec());
+    }
     // Generate the harness wrappers on the fly.
     if let Some((script, wrapper)) = Wrapper::for_path(path) {
         let Some(file) = resolve_within(root, &script) else {

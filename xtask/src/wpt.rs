@@ -50,6 +50,8 @@ const VENDOR_DIRS: &[&str] = &[
     "css/css-flexbox",
     "css/css-flexbox/support",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/semantics/interactive-elements/the-dialog-element",
+    "html/semantics/interactive-elements/the-dialog-element/resources",
     "html/semantics/scripting-1/the-script-element",
     "html/semantics/scripting-1/the-script-element/execution-timing",
     "html/semantics/scripting-1/the-script-element/execution-timing/css",
@@ -131,7 +133,15 @@ const VENDOR_DIRS: &[&str] = &[
 /// (`css/css-flexbox` is overwhelmingly reftests — ~1000 files that cannot run
 /// before paint exists; only the testharness/check-layout subset is committed,
 /// design ADR-0006 §10).
-const VENDOR_TESTHARNESS_ONLY: &[&str] = &["css/css-flexbox", "css/cssom-view"];
+const VENDOR_TESTHARNESS_ONLY: &[&str] = &[
+    "css/css-flexbox",
+    "css/cssom-view",
+    "html/semantics/interactive-elements/the-dialog-element",
+];
+
+/// Pages of those directories that have no harness of their own, but are what a
+/// test shows in a frame.
+const VENDOR_FRAMED: &[&str] = &["centering-iframe.sub.html"];
 
 /// Directories of which only the files named here are vendored. The others of
 /// these are reftests, or drive animations through the Web Animations API, which
@@ -180,6 +190,7 @@ const RUN_DIRS: &[&str] = &[
     "css/css-animations",
     "css/css-transitions",
     "html/dom/elements/the-innertext-and-outertext-properties",
+    "html/semantics/interactive-elements/the-dialog-element",
     "html/semantics/scripting-1/the-script-element",
     "html/semantics/scripting-1/the-script-element/execution-timing",
     "html/semantics/scripting-1/the-script-element/fetch-src",
@@ -242,11 +253,8 @@ const URL_SKIP: &[&str] = &["idlharness", "IdnaTestV2", "historical"];
 ///   probe O(1) `NodeList` indexing — unreachable under QuickJS-NG's non-JIT
 ///   throughput ceiling (design doc §3.3); the O(n)-per-access design is
 ///   ADR-0003 §5.
-/// - `handler-count`: clicks through WPT's `test_driver` protocol, like
-///   `mouseEvent-offsetXY-svg` below.
 const SKIP_SUBSTRINGS: &[&str] = &[
     "NodeList-static-length-getter-tampered",
-    "handler-count",
     // `javascript-urls`, `event-global-extra` and the iframe-driven files
     // (`iframe`, `Frame`, `frameElement`, `elementsFromPoint-iframes`,
     // `scrollIntoView-container`) used to be listed here. `javascript:` URLs
@@ -265,17 +273,12 @@ const SKIP_SUBSTRINGS: &[&str] = &[
     // `behavior: "smooth"` as instant.
     "smooth-scroll",
     "scrollBy-scrollTo-arguments",
-    "visualViewport",
     // A popup: `window.open` returns `null` without an embedder that opens one
     // (ADR-0027), so a file that waits on the popup's load can only hang.
     "window-open",
-    // Drives the pointer through WPT's `test_driver` protocol, which needs a
-    // browser-side driver the runner does not implement — so it waits forever.
-    // `mouseEvent.html` itself needs no driver and runs.
-    "mouseEvent-offsetXY-svg",
-    // The same through a button's `onclick`, next to a frame that navigates
-    // itself again from every `load`: the page's own never fires, and the
-    // runner gives up on it before the file's budget has even begun.
+    // Has a frame that navigates itself again from every `load`: the page's own
+    // never fires, and the runner gives up on it before the file's budget has
+    // even begun.
     "compile-event-handler-settings-objects",
     // Waits for a person at the mouse.
     "-manual.htm",
@@ -451,8 +454,9 @@ pub fn fetch(workspace: &Path) -> ExitCode {
                 if harness_only && path.extension().is_some_and(|e| e == "html") {
                     let is_harness_test = std::fs::read_to_string(&path)
                         .is_ok_and(|content| content.contains("testharness.js"));
-                    let is_reference = name.to_string_lossy().contains("-ref.");
-                    if !is_harness_test || is_reference {
+                    let name = name.to_string_lossy();
+                    let is_framed = VENDOR_FRAMED.contains(&&*name);
+                    if !(is_harness_test || is_framed) || name.contains("-ref.") {
                         continue;
                     }
                 }
@@ -959,15 +963,18 @@ fn run_over_test_server(vendor: &Path, rel: &str, variant: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut driver = match crate::testdriver::Driver::attach(&page) {
+        Ok(driver) => driver,
+        Err(e) => {
+            eprintln!("wpt-single: no driver for the page: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(e) = page.navigate(&url, oxidepage_page::WaitUntil::Load) {
         eprintln!("wpt-single: navigation failed: {e}");
         return ExitCode::FAILURE;
     }
-    let mut output = read_wpt_output(&page);
-    if output.is_none() {
-        page.settle(settle_budget(vendor, &html_rel));
-        output = read_wpt_output(&page);
-    }
+    let mut output = run_to_the_end(&page, &mut driver, settle_budget(vendor, &html_rel));
     if output.is_none() {
         // The budget ran out with the file still going. End it the way
         // `wptrunner` does — `timeout()` marks the harness TIMEOUT and runs the
@@ -984,6 +991,38 @@ fn run_over_test_server(vendor: &Path, rel: &str, variant: &str) -> ExitCode {
         eprintln!("{reasons}");
     }
     print_output(output)
+}
+
+/// How long the page is left to itself before the runner looks whether it has asked for
+/// input. Only a page that is busy takes that long.
+const DRIVER_SLICE: Duration = Duration::from_millis(20);
+
+/// Lets the test run until it has a result, has nothing left to do or `budget` is over,
+/// and does what it asks of the driver in between.
+fn run_to_the_end(
+    page: &oxidepage_page::Page,
+    driver: &mut crate::testdriver::Driver,
+    budget: Duration,
+) -> Option<String> {
+    let start = Instant::now();
+    loop {
+        if let Some(output) = read_wpt_output(page) {
+            return Some(output);
+        }
+        let asked = driver.serve(page);
+        let left = budget.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return None;
+        }
+        let slice = left.min(DRIVER_SLICE);
+        let since = Instant::now();
+        page.settle(slice);
+        // Back before its time: the page is idle, and will be for ever unless what it
+        // has just done is the end of the test, or a question.
+        if !asked && since.elapsed() < slice && !driver.serve(page) {
+            return read_wpt_output(page);
+        }
+    }
 }
 
 /// Normal settle budget: how long a file may run before the runner ends it.

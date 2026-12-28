@@ -19,6 +19,7 @@ pub mod dialog;
 pub mod due_events;
 pub mod dump;
 pub mod event;
+pub mod focus;
 pub mod form;
 pub mod node;
 pub mod observer;
@@ -44,7 +45,7 @@ pub use observer::{
 };
 pub use parser::{ParseOptions, ParseSignal, Parser, parse_document, parse_fragment};
 pub use select::{CompiledSelectorList, parse_selector_list};
-pub use shadow::ShadowMode;
+pub use shadow::{ShadowInit, ShadowMode};
 pub use sink::ParsedDocument;
 pub use tree::{DomTree, FrameUpdate, StyleUpdate};
 

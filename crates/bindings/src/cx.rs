@@ -22,7 +22,7 @@ use crate::netdata::{
 use crate::state::{
     AbortSignalData, AttrData, HostData, InterfaceEntry, IntersectionObserverData, IoEntryView,
     JsRefs, MediaQueryListData, NavigatorData, RecordView, RectData, ResizeObserverData,
-    RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, WorldId, WorldState,
+    RoEntryView, ScreenData, TAG_NODE, TAG_SLAB, VisualViewportData, WorldId, WorldState,
 };
 use crate::storage::StorageHandle;
 use crate::window_open::WindowProxyData;
@@ -1096,6 +1096,7 @@ impl BindCx<'_> {
                 self.state.group.slab.borrow().get(key),
                 Some(
                     HostData::EventTarget(_)
+                        | HostData::VisualViewport(_)
                         | HostData::Xhr(_)
                         | HostData::XhrUpload(_)
                         | HostData::FileReader(_)
@@ -1304,6 +1305,16 @@ impl BindCx<'_> {
     pub(crate) fn this_screen(&self, value: &JsValue) -> Result<Rc<ScreenData>, JsThrow> {
         self.slab_data(value, "Screen", |data| match data {
             HostData::Screen(screen) => Some(Rc::clone(screen)),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn this_visual_viewport(
+        &self,
+        value: &JsValue,
+    ) -> Result<Rc<VisualViewportData>, JsThrow> {
+        self.slab_data(value, "VisualViewport", |data| match data {
+            HostData::VisualViewport(viewport) => Some(Rc::clone(viewport)),
             _ => None,
         })
     }
@@ -2099,6 +2110,22 @@ impl BindCx<'_> {
 
     pub(crate) fn new_screen(&self) -> Result<JsValue, JsThrow> {
         self.new_slab_object("Screen", HostData::Screen(Rc::clone(&self.state.screen)))
+    }
+
+    /// The window's `visualViewport`, made when script first asks for it.
+    pub(crate) fn visual_viewport(&self) -> Result<JsValue, JsThrow> {
+        if let Some(made) = self.state.visual_viewport_js.borrow().clone() {
+            return Ok(made);
+        }
+        let data = Rc::new(VisualViewportData {
+            frame: self.state.frame.frame(),
+            wrapper: RefCell::new(None),
+        });
+        let wrapper =
+            self.new_slab_object("VisualViewport", HostData::VisualViewport(Rc::clone(&data)))?;
+        *data.wrapper.borrow_mut() = Some(wrapper.clone());
+        *self.state.visual_viewport_js.borrow_mut() = Some(wrapper.clone());
+        Ok(wrapper)
     }
 
     pub(crate) fn new_performance(&self) -> Result<JsValue, JsThrow> {

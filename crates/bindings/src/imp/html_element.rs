@@ -308,7 +308,8 @@ pub(crate) fn dataset(cx: &BindCx<'_>, this: NodeId) -> Result<JsValue, JsThrow>
 
 // `click`/`focus`/`blur` are the synthetic user interactions; they live in
 // `imp::interaction` next to `document.activeElement`, which they maintain.
-pub(crate) use crate::imp::interaction::{blur, click, focus};
+pub(crate) use crate::imp::focus::{blur, focus};
+pub(crate) use crate::imp::interaction::click;
 
 // === Rendered text ===
 

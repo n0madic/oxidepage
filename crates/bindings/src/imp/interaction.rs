@@ -1,14 +1,10 @@
-//! `HTMLElement.click()` / `focus()` / `blur()` and `document.activeElement`.
+//! `HTMLElement.click()`, and what a click does.
 //!
 //! These are the synthetic half of user interaction: headless, nobody clicks or
 //! tabs, so script calling `el.click()` *is* the activation. What matters is
 //! that the observable consequences match a real one — the event fires with the
 //! right shape, and a checkbox that is clicked ends up checked (and fires
 //! `input`/`change`), unless a listener calls `preventDefault()`.
-//!
-//! Focus is a single element on the DOM tree (`document.activeElement`), and
-//! moving it fires the four-event sequence browsers fire. The `:focus` and
-//! `:focus-within` element states follow from the DOM, not from here.
 
 use oxidepage_base::NodeId;
 use oxidepage_dom::DomTree;
@@ -38,7 +34,7 @@ pub fn fire_trusted_event(
 
 /// Dispatches one trusted event at `node` and reports whether it went
 /// un-cancelled (i.e. whether the default action should still run).
-fn fire(
+pub(crate) fn fire(
     cx: &BindCx<'_>,
     node: NodeId,
     event_type: &str,
@@ -58,7 +54,7 @@ enum Activation {
     Checkable,
     /// `<a href>`, `<area href>`: navigate to the resolved href.
     Hyperlink,
-    /// `<button type=submit>`, `<input type=submit>`.
+    /// `<button type=submit>`, `<input type=submit>`, `<input type=image>`.
     Submit { form: NodeId },
     /// `<button type=reset>`, `<input type=reset>`.
     Reset { form: NodeId },
@@ -153,7 +149,7 @@ fn activation_kind(
         }
         "input" => match oxidepage_dom::input_type(el) {
             "checkbox" | "radio" => Some(Activation::Checkable),
-            "submit" => dom.form_owner(id).map(|form| Activation::Submit { form }),
+            "submit" | "image" => dom.form_owner(id).map(|form| Activation::Submit { form }),
             "reset" => dom.form_owner(id).map(|form| Activation::Reset { form }),
             "file" => Some(Activation::FileChooser),
             _ => None,
@@ -280,7 +276,7 @@ pub(crate) fn activate_around(
     dispatch: impl FnOnce(&BindCx<'_>) -> Result<bool, JsThrow>,
 ) -> Result<(), JsThrow> {
     // `click()` fires a bubbling event, so ancestors are eligible.
-    let state = begin_activation(cx, node, /* bubbles */ true);
+    let state = begin_activation(cx, node, /* bubbles */ true, None);
     let proceed = dispatch(cx)?;
     finish_activation(cx, state, proceed)
 }
@@ -292,12 +288,19 @@ pub(crate) fn activate_around(
 pub(crate) struct ActivationState {
     target: Option<(NodeId, Activation)>,
     pre: Option<oxidepage_dom::ClickActivation>,
+    /// Where in the clicked node the pointer was, if there was one.
+    at: Option<(f64, f64)>,
 }
 
 /// DOM dispatch step 5: resolve the activation target and run the legacy
 /// pre-activation behavior. Speculative — [`finish_activation`] either commits
 /// or undoes it once the dispatch reports whether a listener cancelled.
-pub(crate) fn begin_activation(cx: &BindCx<'_>, node: NodeId, bubbles: bool) -> ActivationState {
+pub(crate) fn begin_activation(
+    cx: &BindCx<'_>,
+    node: NodeId,
+    bubbles: bool,
+    at: Option<(f64, f64)>,
+) -> ActivationState {
     let target = {
         let dom = cx.state.dom.borrow();
         activation_target(&dom, node, bubbles)
@@ -308,7 +311,7 @@ pub(crate) fn begin_activation(cx: &BindCx<'_>, node: NodeId, bubbles: bool) -> 
         }
         _ => None,
     };
-    ActivationState { target, pre }
+    ActivationState { target, pre, at }
 }
 
 /// The other half of [`begin_activation`].
@@ -317,7 +320,7 @@ pub(crate) fn finish_activation(
     state: ActivationState,
     proceed: bool,
 ) -> Result<(), JsThrow> {
-    let ActivationState { target, pre } = state;
+    let ActivationState { target, pre, at } = state;
     if !proceed {
         if let Some(a) = pre {
             cx.state.dom.borrow_mut().legacy_canceled_activation(a);
@@ -325,7 +328,7 @@ pub(crate) fn finish_activation(
         return Ok(());
     }
     if let Some((node, behavior)) = target {
-        run_activation(cx, node, behavior, pre.is_some())?;
+        run_activation(cx, node, behavior, pre.is_some(), at)?;
     }
     Ok(())
 }
@@ -338,6 +341,7 @@ fn run_activation(
     node: NodeId,
     behavior: Activation,
     toggled: bool,
+    at: Option<(f64, f64)>,
 ) -> Result<(), JsThrow> {
     // The activation target was resolved *before* the dispatch (that is when
     // the spec picks it), so a listener has had a chance to disable it since.
@@ -377,6 +381,12 @@ fn run_activation(
             cx.state.hooks.open_file_chooser(node, multiple);
         }
         Activation::Submit { form } => {
+            // An image button has nothing in it, so this is where in the image.
+            let (x, y) = at.unwrap_or_default();
+            cx.state
+                .dom
+                .borrow_mut()
+                .set_selected_coordinate(node, (x as i32, y as i32));
             crate::imp::form_submit::submit(cx, form, Some(node), /* fire_event */ true)?;
         }
         Activation::Reset { form } => {
@@ -521,168 +531,6 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
         cx.warn("link activation: target=`_blank` could not open a page; navigating in place");
         frame.request_navigation(navigate);
     }
-}
-
-/// `HTMLElement.focus()`. Fires `blur`/`focusout` at the old element and
-/// `focus`/`focusin` at the new one; the non-composed pair does not bubble, the
-/// `focus{in,out}` pair does. jQuery delegates focus handling through
-/// `focusin`, so both halves matter.
-pub(crate) fn focus(cx: &BindCx<'_>, this: NodeId) -> Result<(), JsThrow> {
-    {
-        // Neither a disabled control can take focus, nor what a modal dialog
-        // blocks.
-        let dom = cx.state.dom.borrow();
-        if dom.is_actually_disabled(this) || dom.is_inert(this) {
-            return Ok(());
-        }
-    }
-    move_focus(cx, Some(this))
-}
-
-/// `HTMLElement.blur()`: only the currently focused element can be blurred.
-pub(crate) fn blur(cx: &BindCx<'_>, this: NodeId) -> Result<(), JsThrow> {
-    if cx.state.dom.borrow().focused() != Some(this) {
-        return Ok(());
-    }
-    move_focus(cx, None)
-}
-
-fn move_focus(cx: &BindCx<'_>, to: Option<NodeId>) -> Result<(), JsThrow> {
-    // The DOM performs the move and reports which elements changed, updating
-    // `:focus`/`:focus-within` on both ancestor chains. The borrow is released
-    // before any event fires — listeners will re-enter the DOM.
-    let (blurred, focused) = cx.state.dom.borrow_mut().set_focused(to);
-
-    // A text control fires `change` on **blur**, and only when the value
-    // actually differs from the one it had when focus arrived — which is why
-    // the snapshot is taken below rather than derived. Getting this wrong is
-    // invisible to a unit test that only checks the final value, and breaks
-    // every form that validates on `change`.
-    //
-    // It fires before `blur`, as the spec's "user agent must... fire change,
-    // then unfocus" orders it.
-    if let Some(old) = blurred {
-        let owed = {
-            let dom = cx.state.dom.borrow();
-            dom.is_text_entry(old)
-                .then(|| dom.value_at_focus(old))
-                .flatten()
-                .is_some_and(|before| before != dom.form_value(old))
-        };
-        cx.state.dom.borrow_mut().set_value_at_focus(old, None);
-        if owed {
-            fire(cx, old, "change", true, false)?;
-        }
-    }
-    if let Some(new) = focused {
-        let value = {
-            let dom = cx.state.dom.borrow();
-            dom.is_text_entry(new).then(|| dom.form_value(new))
-        };
-        if let Some(value) = value {
-            cx.state
-                .dom
-                .borrow_mut()
-                .set_value_at_focus(new, Some(value));
-            // Focus places a collapsed caret at the end of the value, which is
-            // where typing continues from — but only when nothing asked for a
-            // selection by name. A driver may select *before* it focuses
-            // (Playwright's `fill` runs `select()` then `focus()`), and
-            // collapsing there would append its replacement text instead of
-            // replacing the value.
-            if !cx.state.dom.borrow().selection_explicit(new) {
-                let end = cx.state.dom.borrow().form_value(new).encode_utf16().count();
-                cx.state.dom.borrow_mut().collapse_selection_to(new, end);
-            }
-        }
-    }
-
-    // Each half names the other as `relatedTarget`: on `blur` that is the
-    // element gaining focus, on `focus` the one that lost it. A focus manager
-    // reads it to decide whether focus left its subtree at all.
-    if let Some(old) = blurred {
-        fire_focus(cx, old, "blur", false, focused)?;
-        fire_focus(cx, old, "focusout", true, focused)?;
-    }
-    if let Some(new) = focused {
-        fire_focus(cx, new, "focus", false, blurred)?;
-        fire_focus(cx, new, "focusin", true, blurred)?;
-    }
-    crate::microtask_checkpoint(cx);
-    Ok(())
-}
-
-/// Fires one half of a focus transfer as a real `FocusEvent`.
-fn fire_focus(
-    cx: &BindCx<'_>,
-    target: NodeId,
-    event_type: &str,
-    bubbles: bool,
-    related: Option<NodeId>,
-) -> Result<(), JsThrow> {
-    let mut data = crate::events::EventData::new(
-        event_type.to_owned(),
-        bubbles,
-        /* cancelable */ false,
-        /* composed */ true,
-    );
-    data.is_trusted = true;
-    data.time_stamp = cx.now_ms();
-    // The payload pins the related node for as long as the event lives, and
-    // stores no wrapper — see `MouseFields::related`.
-    let related = related.map(|id| crate::events::PinnedNode::new(&cx.state.dom, id));
-    let mut payload = crate::events::UiPayload::new(crate::events::UiKind::Focus { related });
-    payload.view = Some(cx.frame_for(target).frame());
-    data.ui = Some(Box::new(payload));
-    let data = cx.new_event_data("FocusEvent", data);
-    crate::events::dispatch_event(cx, crate::events::EventTargetKey::Node(target), &data)?;
-    Ok(())
-}
-
-/// Moves focus in response to synthesized input (a click, or Tab). Unlike
-/// `focus()` this accepts `None`, which blurs whatever holds focus — clicking
-/// on nothing focusable takes focus away from the current element.
-pub(crate) fn set_focus_from_input(cx: &BindCx<'_>, to: Option<NodeId>) -> Result<(), JsThrow> {
-    move_focus(cx, to)
-}
-
-/// `document.activeElement`: the focused element, or `<body>` when nothing has
-/// focus — the fallback every browser reports, and what jQuery's
-/// `safeActiveElement()` expects.
-/// Focus is one page-wide slot, but the answer is **per document** (ADR-0035
-/// D8): a document whose descendant frame holds the focus reports the
-/// `<iframe>` element embedding it, which is what a browser does and what lets
-/// a page tell "focus is somewhere inside that frame" from "focus is nowhere".
-pub(crate) fn active_element(cx: &BindCx<'_>, this: NodeId) -> Result<Option<NodeId>, JsThrow> {
-    // Only a *rendered* document has a focus ring; an inert `DOMParser` /
-    // `createHTMLDocument` document reports null (ADR-0017).
-    let focused = {
-        let dom = cx.state.dom.borrow();
-        if !dom.is_rendered_root(this) {
-            return Ok(None);
-        }
-        dom.focused().and_then(|focused| {
-            // Walk out of the focused node's document until one of them is
-            // `this`; the element to report is whatever we were standing on.
-            //
-            // Bounded, like every other frame-crossing walk here: a cycle is
-            // impossible by construction — `content_document_owners` is an index
-            // the page maintains — but this runs on the page thread with the
-            // `dom` borrow held, so an unbounded loop over a corrupted index
-            // would hang the process rather than answer wrongly.
-            let mut node = focused;
-            for _ in 0..=crate::state::MAX_FRAME_DESCENT {
-                match dom.containing_document(node) {
-                    Some(doc) if doc == this => return Some(node),
-                    Some(doc) => node = dom.owner_of_content_document(doc)?,
-                    None => return None,
-                }
-            }
-            None
-        })
-    };
-    // The borrow must be released: `html_child_of_root` takes its own.
-    Ok(focused.or_else(|| super::document::html_child_of_root(cx, this, &["body", "frameset"])))
 }
 
 /// Percent-decodes a `javascript:` URL payload. `reflect_url` returns the

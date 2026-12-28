@@ -25,6 +25,11 @@ touches no network. Everything not driver-specific is shared in
 `xtask/src/nodeharness.rs`, so a fix to the harness contract cannot apply to
 one runner and not the other.
 
+WPT tests that click and type do so through `test_driver`. The test server serves
+`xtask/src/testdriver-vendor.js` as `/resources/testdriver-vendor.js`, and
+`xtask/src/testdriver.rs` carries out what it asks for with the input calls of `Page`
+(ADR-0065).
+
 `--filter` narrows the *comparison*, not the run: the whole suite executes and
 only the matching checks are held against expectations. That is why a filtered
 run still reports the full pass count, and why `--update` refuses `--filter`.

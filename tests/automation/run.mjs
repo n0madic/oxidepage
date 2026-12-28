@@ -14,6 +14,7 @@ import puppeteer from 'puppeteer-core';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {
@@ -24,6 +25,20 @@ const base = args.get('base');
 if (!endpoint || !base) {
   console.error('usage: run.mjs --endpoint <ws://…> --base <http://…>');
   process.exit(2);
+}
+
+// The colour of the pixel in the corner of a PNG of 8 bits a channel, which no filter
+// has anything to add to.
+function firstPixel(png) {
+  const data = [];
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') {
+      data.push(png.subarray(at + 8, at + 8 + length));
+    }
+    at += length + 12;
+  }
+  return [...zlib.inflateSync(Buffer.concat(data)).subarray(1, 4)].join();
 }
 
 // A per-run download directory. `Browser.setDownloadBehavior` resolves and
@@ -842,6 +857,20 @@ try {
     assertEqual(await seen(), 'false,false', 'closed');
     await within(10_000, 'summary', page.click('summary'));
     assertEqual(await seen(), 'true,false', 'after a click on the summary');
+  });
+
+  // Puppeteer asks `visualViewport` where the page is, and clips at that.
+  await check('elementHandle.screenshot', async () => {
+    await page.goto(`${base}/controls.html`);
+    for (const [id, size, colour] of [
+      ['swatch', '40x30', '10,20,30'],
+      ['pinned', '20x10', '40,50,60'],
+    ]) {
+      const element = await page.$(`#${id}`);
+      const shot = Buffer.from(await within(10_000, id, element.screenshot()));
+      assertEqual(`${shot.readUInt32BE(16)}x${shot.readUInt32BE(20)}`, size, `the size of ${id}`);
+      assertEqual(firstPixel(shot), colour, `the colour of ${id}`);
+    }
   });
 
   await check('a modal dialog is worked in and blocks the page', async () => {

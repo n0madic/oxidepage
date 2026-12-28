@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-28
 - Amends: ADR-0019, ADR-0022, ADR-0026, ADR-0063
+- Amended by: ADR-0065 (the focus in shadow trees, scrolling to it, `autofocus`)
 
 ## Context
 
@@ -105,9 +106,6 @@ Not done:
   by the user, which we do not tell apart.
 - Animations and transitions of a `::backdrop`: it gets the final style. The used values
   of its size are not in `getComputedStyle`.
-- The focus in a shadow tree when a dialog opens: such a tree is passed over, as
-  `delegatesFocus` is not implemented.
-- `focus()` does not scroll, so a dialog that `show()` opens below the fold stays there.
 - A click on the backdrop has the dialog as its target, as it should. `:hover` matches the
   dialog there as well, in Chrome nothing.
 - In a PDF fixed boxes and dialogs are on the first page only. A browser repeats them on

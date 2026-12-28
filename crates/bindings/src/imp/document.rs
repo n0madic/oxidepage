@@ -327,7 +327,7 @@ pub(crate) fn document_element(cx: &BindCx<'_>, this: NodeId) -> Result<Option<N
     Ok(cx.state.dom.borrow().document_element_of(this))
 }
 
-pub(crate) use crate::imp::interaction::active_element;
+pub(crate) use crate::imp::focus::active_element;
 
 pub(crate) fn get_elements_by_tag_name(
     cx: &BindCx<'_>,

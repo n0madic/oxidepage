@@ -153,10 +153,17 @@ pub(crate) fn attach_shadow(
             ));
         }
     };
+    let delegates_focus = crate::imp::ui_event::member_bool(cx, &init, "delegatesFocus");
     cx.state
         .dom
         .borrow_mut()
-        .attach_shadow(this, mode)
+        .attach_shadow(
+            this,
+            oxidepage_dom::ShadowInit {
+                mode,
+                delegates_focus,
+            },
+        )
         .map_err(|e| cx.dom_exception(e))
 }
 
@@ -918,13 +925,18 @@ pub(crate) fn set_part(cx: &BindCx<'_>, this: NodeId, value: JsValue) -> Result<
 /// borrowed.
 pub(crate) fn scroll_into_view(cx: &BindCx<'_>, this: NodeId, arg: JsValue) -> Result<(), JsThrow> {
     let (block, inline) = scroll_alignment(cx, &arg);
-    let scrolled = flush_layout_mut(cx, this, |dom, layout| {
-        oxidepage_layout::scroll_into_view(layout, dom, this, None, block, inline)
+    reveal(cx, this, block, inline);
+    Ok(())
+}
+
+/// Scrolls so that `element` can be seen, and queues the `scroll` events.
+pub(crate) fn reveal(cx: &BindCx<'_>, element: NodeId, block: Align, inline: Align) {
+    let scrolled = flush_layout_mut(cx, element, |dom, layout| {
+        oxidepage_layout::scroll_into_view(layout, dom, element, None, block, inline)
     });
     for target in scrolled {
-        note_scroll(cx, this, target, true);
+        note_scroll(cx, element, target, true);
     }
-    Ok(())
 }
 
 /// Reads the argument: `true`/absent means `start`, `false` means `end`, and an

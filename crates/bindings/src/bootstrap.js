@@ -939,7 +939,7 @@
         const REPLACEABLE = ["origin", "performance", "screen", "parent", "length",
             "innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio",
             "screenX", "screenY", "screenLeft", "screenTop",
-            "scrollX", "scrollY", "pageXOffset", "pageYOffset"];
+            "scrollX", "scrollY", "pageXOffset", "pageYOffset", "visualViewport"];
         const replaceable = (name) => {
             const member = getOwnPropDesc(globalThis, name);
             if (member === undefined) return;

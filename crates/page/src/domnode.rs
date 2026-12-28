@@ -453,8 +453,8 @@ impl Page {
                 description.system_id = Some(system_id.to_string());
             }
             NodeData::DocumentFragment {
-                shadow: Some(mode), ..
-            } => description.shadow_root_mode = Some(shadow_mode_str(*mode)),
+                shadow: Some(init), ..
+            } => description.shadow_root_mode = Some(shadow_mode_str(init.mode)),
             _ => {}
         }
         drop(dom);

@@ -41,7 +41,7 @@ use crate::custom_element::{
 use crate::event::ListenerRegistry;
 use crate::node::{DocumentData, ElementData, Node, NodeData, NodeFlags, NodeKind, is_text_kind};
 use crate::observer::{MutationObserverRegistry, RecordContents, RecordKind};
-use crate::shadow::{ShadowMode, is_valid_shadow_host_name};
+use crate::shadow::{ShadowInit, ShadowMode, is_valid_shadow_host_name};
 use crate::stylo::opaque_node;
 use crate::stylo_data::StyloData;
 
@@ -322,6 +322,7 @@ pub struct DomTree {
     /// What elements were opened and closed that script has yet to be told of.
     pub(crate) due_events: crate::due_events::DueEvents,
     pub(crate) top_layers: crate::top_layer::TopLayers,
+    pub(crate) autofocus: crate::focus::Autofocus,
     /// Connectedness changes for *pinned* (JS-wrapped) nodes: `(id, connected)`.
     /// Drained by the bindings layer, which strongly retains a connected node's
     /// wrapper (so author-set expando properties survive GC — jQuery/Angular
@@ -432,6 +433,7 @@ impl DomTree {
             custom_reactions: Vec::new(),
             due_events: crate::due_events::DueEvents::default(),
             top_layers: crate::top_layer::TopLayers::default(),
+            autofocus: crate::focus::Autofocus::default(),
             pinned_connectivity: Vec::new(),
             watched_documents: HashSet::new(),
             readopted: Vec::new(),
@@ -1812,7 +1814,7 @@ impl DomTree {
     pub fn attach_shadow(
         &mut self,
         host: NodeId,
-        mode: ShadowMode,
+        init: impl Into<ShadowInit>,
     ) -> Result<NodeId, DomException> {
         {
             let Some(el) = self.node(host).as_element() else {
@@ -1836,7 +1838,7 @@ impl DomTree {
         }
         let fragment = self.arena.alloc(Node::new(NodeData::DocumentFragment {
             host: Some(host),
-            shadow: Some(mode),
+            shadow: Some(init.into()),
         }));
         if let Some(el) = self.arena.node_mut(host).as_element_mut() {
             el.shadow_root = Some(fragment);
@@ -2144,10 +2146,14 @@ impl DomTree {
     /// The mode of `fragment`, if it is a shadow root.
     #[must_use]
     pub fn shadow_mode(&self, fragment: NodeId) -> Option<ShadowMode> {
+        Some(self.shadow_init(fragment)?.mode)
+    }
+
+    /// What `attachShadow` was told about `fragment`, if it is a shadow root.
+    #[must_use]
+    pub fn shadow_init(&self, fragment: NodeId) -> Option<ShadowInit> {
         match self.get(fragment)?.data() {
-            NodeData::DocumentFragment {
-                shadow: Some(mode), ..
-            } => Some(*mode),
+            NodeData::DocumentFragment { shadow, .. } => *shadow,
             _ => None,
         }
     }
@@ -3711,6 +3717,9 @@ impl DomTree {
                 self.forget_style(id);
                 self.forget_in_top_layer(id);
             }
+            if connected && !was_connected {
+                self.note_autofocus(id);
+            }
             // Entering or leaving the document is exactly when an element
             // enters or leaves the `id` index.
             let el_id = self.node(id).as_element().and_then(|el| el.id()).cloned();
@@ -4016,7 +4025,15 @@ impl DomTree {
         // crosses shadow hosts, where `node_document` answers with the shadow
         // root. Both spellings of the old form dropped the update outright, so
         // the `<img>` never reached the loader and never fired `load`.
-        if (*attr_local == local_name!("src") || &**attr_local == "loading")
+        //
+        // An `<input>` is an image from when its `type` says so.
+        if (*attr_local == local_name!("src")
+            || &**attr_local == "loading"
+            || (*attr_local == local_name!("type")
+                && self
+                    .node(element)
+                    .as_element()
+                    .is_some_and(ElementData::is_image_button)))
             && self.node(element).is_image_element()
             && self.in_rendered_document(element)
             && !self.in_template_contents(element)

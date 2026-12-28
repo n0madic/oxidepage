@@ -151,7 +151,7 @@ behaviour; the reference geometry in the reftests was taken from Chrome.
   predicate), but `translate` / `rotate` / `scale` as *individual* properties
   are not read (only the `transform` list).
 - A hoisted out-of-flow box is clipped by its DOM ancestors' `overflow`, not by
-  its containing block's (CSS clips by the latter).
+  its containing block's (CSS clips by the latter). **Lifted by ADR-0065 D4.**
 - SVG is rendered standalone. `currentColor` resolves (the computed `color` is
   embedded in the stored source), but nothing else inherits into it: font
   properties do not reach SVG text, and the CSS `fill` property (e.g. Bootstrap's

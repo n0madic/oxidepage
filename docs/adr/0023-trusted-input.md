@@ -228,7 +228,7 @@ scope". That reason is gone, so the skips are gone: 38 files now run, and
 recorded, because they can only ever hang rather than fail:
 `scrollIntoView-container.html` (asserts propagation to outer frames) and
 `mouseEvent-offsetXY-svg.html` (drives the pointer through WPT's `test_driver`
-protocol, which the runner does not implement).
+protocol, which the runner did not implement before ADR-0065).
 
 Everything else is left running and its failures are **tracked**, not
 suppressed — a FAIL belongs in the expectations file, which is the repo's

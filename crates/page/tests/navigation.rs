@@ -10,6 +10,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use oxidepage_bindings::{Modifiers, MouseEventKind, MouseInput};
 use oxidepage_page::{
     NavigationEventKind, Page, PageOptions, ResourcePolicy, WaitUntil, load_html_page,
 };
@@ -191,6 +192,13 @@ fn route(path: &str) -> Vec<u8> {
              <button id='btn' type='submit' name='go' value='yes'>go</button>\
              <button id='alt' type='submit' name='go' value='alt' \
                      formaction='/elsewhere' formmethod='post'>alt</button>\
+             </form>",
+        ),
+        "/form-image.html" => html(
+            "<!doctype html><body style='margin:0'><form action='/submitted'>\
+             <input type='image' id='i' name='at' value='v' width='40' height='30' \
+                    style='display:block'>\
+             <input type='image' id='bare' width='40' height='30' style='display:block'>\
              </form>",
         ),
         // The classic cancel idiom: an inline handler returning `false`.
@@ -607,6 +615,42 @@ fn submitter_formaction_and_formmethod_win_over_the_form() {
     assert_eq!(seen[0].method, "POST");
     assert_eq!(seen[0].path, "/elsewhere");
     assert_eq!(seen[0].body, "a=1&b=two+words&c=on&go=alt");
+}
+
+#[test]
+fn an_image_button_sends_where_it_was_clicked() {
+    let server = spawn_server();
+    let page = loopback_page();
+    for (y, method, sent) in [
+        (7.0, "get", "at.x=12&at.y=7"),
+        (37.0, "get", "x=12&y=7"),
+        (7.0, "post", "at.x=12&at.y=7"),
+    ] {
+        page.navigate(&server.url("/form-image.html"), WaitUntil::Load)
+            .unwrap();
+        eval_and_settle(&page, &format!("document.forms[0].method = '{method}'"));
+        let at = server.mark();
+        for (kind, buttons) in [
+            (MouseEventKind::Move, 0),
+            (MouseEventKind::Down, 1),
+            (MouseEventKind::Up, 0),
+        ] {
+            page.dispatch_mouse(MouseInput {
+                kind,
+                x: 12.0,
+                y,
+                button: 0,
+                buttons,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            });
+        }
+        page.settle(Duration::from_secs(5));
+        let seen = server.since(at);
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        let query = seen[0].path.strip_prefix("/submitted?");
+        assert_eq!(query.unwrap_or(&seen[0].body), sent, "{method}");
+    }
 }
 
 #[test]

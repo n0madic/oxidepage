@@ -269,4 +269,4 @@ the guard on the carve-out in the limits table.
 | **No `@media print`, no relayout at paper width** | Wide content is fit-to-width scaled instead. A real print stylesheet needs a second style resolution against a print medium, which is a stage of its own. |
 | **No CSS fragmentation properties** (`break-*`, `orphans`/`widows`), no header/footer templates, no tagged PDF, no WebP screenshots | The roadmap's own non-goals for this stage. Forced breaks are a small extension of the break list (a flagged opportunity the fill must take). |
 | **Page count is capped** at `MAX_PDF_PAGES` (1000) | In the spirit of the engine's other budgets: a pathological document must not produce an unbounded file. The final page runs to the end of the document rather than truncating content. |
-| **A hoisted out-of-flow box is still clipped by its DOM ancestors' overflow** | ADR-0013's third limit, untouched. |
+| **A hoisted out-of-flow box is still clipped by its DOM ancestors' overflow** | ADR-0013's third limit, untouched here. Lifted by ADR-0065 D4. |

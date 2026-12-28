@@ -13,8 +13,7 @@
 //! mean claiming an encoding the bytes are not in.
 //!
 //! Deliberately not implemented (each would be a fake, not a simplification):
-//! `<input type=image>` (not a listed control, so it has no coordinates to
-//! submit), the `formdata` event, constraint validation (`novalidate` is
+//! the `formdata` event, constraint validation (`novalidate` is
 //! reflected but nothing validates), and `javascript:` action URLs. Each of those warns rather than silently doing the wrong thing.
 
 use oxidepage_base::{DomExceptionKind, NodeId};
@@ -114,7 +113,19 @@ fn submit_inner(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> Res
         let Some(dialog) = dialog else {
             return Ok(());
         };
-        let result = submitter.and_then(|s| attr(&cx.state.dom.borrow(), s, "value"));
+        let result = {
+            let dom = cx.state.dom.borrow();
+            match submitter {
+                Some(s) if dom.is_image_button(s) => {
+                    let (x, y) = dom.selected_coordinate(s);
+                    Some(format!("{x},{y}"))
+                }
+                Some(s) => attr(&dom, s, "value"),
+                // As in browsers, which a test of the standard asks for: a button
+                // without a value leaves the result alone, no button does not.
+                None => Some(String::new()),
+            }
+        };
         return crate::imp::html_dialog_element::close(cx, dialog, result);
     }
     // The form's own browsing context, whichever window submits it.
@@ -385,7 +396,7 @@ pub(crate) fn request_submit(
 pub(crate) fn submit_implicitly(cx: &BindCx<'_>, form: NodeId) -> Result<(), JsThrow> {
     let default_button = {
         let dom = cx.state.dom.borrow();
-        let mut controls = dom.form_controls(form).into_iter();
+        let mut controls = dom.submittable_controls(form).into_iter();
         controls.find(|&control| is_submit_button(&dom, control))
     };
     match default_button {
@@ -395,7 +406,7 @@ pub(crate) fn submit_implicitly(cx: &BindCx<'_>, form: NodeId) -> Result<(), JsT
 }
 
 /// Whether `node` is a submit button — `<button>` with a missing/`submit`
-/// `type`, or `<input type=submit>`.
+/// `type`, `<input type=submit>` or `<input type=image>`.
 fn is_submit_button(dom: &DomTree, node: NodeId) -> bool {
     let Some(el) = dom.get(node).and_then(|n| n.as_element()) else {
         return false;
@@ -411,7 +422,7 @@ fn is_submit_button(dom: &DomTree, node: NodeId) -> bool {
                 .unwrap_or_default();
             !matches!(raw.as_str(), "reset" | "button")
         }
-        "input" => oxidepage_dom::input_type(el) == "submit",
+        "input" => matches!(oxidepage_dom::input_type(el), "submit" | "image"),
         _ => false,
     }
 }

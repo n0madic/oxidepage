@@ -365,14 +365,23 @@ impl Builder<'_> {
     }
 
     /// Whether `element` is below `root` in the flat tree and every element between
-    /// them has its contents rendered. One that is `display: none` leaves nothing in
-    /// it with a style.
+    /// them has its contents rendered, which a column of a table does not. One that
+    /// is `display: none` leaves nothing in it with a style.
     fn is_rendered_below(&self, element: NodeId, root: NodeId) -> bool {
         let mut above = std::iter::successors(self.dom.flat_tree_parent(element), |&id| {
             self.dom.flat_tree_parent(id)
         });
+        let hides_contents = |id| {
+            self.replaced_content_for(id).is_some()
+                || self.primary_style(id).is_some_and(|style| {
+                    matches!(
+                        style.get_display().inside(),
+                        DisplayInside::TableColumn | DisplayInside::TableColumnGroup
+                    )
+                })
+        };
         !self.dom.is_hidden_by_details(element)
-            && above.find(|&id| id == root || self.replaced_content_for(id).is_some()) == Some(root)
+            && above.find(|&id| id == root || hides_contents(id)) == Some(root)
     }
 
     /// The captured replaced-content data for `node`, if it is a replaced
@@ -385,7 +394,12 @@ impl Builder<'_> {
         let parse_f32 = |name: html5ever::LocalName| -> Option<f32> {
             self.attr(node, name).and_then(|v| v.parse::<f32>().ok())
         };
-        match &*el.name.local {
+        let image_or_name = if el.is_image_button() {
+            "img"
+        } else {
+            &*el.name.local
+        };
+        match image_or_name {
             // The attributes give the size of the bitmap, which is what the
             // element has of its own; they are no hints for its box.
             "canvas" => {

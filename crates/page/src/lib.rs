@@ -67,6 +67,7 @@ use style::selector_parser::PseudoElement;
 use style::stylesheets::Origin;
 
 mod animations;
+mod autofocus;
 mod command;
 mod domnode;
 mod frame;
@@ -5028,10 +5029,7 @@ impl Page {
     /// (20 s) — losing the one property that constant exists for, which is
     /// giving up *before* the driver's own command timeout (ADR-0032 D7).
     fn next_wakeup(&self) -> Option<Instant> {
-        let render_at = self
-            .hooks
-            .has_pending_raf()
-            .then(|| self.next_render_at.get());
+        let render_at = self.has_to_render().then(|| self.next_render_at.get());
         [
             self.hooks.timers.next_deadline(),
             render_at,
@@ -5050,6 +5048,11 @@ impl Page {
         .into_iter()
         .flatten()
         .min()
+    }
+
+    /// Whether script can hear of the next rendering.
+    fn has_to_render(&self) -> bool {
+        self.hooks.has_pending_raf() || self.awaits_autofocus()
     }
 
     /// Whether a waiting loop must give up rather than park again.
@@ -5164,7 +5167,7 @@ impl Page {
     #[must_use]
     pub fn is_idle(&self) -> bool {
         !self.hooks.timers.has_live()
-            && !self.hooks.has_pending_raf()
+            && !self.has_to_render()
             && !self.has_ending_animations()
             && !self.shared.dom.borrow().has_due_events()
             && self.in_flight.get() == 0
@@ -5526,7 +5529,7 @@ impl Page {
             }
             // A rendering opportunity: fire animation-frame callbacks and
             // update the rendering when the 16 ms cadence is due (D8).
-            if self.hooks.has_pending_raf() && Instant::now() >= self.next_render_at.get() {
+            if self.has_to_render() && Instant::now() >= self.next_render_at.get() {
                 self.update_the_rendering();
                 self.next_render_at
                     .set(Instant::now() + Duration::from_millis(16));

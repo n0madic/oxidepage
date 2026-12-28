@@ -895,6 +895,9 @@ pub(crate) fn target_to_js(cx: &BindCx<'_>, key: EventTargetKey) -> Result<JsVal
                     Some(crate::state::HostData::EventTarget(data)) => {
                         data.wrapper.borrow().clone()
                     }
+                    Some(crate::state::HostData::VisualViewport(viewport)) => {
+                        viewport.wrapper.borrow().clone()
+                    }
                     Some(crate::state::HostData::Xhr(xhr)) => xhr.borrow().wrapper.clone(),
                     // The upload object's wrapper lives on the XHR that owns it
                     // (it is that XHR's `[SameObject]` member).
@@ -1184,8 +1187,13 @@ fn dispatch_inner(
     // `dispatchEvent(new Event("click"))` inert.
     let activation = match target {
         EventTargetKey::Node(node) if is_activating_click(&event.borrow()) => {
-            let bubbles = event.borrow().bubbles;
-            Some(crate::imp::interaction::begin_activation(cx, node, bubbles))
+            let (bubbles, at) = {
+                let event = event.borrow();
+                (event.bubbles, offset_in_target(&event))
+            };
+            Some(crate::imp::interaction::begin_activation(
+                cx, node, bubbles, at,
+            ))
         }
         _ => None,
     };
@@ -1307,6 +1315,14 @@ fn set_ui_related_target(event: &mut EventData, related: Option<PinnedNode>) {
 /// `click`, carrying a mouse payload.
 fn is_activating_click(ev: &EventData) -> bool {
     ev.event_type == "click" && matches!(ev.ui.as_deref().map(|p| &p.kind), Some(UiKind::Mouse(_)))
+}
+
+/// Where in its target the pointer was, for an event of the user's.
+fn offset_in_target(ev: &EventData) -> Option<(f64, f64)> {
+    match &ev.ui.as_deref()?.kind {
+        UiKind::Mouse(mouse) => mouse.offset,
+        _ => None,
+    }
 }
 
 /// RAII guard for the spec "in passive listener flag" (§2.8). Sets

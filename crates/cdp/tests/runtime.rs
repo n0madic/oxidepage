@@ -92,6 +92,29 @@ fn call_function_on_passes_handles_and_literals_as_arguments() {
     assert_eq!(result["result"]["value"], "from-handle!");
 }
 
+/// `null` is a value to give, and an argument without one is `undefined`.
+#[test]
+fn a_null_argument_is_not_one_left_out() {
+    let harness = Harness::start();
+    let (mut client, session, _) = harness.attached();
+    let holder = client.call_on(
+        &session,
+        "Runtime.evaluate",
+        json!({ "expression": "({})" }),
+    );
+    let result = client.call_on(
+        &session,
+        "Runtime.callFunctionOn",
+        json!({
+            "functionDeclaration": "(...all) => all.map(String).join()",
+            "objectId": holder["result"]["objectId"],
+            "arguments": [{ "value": null }, {}, { "value": 0 }],
+            "returnByValue": true,
+        }),
+    );
+    assert_eq!(result["result"]["value"], "null,undefined,0");
+}
+
 #[test]
 fn get_properties_enumerates_a_handle() {
     let harness = Harness::start();

@@ -27,6 +27,7 @@ use crate::events::{
     EventData, EventTargetKey, InputFields, KeyboardFields, Modifiers, MouseFields, UiKind,
     UiPayload, WheelFields,
 };
+use crate::imp::focus::{give_focus, move_focus, with_shown};
 use crate::imp::keys;
 
 /// Which mouse event a [`dispatch_mouse`] call stands for.
@@ -299,12 +300,14 @@ fn transfer_hover(
     Ok(())
 }
 
-/// The nearest inclusive ancestor of `node` that can take focus, if any.
-/// Clicking a `<span>` inside a `<button>` focuses the button.
+/// What a click on `node` gives the focus to: the innermost element around it, as
+/// shown, that can have it. Clicking a `<span>` inside a `<button>` focuses the
+/// button.
 fn focusable_from(cx: &BindCx<'_>, node: NodeId) -> Option<NodeId> {
-    let dom = cx.state.dom.borrow();
-    dom.inclusive_ancestors(node)
-        .find(|&id| dom.is_focusable(id))
+    with_shown(cx, node, |dom, is_shown| {
+        std::iter::successors(Some(node), |&id| dom.flat_tree_parent(id))
+            .find_map(|id| dom.focus_target(id, is_shown))
+    })
 }
 
 /// Runs one synthesized mouse event, with all the state changes and secondary
@@ -361,7 +364,7 @@ pub fn dispatch_mouse(cx: &BindCx<'_>, input: MouseInput) -> Result<(), JsThrow>
             // dropdown/combobox library relies on it.
             if proceed {
                 let to = focusable_from(cx, target);
-                crate::imp::interaction::set_focus_from_input(cx, to)?;
+                move_focus(cx, to)?;
                 // After the focus transfer, never before: focus places a
                 // collapsed caret at the end of the value, which would undo the
                 // selection a multi-click just made.
@@ -659,7 +662,7 @@ fn run_key_default_action(
                 return crate::imp::html_dialog_element::request_close(cx, dialog);
             }
             if cx.state.dom.borrow().focused() == Some(target) {
-                crate::imp::interaction::set_focus_from_input(cx, None)?;
+                move_focus(cx, None)?;
             }
             Ok(())
         }
@@ -771,26 +774,31 @@ pub fn insert_text(cx: &BindCx<'_>, text: &str) -> Result<(), JsThrow> {
     edit_text(cx, target, Some(text.to_owned()), false)
 }
 
-/// Moves focus to the next (or previous) element in the sequential focus order.
+/// Moves focus to the next (or previous) element in the sequential focus order
+/// that can have it.
 fn move_sequential_focus(cx: &BindCx<'_>, backward: bool) -> Result<(), JsThrow> {
-    let order = {
-        let dom = cx.state.dom.borrow();
-        dom.sequential_focus_order()
-    };
-    if order.is_empty() {
-        return Ok(());
-    }
-    let current = cx.state.dom.borrow().focused();
-    let index = current.and_then(|id| order.iter().position(|&x| x == id));
-    let next = match (index, backward) {
+    let document = cx.state.dom.borrow().document();
+    let next = with_shown(cx, document, |dom, is_shown| {
+        let mut order = dom.sequential_focus_order();
+        if backward {
+            order.reverse();
+        }
+        // The order is that of the document, where a shadow tree is its host.
+        let current = dom
+            .focused()
+            .and_then(|focused| dom.as_seen_from(focused, document))
+            .and_then(|focused| order.iter().position(|&id| id == focused));
         // Wrapping is what a single browsing context does: there is no chrome
         // to hand focus back to.
-        (Some(i), false) => order[(i + 1) % order.len()],
-        (Some(i), true) => order[(i + order.len() - 1) % order.len()],
-        (None, false) => order[0],
-        (None, true) => order[order.len() - 1],
-    };
-    crate::imp::interaction::set_focus_from_input(cx, Some(next))
+        let start = current.map_or(0, |index| index + 1);
+        let (before, after) = order.split_at(start.min(order.len()));
+        let mut others = after.iter().chain(before);
+        others.find_map(|&id| dom.focus_target(id, is_shown))
+    });
+    match next {
+        Some(next) => give_focus(cx, next, /* scrolls */ true),
+        None => Ok(()),
+    }
 }
 
 // === Wheel ===

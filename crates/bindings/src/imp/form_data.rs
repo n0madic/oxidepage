@@ -70,7 +70,7 @@ pub(crate) fn construct_the_entry_list(
 ) -> Vec<(String, FormDataValue)> {
     let dom = cx.state.dom.borrow();
     let mut entries = Vec::new();
-    for control in dom.form_controls(form) {
+    for control in dom.submittable_controls(form) {
         let Some(el) = dom.node(control).as_element() else {
             continue;
         };
@@ -79,7 +79,26 @@ pub(crate) fn construct_the_entry_list(
             .attr(&oxidepage_dom::node::attr_name("name".into()))
             .map(ToString::to_string)
             .unwrap_or_default();
-        if name.is_empty() || dom.is_actually_disabled(control) {
+        if dom.is_actually_disabled(control) {
+            continue;
+        }
+        // Where the image was clicked, and that needs no name.
+        if dom.is_image_button(control) {
+            if submitter == Some(control) {
+                let prefix = if name.is_empty() {
+                    name
+                } else {
+                    format!("{name}.")
+                };
+                let (x, y) = dom.selected_coordinate(control);
+                for (axis, value) in [("x", x), ("y", y)] {
+                    let value = FormDataValue::Text(value.to_string());
+                    entries.push((format!("{prefix}{axis}"), value));
+                }
+            }
+            continue;
+        }
+        if name.is_empty() {
             continue;
         }
         match local.as_str() {
@@ -144,7 +163,7 @@ pub(crate) fn construct_the_entry_list(
                             }
                         }
                     }
-                    "submit" | "reset" | "button" | "image" => {}
+                    "submit" | "reset" | "button" => {}
                     _ => entries.push((name, FormDataValue::Text(dom.form_value(control)))),
                 }
             }
