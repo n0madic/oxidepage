@@ -14,6 +14,7 @@ use serde_json::json;
 use crate::error::{CommandResult, ProtocolError};
 use crate::message::Request;
 use crate::session::Connection;
+use crate::window;
 
 pub fn dispatch(connection: &Arc<Connection>, request: &Request) -> CommandResult {
     match request.method.as_str() {
@@ -83,20 +84,20 @@ fn set_device_metrics(connection: &Arc<Connection>, request: &Request) -> Comman
     } else {
         1.0
     };
-    session.page.set_viewport(Viewport {
+    let device = Viewport {
         width: params.width as f32,
         height: params.height as f32,
         dpr,
-    })?;
+    };
+    let registry = &connection.registry;
+    window::emulate(registry, &session.target_id, &session.page, Some(device))?;
     Ok(json!({}))
 }
 
 fn clear_device_metrics(connection: &Arc<Connection>, request: &Request) -> CommandResult {
     let session = connection.require_session(request)?;
-    // There is no "the size before the override" to restore — the engine holds
-    // one viewport, not a stack — so this returns to the library default, which
-    // is what a driver's `setViewport(null)` means in practice.
-    session.page.set_viewport(Viewport::default())?;
+    let registry = &connection.registry;
+    window::emulate(registry, &session.target_id, &session.page, None)?;
     Ok(json!({}))
 }
 

@@ -47,6 +47,9 @@ pub fn computed_style_for(
     pseudo: Option<PseudoElement>,
 ) -> Option<ServoArc<ComputedValues>> {
     engine.resolve_styles(tree);
+    if pseudo == Some(PseudoElement::Backdrop) {
+        return engine.lazy_pseudo_style(tree, node, &PseudoElement::Backdrop);
+    }
     let scope = enter_active_tree(tree);
     let el = NodeRef::new(&scope, node);
     let data = el.borrow_data()?;

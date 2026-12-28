@@ -28,13 +28,14 @@ use style::properties::style_structs::Font;
 use style::queries::values::{
     PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
 };
+use style::selector_parser::PseudoElement;
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleTypes, CustomMediaEvaluator, DocumentStyleSheet, Origin,
     RulesMutateError, StylesheetInDocument, StylesheetLoader, UrlExtraData,
 };
-use style::stylist::Stylist;
+use style::stylist::{RuleInclusion, Stylist};
 use style::thread_state::{self, ThreadState};
 use style::traversal::{DomTraversal, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
@@ -819,7 +820,7 @@ impl StyleEngine {
         let guards = StylesheetGuards::same(&guard);
         self.stylist.style_for_anonymous::<NodeRef<'_>>(
             &guards,
-            &style::selector_parser::PseudoElement::ServoAnonymousBox,
+            &PseudoElement::ServoAnonymousBox,
             parent,
         )
     }
@@ -852,6 +853,47 @@ impl StyleEngine {
             rematch = false;
         }
         self.animations.sort_events(tree, events);
+        self.style_backdrops(tree);
+    }
+
+    /// Computes the styles of the backdrops in the document's top layer. Stylo
+    /// leaves them out of a restyle, and what may have changed them does not show in
+    /// the style of the element: so it is done again after every change.
+    fn style_backdrops(&self, tree: &mut DomTree) {
+        let computed_at = (tree.style_version(), self.version.get());
+        for element in tree.top_layer(self.document).collect::<Vec<_>>() {
+            if tree.backdrop_computed_at(element) != Some(computed_at) {
+                let style = self.lazy_pseudo_style(tree, element, &PseudoElement::Backdrop);
+                tree.set_backdrop_style(element, computed_at, style);
+            }
+        }
+    }
+
+    /// The computed style of a pseudo-element that no restyle computes. The styles
+    /// have to be resolved.
+    pub(crate) fn lazy_pseudo_style(
+        &self,
+        tree: &DomTree,
+        element: NodeId,
+        pseudo: &PseudoElement,
+    ) -> Option<ServoArc<ComputedValues>> {
+        let element_style = tree.primary_style(element)?;
+        thread_state::enter(ThreadState::LAYOUT);
+        let style = {
+            let scope = enter_active_tree(tree);
+            let guard = self.lock.read();
+            self.stylist.lazily_compute_pseudo_element_style(
+                &StylesheetGuards::same(&guard),
+                NodeRef::new(&scope, element),
+                pseudo,
+                RuleInclusion::All,
+                &element_style,
+                /* is_probe */ false,
+                /* matching_fn */ None,
+            )
+        };
+        thread_state::exit(ThreadState::LAYOUT);
+        style
     }
 
     /// How often one [`Self::resolve_styles`] goes over the document. What the

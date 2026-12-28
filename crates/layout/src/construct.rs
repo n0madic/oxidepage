@@ -24,7 +24,7 @@ use oxidepage_base::NodeId;
 use oxidepage_dom::node::{
     DEFAULT_CANVAS_SIZE, attr_name, is_text_kind, parse_non_negative_integer,
 };
-use oxidepage_dom::{DomTree, NodeData, NodeKind};
+use oxidepage_dom::{DomTree, NodeData, NodeKind, input_type};
 use oxidepage_style::{StyleEngine, Viewport};
 use parley::{
     InlineBox, InlineBoxKind, StyleProperty, TreeBuilder, VerticalAlign, WhiteSpaceCollapse,
@@ -40,7 +40,7 @@ use style::values::computed::{
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 use crate::fonts::FontSystem;
-use crate::generated::{GeneratedContent, generated_content};
+use crate::generated::{GeneratedContent, computed_style, generated_content};
 use crate::marker::MarkerPosition;
 use crate::positioning::PositionedInlines;
 use crate::text;
@@ -75,6 +75,11 @@ pub fn build_layout_tree(
     if let Some(root) = dom.document_element_of(style_engine.document()) {
         let root_box = builder.build_box(root);
         builder.tree.set_root(root_box);
+        if root_box.is_some() {
+            for element in dom.top_layer(style_engine.document()) {
+                builder.build_in_top_layer(element, root);
+            }
+        }
     }
 
     let sources = std::mem::take(&mut builder.ifc_sources);
@@ -102,10 +107,12 @@ enum IfcSource {
         root_style: ServoArc<ComputedValues>,
         items: Vec<NodeId>,
     },
-    /// A standalone pseudo-element box shaping its own `content` string.
-    PseudoContent {
+    /// A box with a string of its own: a standalone pseudo-element's `content`,
+    /// or the label of an `<input>` that is a button.
+    OwnText {
         root_style: ServoArc<ComputedValues>,
         text: String,
+        is_label: bool,
     },
 }
 
@@ -151,11 +158,11 @@ impl Builder<'_> {
     }
 
     fn is_hidden_input(&self, node: NodeId) -> bool {
-        self.dom
-            .node(node)
-            .as_element()
-            .is_some_and(|el| el.is_html_element() && el.name.local == local_name!("input"))
-            && self.attr(node, local_name!("type")) == Some("hidden")
+        self.dom.node(node).as_element().is_some_and(|el| {
+            el.is_html_element()
+                && el.name.local == local_name!("input")
+                && input_type(el) == "hidden"
+        })
     }
 
     /// Whether `node` is an in-flow block or an inline that (transitively)
@@ -184,7 +191,7 @@ impl Builder<'_> {
                 // Ruby is behind a pref that stays off.
                 DisplayOutside::Inline | DisplayOutside::InternalRuby => {
                     display.inside() == DisplayInside::Flow && {
-                        let children = self.dom.flat_tree_children(node);
+                        let children = self.dom.rendered_children(node);
                         children.iter().any(|&c| self.is_or_contains_block(c))
                             || self.generates_block(node)
                     }
@@ -212,7 +219,7 @@ impl Builder<'_> {
         // Children come from the flat tree (shadow host -> shadow root's
         // children; <slot> -> assigned nodes or fallback), so shadow trees
         // lay out in place of the host's light children.
-        for child in self.dom.flat_tree_children(node) {
+        for child in self.dom.rendered_children(node) {
             match self.dom.node(child).data().kind() {
                 NodeKind::Element => {
                     if self.display_of(child).inside() == DisplayInside::Contents {
@@ -258,6 +265,20 @@ impl Builder<'_> {
         let mut layout_box = LayoutBox::new(BoxKind::Block, Some(node), taffy_style_for(&style));
         capture_text_fields(&mut layout_box, &style);
         let box_id = self.tree.push_box(layout_box);
+
+        // A button that is an `<input>` has no children, but a label.
+        if let Some(label) = self.dom.button_label(node) {
+            self.tree.box_mut(box_id).kind = BoxKind::InlineRoot;
+            self.ifc_sources.push((
+                box_id,
+                IfcSource::OwnText {
+                    root_style: style,
+                    text: label,
+                    is_label: true,
+                },
+            ));
+            return Some(box_id);
+        }
 
         // Box construction recurses once per DOM nesting level
         // (build_box → collect_*_children → build_box). A pathologically deep
@@ -316,6 +337,42 @@ impl Builder<'_> {
 
         self.depth -= 1;
         Some(box_id)
+    }
+
+    /// Builds the box of an element in the top layer, and that of its backdrop
+    /// below it, as the last children of the root box: siblings of the root in the
+    /// standard's terms, which this tree has no place for.
+    fn build_in_top_layer(&mut self, element: NodeId, root: NodeId) {
+        if !self.is_rendered_below(element, root) {
+            return;
+        }
+        let backdrop = self
+            .primary_style(element)
+            .filter(|style| style.get_display().inside() != DisplayInside::None)
+            .and_then(|_| computed_style(self.dom, element, Some(PseudoBox::Backdrop)))
+            .filter(|style| style.get_display().inside() != DisplayInside::None);
+        if let Some(style) = backdrop {
+            let content = GeneratedContent {
+                style,
+                text: String::new(),
+            };
+            let backdrop = self.build_pseudo_box(element, PseudoBox::Backdrop, content);
+            self.tree.push_to_top_layer(backdrop);
+        }
+        if let Some(layout_box) = self.build_box(element) {
+            self.tree.push_to_top_layer(layout_box);
+        }
+    }
+
+    /// Whether `element` is below `root` in the flat tree and every element between
+    /// them has its contents rendered. One that is `display: none` leaves nothing in
+    /// it with a style.
+    fn is_rendered_below(&self, element: NodeId, root: NodeId) -> bool {
+        let mut above = std::iter::successors(self.dom.flat_tree_parent(element), |&id| {
+            self.dom.flat_tree_parent(id)
+        });
+        !self.dom.is_hidden_by_details(element)
+            && above.find(|&id| id == root || self.replaced_content_for(id).is_some()) == Some(root)
     }
 
     /// The captured replaced-content data for `node`, if it is a replaced
@@ -390,16 +447,17 @@ impl Builder<'_> {
                 cols: parse_f32(local_name!("cols")).filter(|v| *v >= 1.0),
                 multiline: true,
             }),
-            "input" => match self.attr(node, local_name!("type")) {
-                None
-                | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url") => {
+            "input" => match input_type(el) {
+                // There are no pickers: a date is typed in like any text.
+                "text" | "password" | "email" | "number" | "search" | "tel" | "url" | "date"
+                | "month" | "week" | "time" | "datetime-local" => {
                     Some(ReplacedContent::TextInput {
                         rows: 1.0,
                         cols: None,
                         multiline: false,
                     })
                 }
-                Some("checkbox" | "radio") => Some(ReplacedContent::Checkbox),
+                "checkbox" | "radio" => Some(ReplacedContent::Checkbox),
                 _ => None,
             },
             _ => None,
@@ -871,9 +929,10 @@ impl Builder<'_> {
         let box_id = self.tree.push_box(layout_box);
         self.ifc_sources.push((
             box_id,
-            IfcSource::PseudoContent {
+            IfcSource::OwnText {
                 root_style: style,
                 text,
+                is_label: false,
             },
         ));
         box_id
@@ -888,24 +947,17 @@ impl Builder<'_> {
         which: PseudoBox,
         pseudo: GeneratedContent,
     ) -> BoxId {
-        let mut layout_box =
-            LayoutBox::new(BoxKind::Block, Some(owner), taffy_style_for(&pseudo.style));
-        // Pseudo boxes use the block/IFC path below and never receive the
-        // TableRoot context used for principal `display: table` elements.
-        // Advertising them as table items sends clearfix pseudos through a
-        // separate BFC path in Taffy that does not apply their `clear`.
-        layout_box.style.display = taffy::Display::Block;
-        layout_box.style.item_is_table = false;
-        capture_text_fields(&mut layout_box, &pseudo.style);
-        layout_box.pseudo = Some(which);
-        let box_id = self.tree.push_box(layout_box);
+        let box_id = self
+            .tree
+            .push_box(pseudo_box_for(owner, which, &pseudo.style));
         if !pseudo.text.is_empty() {
             self.tree.box_mut(box_id).kind = BoxKind::InlineRoot;
             self.ifc_sources.push((
                 box_id,
-                IfcSource::PseudoContent {
+                IfcSource::OwnText {
                     root_style: pseudo.style,
                     text: pseudo.text,
+                    is_label: false,
                 },
             ));
         }
@@ -1005,7 +1057,7 @@ impl Builder<'_> {
         positioned: Option<NodeId>,
     ) {
         self.embed_generated_box(ifc_box, root, PseudoBox::Before, positioned);
-        for child in self.dom.flat_tree_children(root) {
+        for child in self.dom.rendered_children(root) {
             self.find_embedded_inline_boxes_for_node(ifc_box, child, positioned);
         }
         self.embed_generated_box(ifc_box, root, PseudoBox::After, positioned);
@@ -1029,7 +1081,7 @@ impl Builder<'_> {
         match (display.outside(), display.inside()) {
             (DisplayOutside::None, DisplayInside::None) => {}
             (DisplayOutside::None, DisplayInside::Contents) => {
-                for child in self.dom.flat_tree_children(node) {
+                for child in self.dom.rendered_children(node) {
                     self.find_embedded_inline_boxes_for_node(ifc_box, child, positioned);
                 }
             }
@@ -1085,7 +1137,7 @@ impl Builder<'_> {
         table_style: &ServoArc<ComputedValues>,
     ) {
         let mut state = crate::table::TableBuildState::new(table_style);
-        let children = self.dom.flat_tree_children(table_node);
+        let children = self.dom.rendered_children(table_node);
         // A run of stray children — anything that is not a table-internal box —
         // is wrapped in an anonymous cell (occupying its own anonymous row) per
         // CSS 2.1 §17.2.1, so `display: table` used as a plain container (e.g.
@@ -1186,7 +1238,7 @@ impl Builder<'_> {
             | DisplayInside::TableHeaderGroup
             | DisplayInside::TableFooterGroup
             | DisplayInside::Contents => {
-                let children = self.dom.flat_tree_children(node);
+                let children = self.dom.rendered_children(node);
                 for child in children {
                     self.collect_table_cells(table_box, child, state);
                 }
@@ -1194,7 +1246,7 @@ impl Builder<'_> {
             DisplayInside::TableRow => {
                 state.row += 1;
                 state.col = 0;
-                let children = self.dom.flat_tree_children(node);
+                let children = self.dom.rendered_children(node);
                 for child in children {
                     self.collect_table_cells(table_box, child, state);
                 }
@@ -1316,6 +1368,20 @@ pub(crate) fn taffy_style_for(style: &ComputedValues) -> taffy::Style<style::Ato
     clamp_grid_tracks(&mut converted);
 
     converted
+}
+
+/// The box of a pseudo-element of `owner`, without its content.
+pub(crate) fn pseudo_box_for(owner: NodeId, which: PseudoBox, style: &ComputedValues) -> LayoutBox {
+    let mut layout_box = LayoutBox::new(BoxKind::Block, Some(owner), taffy_style_for(style));
+    // Pseudo boxes are blocks or lines of text, and never receive the TableRoot
+    // context used for principal `display: table` elements. Advertising them as
+    // table items sends clearfix pseudos through a separate BFC path in Taffy that
+    // does not apply their `clear`.
+    layout_box.style.display = taffy::Display::Block;
+    layout_box.style.item_is_table = false;
+    capture_text_fields(&mut layout_box, style);
+    layout_box.pseudo = Some(which);
+    layout_box
 }
 
 /// The number of grid tracks one axis may generate, per side of the explicit
@@ -1534,7 +1600,7 @@ fn build_ifc(
         IfcSource::Element {
             root, root_style, ..
         } => (root_style, TextBrush::from_node(*root)),
-        IfcSource::Anonymous { root_style, .. } | IfcSource::PseudoContent { root_style, .. } => {
+        IfcSource::Anonymous { root_style, .. } | IfcSource::OwnText { root_style, .. } => {
             (root_style, TextBrush::default())
         }
     };
@@ -1595,7 +1661,7 @@ fn build_ifc(
                     walker.walk(&mut builder, item, text_transform);
                 }
             }
-            IfcSource::PseudoContent { text, .. } => {
+            IfcSource::OwnText { text, .. } => {
                 builder.push_text(text);
             }
         }
@@ -1611,6 +1677,10 @@ fn build_ifc(
         contributors: walker.contributors,
         generated: walker.generated,
         positioned_inlines: walker.positioned_inlines,
+        min_height: match source {
+            IfcSource::OwnText { is_label: true, .. } => root_line_height,
+            _ => 0.0,
+        },
     }));
 }
 
@@ -1637,7 +1707,7 @@ impl IfcWalker<'_> {
         text_transform: TextTransform,
     ) {
         self.push_generated(builder, element, PseudoBox::Before);
-        for child in self.dom.flat_tree_children(element) {
+        for child in self.dom.rendered_children(element) {
             self.walk(builder, child, text_transform);
         }
         self.push_generated(builder, element, PseudoBox::After);
@@ -1737,7 +1807,7 @@ impl IfcWalker<'_> {
             NodeData::Element(el) => {
                 if el.is_html_element()
                     && el.name.local == local_name!("input")
-                    && el.attr(&attr_name(local_name!("type"))).map(|v| &**v) == Some("hidden")
+                    && input_type(el) == "hidden"
                 {
                     return;
                 }
@@ -1765,7 +1835,7 @@ impl IfcWalker<'_> {
                                 StyleProperty::WhiteSpaceCollapse(collapse),
                             ]);
                         }
-                        let children = self.dom.flat_tree_children(node);
+                        let children = self.dom.rendered_children(node);
                         for child in children {
                             self.walk(builder, child, text_transform);
                         }
@@ -1776,6 +1846,7 @@ impl IfcWalker<'_> {
                     (DisplayOutside::Inline, DisplayInside::Flow)
                         if !is_atomic_inline_tag(self.dom, node) =>
                     {
+                        self.contributors.push(node);
                         if el.is_html_element() && el.name.local == local_name!("br") {
                             builder.push_style_modification_span(&[
                                 StyleProperty::WhiteSpaceCollapse(WhiteSpaceCollapse::Preserve),
@@ -1789,7 +1860,6 @@ impl IfcWalker<'_> {
                                 }
                                 None => builder.push_style_span(Default::default()),
                             }
-                            self.contributors.push(node);
 
                             let around = self.positioned;
                             if position != Position::Static {

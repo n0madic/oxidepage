@@ -58,6 +58,7 @@ pub mod session;
 pub mod target;
 pub mod token;
 pub mod transport;
+pub mod window;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

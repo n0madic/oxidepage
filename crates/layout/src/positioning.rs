@@ -11,9 +11,17 @@
 //! [`hoist_out_of_flow`] re-parents each out-of-flow box onto its real
 //! containing block *before* layout, and `construct::taffy_style_for` tells
 //! taffy that every box contains its own `Absolute` children — so taffy
-//! resolves insets and percentage sizes against exactly that parent. A box whose containing block already
-//! is its parent (the overwhelmingly common `position: relative` wrapper) is
-//! left exactly where it was.
+//! resolves insets and percentage sizes against exactly that parent. A box whose
+//! containing block already is its parent (the overwhelmingly common
+//! `position: relative` wrapper) is left exactly where it was.
+//!
+//! A box without any such ancestor resolves against the *initial* containing
+//! block, which has the size of the viewport and not that of the root box: a bar
+//! at `bottom: 0` is at the edge of the screen, not at the end of the document.
+//! It goes under the root box all the same, marked with
+//! `LayoutBox::in_initial_block`, and keeps the one position no box of ours
+//! claims (`taffy::Position::Fixed`), so that taffy hands it on to the pass over
+//! the space the root was given.
 //!
 //! Hoisting loses one thing: the *static position* — the place a box with
 //! `auto` insets would have taken in the flow. A box left where it was gets it
@@ -32,7 +40,6 @@
 use std::collections::HashMap;
 
 use oxidepage_base::{NodeId, Rect};
-use taffy::Position;
 
 use crate::geometry::inline_item_rect;
 use crate::tree::{BoxId, LayoutTree, TextBrush};
@@ -89,7 +96,7 @@ impl PositionedInlines {
                     }
                     parley::PositionedLayoutItem::InlineBox(ibox) => {
                         let b = tree.box_(BoxId::from(taffy::NodeId::from(ibox.id)));
-                        (b.positioned_inline, b.style.position == Position::Absolute)
+                        (b.positioned_inline, b.style.position.is_out_of_flow())
                     }
                 };
                 let Some(&entry) = owner.and_then(|node| self.innermost.get(&node)) else {
@@ -204,24 +211,39 @@ fn establishes_containing_block(tree: &LayoutTree, box_id: BoxId, fixed: bool) -
     }
 }
 
+/// What an out-of-flow box resolves against.
+enum ContainingBlock {
+    Box(BoxId),
+    /// An inline element, and the box holding its lines.
+    Inline(BoxId, NodeId),
+    /// The initial containing block: at the origin of the document, and as large
+    /// as the viewport whatever the size of the root box.
+    Initial,
+}
+
 /// The containing block for an out-of-flow box: the nearest ancestor that
 /// establishes one for its positioning scheme (see
-/// [`establishes_containing_block`]), falling back to the root (viewport). When
-/// that is an inline element, it is named beside the box holding its lines.
-fn containing_block(tree: &LayoutTree, box_id: BoxId, root: BoxId) -> (BoxId, Option<NodeId>) {
+/// [`establishes_containing_block`]), or else the initial one.
+fn containing_block(tree: &LayoutTree, box_id: BoxId, root: BoxId) -> ContainingBlock {
+    // Nothing around it matters to what is in the top layer.
+    if tree.box_(box_id).in_top_layer {
+        return ContainingBlock::Initial;
+    }
     let fixed = tree.box_(box_id).position == style::computed_values::position::T::Fixed;
     let mut current = box_id;
     while let Some(ancestor) = tree.box_(current).parent {
-        let inline = tree.box_(current).positioned_inline;
-        if !fixed && inline.is_some() {
-            return (ancestor, inline);
+        if !fixed && let Some(inline) = tree.box_(current).positioned_inline {
+            return ContainingBlock::Inline(ancestor, inline);
         }
-        if ancestor == root || establishes_containing_block(tree, ancestor, fixed) {
-            return (ancestor, None);
+        if establishes_containing_block(tree, ancestor, fixed) {
+            return ContainingBlock::Box(ancestor);
+        }
+        if ancestor == root || tree.box_(ancestor).in_top_layer {
+            break;
         }
         current = ancestor;
     }
-    (root, None)
+    ContainingBlock::Initial
 }
 
 /// Re-parents every out-of-flow box onto its CSS containing block. Runs once
@@ -234,7 +256,7 @@ pub(crate) fn hoist_out_of_flow(tree: &mut LayoutTree) {
         if box_id == root {
             continue;
         }
-        if tree.box_(box_id).style.position != Position::Absolute {
+        if !tree.box_(box_id).style.position.is_out_of_flow() {
             continue;
         }
         // An outside list marker is `absolute` only to stay out of its item's
@@ -247,7 +269,16 @@ pub(crate) fn hoist_out_of_flow(tree: &mut LayoutTree) {
         let Some(parent) = tree.box_(box_id).parent else {
             continue;
         };
-        let (target, inline) = containing_block(tree, box_id, root);
+        let (target, inline) = match containing_block(tree, box_id, root) {
+            ContainingBlock::Box(target) => (target, None),
+            ContainingBlock::Inline(target, node) => (target, Some(node)),
+            ContainingBlock::Initial => {
+                let layout_box = tree.box_mut(box_id);
+                layout_box.in_initial_block = true;
+                layout_box.style = layout_box.adjust_style(layout_box.style.clone());
+                (root, None)
+            }
+        };
         tree.box_mut(box_id).containing_inline = inline.map(|node| ContainingInline {
             node,
             area: Rect::default(),

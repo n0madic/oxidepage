@@ -4453,13 +4453,69 @@ fn register_window(cx: &BindCx<'_>) -> Result<(), JsThrow> {
 
     let proto_html_details_element =
         cx.begin_interface("HTMLDetailsElement", Some("HTMLElement"))?;
+    cx.define_accessor_ce(
+        &proto_html_details_element,
+        "open",
+        gen_html_details_element_get_open,
+        gen_html_details_element_set_open,
+    )?;
     cx.finish_interface(
         "HTMLDetailsElement",
         &proto_html_details_element,
         CtorSpec::Illegal,
     )?;
 
+    let proto_toggle_event = cx.begin_interface("ToggleEvent", Some("Event"))?;
+    cx.define_getter(
+        &proto_toggle_event,
+        "oldState",
+        gen_toggle_event_get_old_state,
+    )?;
+    cx.define_getter(
+        &proto_toggle_event,
+        "newState",
+        gen_toggle_event_get_new_state,
+    )?;
+    cx.finish_interface(
+        "ToggleEvent",
+        &proto_toggle_event,
+        CtorSpec::Native {
+            length: 1,
+            construct: gen_toggle_event_constructor,
+        },
+    )?;
+
     let proto_html_dialog_element = cx.begin_interface("HTMLDialogElement", Some("HTMLElement"))?;
+    cx.define_accessor_ce(
+        &proto_html_dialog_element,
+        "open",
+        gen_html_dialog_element_get_open,
+        gen_html_dialog_element_set_open,
+    )?;
+    cx.define_accessor(
+        &proto_html_dialog_element,
+        "returnValue",
+        gen_html_dialog_element_get_return_value,
+        gen_html_dialog_element_set_return_value,
+    )?;
+    cx.define_method_ce(
+        &proto_html_dialog_element,
+        "show",
+        0,
+        gen_html_dialog_element_show,
+    )?;
+    cx.define_method_ce(
+        &proto_html_dialog_element,
+        "showModal",
+        0,
+        gen_html_dialog_element_show_modal,
+    )?;
+    cx.define_method_ce(
+        &proto_html_dialog_element,
+        "close",
+        0,
+        gen_html_dialog_element_close,
+    )?;
     cx.finish_interface(
         "HTMLDialogElement",
         &proto_html_dialog_element,
@@ -14145,6 +14201,92 @@ fn gen_html_canvas_element_get_context(
     let a0 = cx.arg_dom_string(call, 0)?;
     let a1 = call.arg(1);
     imp::html_canvas_element::get_context(cx, this, a0, a1)
+}
+
+fn gen_html_details_element_get_open(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Bool(imp::html_details_element::open(cx, this)?))
+}
+
+fn gen_html_details_element_set_open(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLDetailsElement.open setter")?;
+    let a0 = cx.arg_bool(call, 0);
+    imp::html_details_element::set_open(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_toggle_event_get_old_state(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::toggle_event::old_state(cx, this)?))
+}
+
+fn gen_toggle_event_get_new_state(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_event(&call.this)?;
+    Ok(JsValue::String(imp::toggle_event::new_state(cx, this)?))
+}
+
+fn gen_toggle_event_constructor(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    cx.require_args(call, 1, "ToggleEvent constructor")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    let a1 = call.arg(1);
+    imp::toggle_event::constructor(cx, call, a0, a1)
+}
+
+fn gen_html_dialog_element_get_open(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::Bool(imp::html_dialog_element::open(cx, this)?))
+}
+
+fn gen_html_dialog_element_set_open(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLDialogElement.open setter")?;
+    let a0 = cx.arg_bool(call, 0);
+    imp::html_dialog_element::set_open(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_dialog_element_get_return_value(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    Ok(JsValue::String(imp::html_dialog_element::return_value(
+        cx, this,
+    )?))
+}
+
+fn gen_html_dialog_element_set_return_value(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    cx.require_args(call, 1, "HTMLDialogElement.returnValue setter")?;
+    let a0 = cx.arg_dom_string(call, 0)?;
+    imp::html_dialog_element::set_return_value(cx, this, a0)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_dialog_element_show(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    imp::html_dialog_element::show(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_dialog_element_show_modal(
+    cx: &BindCx<'_>,
+    call: &HostCall,
+) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    imp::html_dialog_element::show_modal(cx, this)?;
+    Ok(JsValue::Undefined)
+}
+
+fn gen_html_dialog_element_close(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {
+    let this = cx.this_element(&call.this)?;
+    let a0 = cx.arg_opt_dom_string(call, 0)?;
+    imp::html_dialog_element::close(cx, this, a0)?;
+    Ok(JsValue::Undefined)
 }
 
 fn gen_html_slot_element_get_name(cx: &BindCx<'_>, call: &HostCall) -> Result<JsValue, JsThrow> {

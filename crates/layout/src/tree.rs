@@ -134,7 +134,7 @@ pub enum BoxKind {
     MulticolRoot,
 }
 
-/// A `::before` / `::after` / list-marker tag on a box whose `dom_node` is the
+/// A `::before` / `::after` / `::backdrop` / list-marker tag on a box whose `dom_node` is the
 /// owning element (geometry APIs must skip pseudo boxes).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PseudoBox {
@@ -144,6 +144,8 @@ pub enum PseudoBox {
     /// [`crate::marker`]). Only `list-style-position: outside` markers get a box
     /// of their own; an `inside` marker is inline content of the item.
     Marker,
+    /// What an element of the top layer has between itself and all that is below.
+    Backdrop,
 }
 
 /// Intrinsic + attribute sizes for a replaced element (adapted from blitz-dom
@@ -178,23 +180,31 @@ pub enum ReplacedContent {
         cols: Option<f32>,
         multiline: bool,
     },
-    /// `<input type=checkbox|radio>`: square, min of styled width/height.
+    /// `<input type=checkbox|radio>`: [`CHECKBOX_SIZE`] in each axis that CSS
+    /// gives no size.
     Checkbox,
 }
+
+/// The width and the height of a checkbox and a radio button, as in browsers.
+pub(crate) const CHECKBOX_SIZE: f32 = 13.0;
 
 /// A parley inline layout plus the text it was shaped from.
 pub struct IfcData {
     pub layout: parley::Layout<TextBrush>,
     /// The collapsed text content the layout was built from.
     pub text: String,
-    /// DOM nodes contributing text runs or style spans to this IFC (used by
-    /// geometry queries to find per-line rects for inline elements).
+    /// The inline elements laid out in this IFC, `<br>` included: those that
+    /// have a box, in the terms of CSS, but none in this tree. Geometry finds
+    /// their per-line rects by it.
     pub contributors: Vec<NodeId>,
     /// The pseudo-elements among the text's owners.
     pub generated: Vec<InlineOwner>,
     /// The positioned inline elements, for the boxes they are the containing
     /// block of.
     pub(crate) positioned_inlines: crate::positioning::PositionedInlines,
+    /// The least height of the content. A button has one line also when its
+    /// label is empty; without text there is no line that could say so.
+    pub(crate) min_height: f32,
 }
 
 impl std::fmt::Debug for IfcData {
@@ -213,7 +223,7 @@ pub struct LayoutBox {
     /// The DOM node this box was generated for (`None` for anonymous blocks;
     /// the owning element for pseudo boxes).
     pub dom_node: Option<NodeId>,
-    /// Set when this box is a `::before`/`::after` pseudo-element box.
+    /// Set when this box is that of a pseudo-element.
     pub pseudo: Option<PseudoBox>,
     pub parent: Option<BoxId>,
     pub children: Vec<BoxId>,
@@ -221,6 +231,14 @@ pub struct LayoutBox {
     /// (see `positioning`): the parent it was built under, whose content-box
     /// origin is its static position.
     pub static_parent: Option<BoxId>,
+    /// Whether this out-of-flow box has no ancestor to resolve against, only the
+    /// initial containing block, which is as large as the viewport. It is a child
+    /// of the root box then, whose size does not matter to it.
+    pub(crate) in_initial_block: bool,
+    /// Whether this is an element of the top layer, or the backdrop of one: a
+    /// child of the root box that is not painted, and not hit, as one of its
+    /// children, but above them all ([`LayoutTree::top_layer`]).
+    pub in_top_layer: bool,
     /// The innermost positioned inline element between this box and the one it
     /// was built under. An inline element generates no box here, so this is
     /// where an out-of-flow descendant finds that it has one to resolve against.
@@ -335,9 +353,22 @@ impl LayoutBox {
                 replaced,
                 ReplacedContent::Image(_) | ReplacedContent::Document(_)
             );
+            // Not only what is measured, or a flex container would stretch it.
+            if matches!(replaced, ReplacedContent::Checkbox) {
+                for size in [&mut style.size.width, &mut style.size.height] {
+                    if size.is_auto() {
+                        *size = taffy::Dimension::length(CHECKBOX_SIZE);
+                    }
+                }
+            }
         }
         if self.force_bfc && style.display == taffy::Display::Block {
             style.display = taffy::Display::FlowRoot;
+        }
+        // No box claims a `fixed` one (`construct::taffy_style_for`), so taffy lays
+        // it out against the space given to the root: the viewport.
+        if self.in_initial_block {
+            style.position = taffy::Position::Fixed;
         }
         style
     }
@@ -351,6 +382,8 @@ impl LayoutBox {
             parent: None,
             children: Vec::new(),
             static_parent: None,
+            in_initial_block: false,
+            in_top_layer: false,
             positioned_inline: None,
             containing_inline: None,
             hoisted_children: Vec::new(),
@@ -399,6 +432,7 @@ pub struct LayoutTree {
     pub(crate) boxes: Vec<LayoutBox>,
     pub(crate) root: Option<BoxId>,
     pub(crate) node_to_box: HashMap<NodeId, BoxId>,
+    top_layer: Vec<BoxId>,
     pub(crate) viewport: Viewport,
 }
 
@@ -409,6 +443,7 @@ impl LayoutTree {
             boxes: Vec::new(),
             root: None,
             node_to_box: HashMap::new(),
+            top_layer: Vec::new(),
             viewport,
         }
     }
@@ -418,6 +453,7 @@ impl LayoutTree {
         self.boxes.clear();
         self.root = None;
         self.node_to_box.clear();
+        self.top_layer.clear();
     }
 
     /// Adds `layout_box` to the arena, recording the `NodeId → BoxId` mapping
@@ -467,6 +503,49 @@ impl LayoutTree {
         let parent = self.box_(id).parent?;
         let mc = self.box_(parent).multicol.as_deref()?;
         (mc.flow() == id).then_some(parent)
+    }
+
+    /// The boxes of the top layer, from the bottom up: each element after its
+    /// backdrop.
+    #[must_use]
+    pub fn top_layer(&self) -> &[BoxId] {
+        &self.top_layer
+    }
+
+    /// Puts a box that has just been built on top of the others.
+    pub(crate) fn push_to_top_layer(&mut self, id: BoxId) {
+        let Some(root) = self.root else { return };
+        let layout_box = self.box_mut(id);
+        layout_box.in_top_layer = true;
+        layout_box.parent = Some(root);
+        self.box_mut(root).children.push(id);
+        self.top_layer.push(id);
+    }
+
+    /// The box of the top layer that `id` is in, by way of the elements: a box in
+    /// it may be laid out against the viewport like the top layer itself.
+    pub(crate) fn top_layer_box_of(&self, id: BoxId) -> Option<BoxId> {
+        if self.top_layer.is_empty() {
+            return None;
+        }
+        let mut current = Some(id);
+        while let Some(id) = current {
+            let b = self.box_(id);
+            if b.in_top_layer {
+                return Some(id);
+            }
+            current = b.static_parent.or(b.parent);
+        }
+        None
+    }
+
+    /// Whether `id` stays where it is in the viewport while the document scrolls:
+    /// `position: fixed`, and no ancestor that it is fixed to instead. Its parent
+    /// is the root box.
+    #[must_use]
+    pub fn is_fixed_to_viewport(&self, id: BoxId) -> bool {
+        let b = self.box_(id);
+        b.in_initial_block && b.position == style::computed_values::position::T::Fixed
     }
 
     #[must_use]

@@ -65,7 +65,7 @@ pub fn scroll_into_view(
         match layout.scroll_parent(dom, node) {
             ScrollParent::None => return changed,
             ScrollParent::DocumentScrollingElement => {
-                let Some(rect) = reveal_rect(layout, element, reveal) else {
+                let Some(rect) = reveal_rect(layout, dom, element, reveal) else {
                     return changed;
                 };
                 let viewport = layout.viewport();
@@ -79,7 +79,7 @@ pub fn scroll_into_view(
             }
             ScrollParent::Element(container) => {
                 if let (Some(rect), Some(view)) = (
-                    reveal_rect(layout, element, reveal),
+                    reveal_rect(layout, dom, element, reveal),
                     layout.padding_box(container),
                 ) {
                     let offset = layout.scroll_offset(container);
@@ -121,9 +121,14 @@ pub fn scroll_into_view(
 }
 
 /// The rect to bring into view, in viewport coordinates: the element's border
-/// box, or `reveal` placed within it.
-fn reveal_rect(layout: &LayoutEngine, element: NodeId, reveal: Option<Rect>) -> Option<Rect> {
-    let border = layout.border_box(element)?;
+/// box, or all the fragments of an inline one, or `reveal` placed within it.
+fn reveal_rect(
+    layout: &LayoutEngine,
+    dom: &DomTree,
+    element: NodeId,
+    reveal: Option<Rect>,
+) -> Option<Rect> {
+    let border = layout.bounding_client_rect(dom, element)?;
     Some(match reveal {
         None => border,
         Some(sub) => Rect::from_xywh(

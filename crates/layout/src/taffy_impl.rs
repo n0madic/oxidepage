@@ -8,14 +8,13 @@
 use style::Atom;
 use taffy::{
     AvailableSpace, BlockContext, Layout, LayoutOutput, LayoutPartialTree, NodeId, OofCandidate,
-    Point, Position, Rect, ResolveOrZero as _, RunMode, ScrollableOverflow, Size, Style,
-    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_lanes_layout, compute_grid_layout, compute_leaf_layout,
-    compute_oof_layout,
+    Point, Rect, ResolveOrZero as _, RunMode, ScrollableOverflow, Size, Style, TraversePartialTree,
+    TraverseTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
+    compute_grid_lanes_layout, compute_grid_layout, compute_leaf_layout, compute_oof_layout,
 };
 
 use crate::replaced::replaced_measure_function;
-use crate::tree::{BoxId, BoxKind, LayoutTree, ReplacedContent};
+use crate::tree::{BoxId, BoxKind, CHECKBOX_SIZE, LayoutTree, ReplacedContent};
 
 /// Resolves a taffy `calc()` handle back to the stylo expression it wraps: a
 /// pointer into the `ComputedValues` the style was converted from, which the
@@ -247,26 +246,21 @@ impl LayoutTree {
                         style,
                         resolve_calc_value,
                         |_known_size, available_space| {
-                            // Same §replaced-percentage-min-contribution rule as
-                            // the text-control arm above.
-                            let width_basis = if available_space.width == AvailableSpace::MinContent
-                            {
-                                Some(0.0)
+                            // A size that is not definite here, so a
+                            // percentage: `adjust_style` leaves no `auto`. The
+                            // same §replaced-percentage-min-contribution rule
+                            // as the text-control arm above.
+                            let width = if available_space.width == AvailableSpace::MinContent {
+                                style
+                                    .size
+                                    .width
+                                    .resolve_or_zero(Some(0.0), resolve_calc_value)
                             } else {
-                                inputs.parent_size.width
+                                CHECKBOX_SIZE
                             };
-                            let width = style
-                                .size
-                                .width
-                                .resolve_or_zero(width_basis, resolve_calc_value);
-                            let height = style
-                                .size
-                                .height
-                                .resolve_or_zero(inputs.parent_size.height, resolve_calc_value);
-                            let min_size = width.min(height);
                             taffy::Size {
-                                width: min_size,
-                                height: min_size,
+                                width,
+                                height: CHECKBOX_SIZE,
                             }
                         },
                     )
@@ -356,11 +350,11 @@ impl LayoutTree {
         children
             .iter()
             .enumerate()
-            .filter(|&(_, &child)| self.box_(child).style.position == Position::Absolute)
+            .filter(|&(_, &child)| self.box_(child).style.position.is_out_of_flow())
             .map(|(order, &child)| OofCandidate {
                 node: child.into(),
                 order: order as u32,
-                position: Position::Absolute,
+                position: self.box_(child).style.position,
                 static_position: static_position(child).map(|offset| {
                     taffy::AxisStaticPosition::from_edge(offset, taffy::AxisStaticEdge::Start)
                 }),
@@ -562,7 +556,7 @@ impl LayoutTree {
             .layout_box_from_taffy(node_id)
             .children
             .iter()
-            .any(|&child| self.box_(child).style.position == Position::Absolute);
+            .any(|&child| self.box_(child).style.position.is_out_of_flow());
         self.layout_box_from_taffy_mut(node_id).grid_info = if contains_out_of_flow {
             info()
         } else {

@@ -125,8 +125,11 @@ fn named_counter(name: &style::Atom, ordinal: i32) -> (String, Suffix) {
         "disc" => ("\u{2022}".to_owned(), Suffix::Symbolic),
         "circle" => ("\u{25e6}".to_owned(), Suffix::Symbolic),
         "square" => ("\u{25aa}".to_owned(), Suffix::Symbolic),
-        "disclosure-open" => ("\u{25be}".to_owned(), Suffix::Symbolic),
-        "disclosure-closed" => ("\u{25b8}".to_owned(), Suffix::Symbolic),
+        // The specification names the small triangles U+25BE and U+25B8 and allows
+        // something else in their place. Helvetica, Times and Arial do not have
+        // them, and there is no other font found for them.
+        "disclosure-open" => ("\u{25bc}".to_owned(), Suffix::Symbolic),
+        "disclosure-closed" => ("\u{25b6}".to_owned(), Suffix::Symbolic),
         "decimal-leading-zero" => (decimal_leading_zero(ordinal), Suffix::Alphanumeric),
         "lower-alpha" | "lower-latin" => (alphabetic(ordinal, LOWER_LATIN), Suffix::Alphanumeric),
         "upper-alpha" | "upper-latin" => (alphabetic(ordinal, UPPER_LATIN), Suffix::Alphanumeric),

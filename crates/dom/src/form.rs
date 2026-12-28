@@ -198,6 +198,13 @@ fn is_button_input(el: &ElementData) -> bool {
     matches!(input_type(el), "submit" | "image" | "reset" | "button")
 }
 
+/// Whether setting `value` of an `<input>` of this type writes the content
+/// attribute: HTML's value modes "default" and "default/on", the types that hold
+/// no value that anyone could type in.
+fn keeps_value_in_attribute(el: &ElementData) -> bool {
+    is_button_input(el) || matches!(input_type(el), "hidden" | "checkbox" | "radio")
+}
+
 /// The elements that can be `:disabled` — HTML's "actually disabled" is only
 /// defined for these. (`<fieldset>` and `<optgroup>` are disable*able* too, and
 /// `<option>` takes a `disabled` attribute of its own.)
@@ -250,7 +257,7 @@ impl ElementData {
         &self.name.local
     }
 
-    fn has_attr(&self, local: html5ever::LocalName) -> bool {
+    pub(crate) fn has_attr(&self, local: html5ever::LocalName) -> bool {
         self.attr(&attr_name(local)).is_some()
     }
 
@@ -300,6 +307,36 @@ impl DomTree {
                 .unwrap_or_else(|| self.option_text(id)),
             _ => el.attr_str(local_name!("value")).unwrap_or_default(),
         }
+    }
+
+    /// Whether the value of `id` is its `value` attribute, for the setter too.
+    #[must_use]
+    pub fn form_value_is_attribute(&self, id: NodeId) -> bool {
+        self.is_html_element(id, &local_name!("input"))
+            && self
+                .get(id)
+                .and_then(|node| node.as_element())
+                .is_some_and(keeps_value_in_attribute)
+    }
+
+    /// The text on an `<input>` that is a button with one, or `None` if `id` is
+    /// something else. A button that says nothing still is one.
+    #[must_use]
+    pub fn button_label(&self, id: NodeId) -> Option<String> {
+        if !self.is_html_element(id, &local_name!("input")) {
+            return None;
+        }
+        let el = self.get(id)?.as_element()?;
+        let default = match input_type(el) {
+            "submit" => "Submit",
+            "reset" => "Reset",
+            "button" => "",
+            _ => return None,
+        };
+        Some(
+            el.attr_str(local_name!("value"))
+                .unwrap_or_else(|| default.to_owned()),
+        )
     }
 
     /// Sets the dirty value flag and the value. Does **not** touch the content
@@ -758,7 +795,7 @@ impl DomTree {
             .find(|&a| self.is_html_element(a, &local_name!("form")))
     }
 
-    fn is_html_element(&self, id: NodeId, local: &html5ever::LocalName) -> bool {
+    pub(crate) fn is_html_element(&self, id: NodeId, local: &html5ever::LocalName) -> bool {
         self.get(id)
             .and_then(|n| n.as_element())
             .is_some_and(|el| el.is_html(local))
@@ -1139,7 +1176,8 @@ impl DomTree {
     ///
     /// The set is deliberately the one this engine actually implements: form
     /// controls that are not `actually_disabled`, hyperlinks with an `href`,
-    /// `<summary>`, and anything carrying a `tabindex` attribute. An element
+    /// the summary of a `<details>`, an open `<dialog>`, and anything carrying a
+    /// `tabindex` attribute, unless a modal dialog is in the way. An element
     /// with `tabindex="-1"` *is* focusable (script and clicks can focus it) but
     /// is not in the sequential order — see [`DomTree::tab_index`].
     #[must_use]
@@ -1147,7 +1185,7 @@ impl DomTree {
         let Some(el) = self.get(id).and_then(|n| n.as_element()) else {
             return false;
         };
-        if !self.get(id).is_some_and(|n| n.is_connected()) {
+        if !self.get(id).is_some_and(|n| n.is_connected()) || self.is_inert(id) {
             return false;
         }
         if el
@@ -1167,7 +1205,10 @@ impl DomTree {
             }
             "button" | "select" | "textarea" => !self.is_actually_disabled(id),
             "a" | "area" => el.attr(&crate::node::attr_name("href".into())).is_some(),
-            "summary" => true,
+            "summary" => self.details_of_summary(id).is_some(),
+            // It takes a click that nothing in it does, and the focus when there
+            // is nothing in it to have it.
+            "dialog" => self.is_open_dialog(id),
             _ => false,
         }
     }
@@ -1181,10 +1222,10 @@ impl DomTree {
         if let Some(attr) = el.attr(&crate::node::attr_name("tabindex".into())) {
             // A malformed value is ignored, leaving the native default.
             if let Ok(value) = attr.trim().parse::<i32>() {
-                return (value >= 0).then_some(value);
+                return (value >= 0 && self.is_focusable(id)).then_some(value);
             }
         }
-        self.is_focusable(id).then_some(0)
+        (self.is_focusable(id) && !self.is_dialog(id)).then_some(0)
     }
 
     /// The sequential focus order: the elements `Tab` visits, in order.
@@ -1392,6 +1433,10 @@ impl DomTree {
 
         if !el.is_html_element() {
             return state;
+        }
+
+        if self.is_dialog(id) && self.is_in_top_layer(id) {
+            state |= ElementState::MODAL;
         }
 
         // "Actually disabled" walks the ancestor chain, and both the

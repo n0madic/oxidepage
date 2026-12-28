@@ -133,7 +133,8 @@ impl Page {
     #[must_use]
     pub fn render_pixels_full_page(&self, options: &RasterOptions) -> RasterImage {
         let list = self.full_page_display_list(&PaintOptions::default());
-        render_full_page(&list, options)
+        let scroll = self.shared.layout.borrow().viewport_scroll();
+        render_full_page(&list, options, scroll)
     }
 
     /// Renders a PNG screenshot of the viewport at device-pixel-ratio `dpr`
@@ -152,7 +153,8 @@ impl Page {
     ///
     /// Like the PDF export, the image is sized to the document's `content_size`
     /// and painted from its top-left, ignoring the current viewport (document)
-    /// scroll (ADR-0007 D8); element `overflow` scroll offsets still apply.
+    /// scroll (ADR-0007 D8), but for `position: fixed` content, which is where the
+    /// viewport is; element `overflow` scroll offsets still apply.
     /// Absurdly tall documents are clamped by the rasterizer's device-size caps.
     #[must_use]
     pub fn screenshot_full_page(&self, dpr: f32) -> Vec<u8> {
@@ -192,11 +194,11 @@ impl Page {
             // `render_pixels_full_page` does: the paint stamp cannot tell the
             // two paint origins apart, so the viewport cache must not serve a
             // capture that is not the viewport's.
-            Some(clip) => render_clipped(
-                &self.full_page_display_list(&PaintOptions::default()),
-                &raster,
-                clip,
-            ),
+            Some(clip) => {
+                let list = self.full_page_display_list(&PaintOptions::default());
+                let scroll = self.shared.layout.borrow().viewport_scroll();
+                render_clipped(&list, &raster, clip, scroll)
+            }
             None if options.full_page => self.render_pixels_full_page(&raster),
             None => self.render_pixels(&raster),
         }

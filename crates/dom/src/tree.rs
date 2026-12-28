@@ -221,7 +221,7 @@ const MAX_SHADOW_HOST_HOPS: usize = 256;
 /// Comfortably above the page's own frame-depth cap, which is enforced where
 /// contexts are created; this is the local bound that keeps a walk finite
 /// whatever the table says.
-const MAX_FRAME_HOPS: usize = 32;
+pub(crate) const MAX_FRAME_HOPS: usize = 32;
 
 /// The single source of truth for document state.
 pub struct DomTree {
@@ -319,6 +319,9 @@ pub struct DomTree {
     /// microtask checkpoint. Entries are `NodeId` snapshots; consumers must
     /// revalidate liveness before use (L3, same as `image_updates`).
     custom_reactions: Vec<CustomElementReaction>,
+    /// What elements were opened and closed that script has yet to be told of.
+    pub(crate) due_events: crate::due_events::DueEvents,
+    pub(crate) top_layers: crate::top_layer::TopLayers,
     /// Connectedness changes for *pinned* (JS-wrapped) nodes: `(id, connected)`.
     /// Drained by the bindings layer, which strongly retains a connected node's
     /// wrapper (so author-set expando properties survive GC — jQuery/Angular
@@ -427,6 +430,8 @@ impl DomTree {
             frame_version: Cell::new(0),
             defined_names: HashMap::new(),
             custom_reactions: Vec::new(),
+            due_events: crate::due_events::DueEvents::default(),
+            top_layers: crate::top_layer::TopLayers::default(),
             pinned_connectivity: Vec::new(),
             watched_documents: HashSet::new(),
             readopted: Vec::new(),
@@ -613,7 +618,7 @@ impl DomTree {
         self.structure_version.get()
     }
 
-    fn bump_structure_version(&self) {
+    pub(crate) fn bump_structure_version(&self) {
         self.structure_version.set(self.structure_version.get() + 1);
     }
 
@@ -1254,6 +1259,9 @@ impl DomTree {
     /// [`Self::free_detached_tree_if_unpinned`].
     pub fn remove_rendered_root(&mut self, doc: NodeId) {
         self.defined_names.remove(&doc);
+        for element in self.top_layer(doc).collect::<Vec<_>>() {
+            self.remove_from_top_layer(element);
+        }
         if self.rendered_roots.remove(&doc) {
             self.set_connectedness_composed(doc, false);
         }
@@ -1690,6 +1698,7 @@ impl DomTree {
         // content attribute, …) up front, so `el.matches(":enabled")` is right
         // on an element that is still detached.
         self.update_element_state(node);
+        self.note_details_attr(node, false);
         node
     }
 
@@ -2493,14 +2502,17 @@ impl DomTree {
         el.stylo.data.primary_styles().map(|s| (*s).clone())
     }
 
-    /// The element's computed style for `pseudo` (`::before`/`::after`), if
-    /// the cascade produced one.
+    /// The element's computed style for `pseudo` (`::before`, `::after`, and
+    /// `::backdrop` of what is in a top layer), if the cascade produced one.
     #[must_use]
     pub fn pseudo_style(
         &self,
         id: NodeId,
         pseudo: &style::selector_parser::PseudoElement,
     ) -> Option<servo_arc::Arc<style::properties::ComputedValues>> {
+        if *pseudo == style::selector_parser::PseudoElement::Backdrop {
+            return self.backdrop_style(id).cloned();
+        }
         let el = self.node(id).as_element()?;
         let data = el.stylo.data.get()?;
         data.styles.pseudos.get(pseudo).cloned()
@@ -3697,6 +3709,7 @@ impl DomTree {
             // out: no transition begins at it, and its animations start over.
             if was_connected && !connected {
                 self.forget_style(id);
+                self.forget_in_top_layer(id);
             }
             // Entering or leaving the document is exactly when an element
             // enters or leaves the `id` index.
@@ -3851,6 +3864,7 @@ impl DomTree {
         let ce_old = old_value.as_ref().map(std::string::ToString::to_string);
         let ce_new = Some(value.to_string());
         let is_src = name.ns.is_empty() && &*name.local == "src";
+        let was_open = self.is_open_details(element);
         let ce_namespace = attr_namespace(&name);
         self.queue_attribute_record(element, &name, old_value);
         // Snapshot the pre-mutation state for stylo's invalidation.
@@ -3881,6 +3895,7 @@ impl DomTree {
         self.note_frame_attr(element, &attr_local);
         self.note_slot_attr(element, &attr_local);
         self.note_form_attr(element, &attr_local);
+        self.note_details_attr(element, was_open);
         self.push_attribute_changed_if_custom(
             element,
             attr_local.to_string(),
@@ -3920,6 +3935,7 @@ impl DomTree {
             el.attr(name).cloned()?
         };
         let ce_old = Some(old_value.to_string());
+        let was_open = self.is_open_details(element);
         let ce_namespace = attr_namespace(name);
         self.queue_attribute_record(element, name, Some(old_value.clone()));
         self.snapshot_element(element);
@@ -3942,6 +3958,7 @@ impl DomTree {
         self.note_frame_attr(element, &name.local);
         self.note_slot_attr(element, &name.local);
         self.note_form_attr(element, &name.local);
+        self.note_details_attr(element, was_open);
         self.push_attribute_changed_if_custom(
             element,
             name.local.to_string(),

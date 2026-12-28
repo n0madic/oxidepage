@@ -15,6 +15,8 @@
 //!
 //! Callers must reflow first (the bindings' `flush_layout` does).
 
+use std::collections::HashMap;
+
 use oxidepage_base::{NodeId, Point, Rect, Transform2D};
 use oxidepage_dom::{DomTree, NodeKind};
 use style::computed_values::position::T as Position;
@@ -251,8 +253,10 @@ impl LayoutEngine {
         let mut x = 0.0f32;
         let mut y = 0.0f32;
         let mut current = box_id;
+        let mut scrolls_with_document = true;
         loop {
             let b = self.tree().box_(current);
+            scrolls_with_document &= !self.tree().is_fixed_to_viewport(current);
 
             // Reaching a multicol flow box from below: `(x, y)` is a position in
             // the continuous flow, so shift it into the column that shows it —
@@ -276,7 +280,7 @@ impl LayoutEngine {
             }
             current = parent;
         }
-        if include_scroll {
+        if include_scroll && scrolls_with_document {
             let vp = self.viewport_scroll();
             x -= vp.x;
             y -= vp.y;
@@ -311,7 +315,8 @@ impl LayoutEngine {
             if b.transform.is_some() {
                 transformed.push(id);
             }
-            current = b.parent;
+            // The root box is its parent, but no transform of that reaches it.
+            current = b.parent.filter(|_| !b.in_initial_block);
         }
         if transformed.is_empty() {
             return (origin, None);
@@ -517,7 +522,7 @@ impl LayoutEngine {
         if let Some(frame) = self.border_frame(node) {
             return vec![frame];
         }
-        self.inline_fragment_rects(dom, node)
+        self.inline_fragment_rects(dom, node, true)
     }
 
     /// `getBoundingClientRect()`: the border box, or the union of inline
@@ -531,48 +536,28 @@ impl LayoutEngine {
 
     /// Per-line rects for an inline (non-box-generating) element: the runs
     /// and atomic inline boxes of the nearest ancestor IFC whose brush node
-    /// is `node` or a DOM descendant of it. Each is paired with the enclosing
-    /// IFC's transform — a non-replaced inline box cannot itself be transformed
-    /// (CSS Transforms §3), so the whole run shares one matrix.
+    /// is `node` or a descendant of it in the flat tree, which is the tree that
+    /// boxes are made from: what is in a slot is in the line of the slot. Each is
+    /// paired with the enclosing IFC's transform — a non-replaced inline box
+    /// cannot itself be transformed (CSS Transforms §3), so the whole run shares
+    /// one matrix. `include_scroll` is that of [`Self::absolute_origin`].
     fn inline_fragment_rects(
         &self,
         dom: &DomTree,
         node: NodeId,
+        include_scroll: bool,
     ) -> Vec<(Rect, Option<Transform2D>)> {
-        if dom.node(node).data().kind() != NodeKind::Element {
-            return Vec::new();
-        }
-        // Find the nearest ancestor that generates a box.
-        let mut ancestor = None;
-        for a in dom.ancestors(node) {
-            if let Some(b) = self.tree().box_for_node(a) {
-                ancestor = Some(b);
-                break;
-            }
-        }
-        let Some(mut ifc_box_id) = ancestor else {
+        let Some(ifc_box_id) = self.box_with_lines_of(dom, node) else {
             return Vec::new();
         };
-        // In a mixed container the inline run lives in an *anonymous* IFC
-        // box: the nearest boxed DOM ancestor is the container, so look for
-        // the anonymous descendant whose contributors include `node`.
-        if self.tree().box_(ifc_box_id).ifc.is_none() {
-            let Some(anon) = self.anonymous_ifc_of(ifc_box_id, node) else {
-                return Vec::new();
-            };
-            ifc_box_id = anon;
-        }
         let ifc_box = self.tree().box_(ifc_box_id);
         let Some(ifc) = ifc_box.ifc.as_ref() else {
             return Vec::new();
         };
-        if !ifc.contributors.contains(&node) {
-            return Vec::new();
-        }
 
-        let is_self_or_descendant = |candidate: NodeId| -> bool {
-            candidate == node || dom.ancestors(candidate).any(|a| a == node)
-        };
+        let ancestors = |of: NodeId| std::iter::successors(Some(of), |&n| dom.flat_tree_parent(n));
+        let is_self_or_descendant =
+            |candidate: NodeId| -> bool { ancestors(candidate).any(|a| a == node) };
 
         // Content-box origin of the IFC (parley coordinates are relative to it).
         // Inside a multi-column container this stays in the *flow*'s continuous
@@ -580,13 +565,15 @@ impl LayoutEngine {
         // (an inline spanning a column break therefore reports one rect per
         // column — a line never straddles a break, because line tops are exactly
         // where the breaks are taken).
-        let frame = self.multicol_frame(ifc_box_id, true);
+        let frame = self.multicol_frame(ifc_box_id, include_scroll);
         // The box the placed rects are measured from — the multicol flow, or the
         // IFC box itself — is also the box whose ancestor chain carries the
         // transform they are painted under.
         let anchor = frame.map_or(ifc_box_id, |(flow, _, _)| flow);
-        let (base, transform) = self.absolute_frame(anchor, true);
+        let (base, transform) = self.absolute_frame(anchor, include_scroll);
         let offset = frame.map_or(Point::ZERO, |(_, _, offset)| offset);
+        // TODO: a box that scrolls its own lines does not move them, here, in the
+        // hit test and in paint alike, nor do they count as its overflow.
         let content_x =
             offset.x + ifc_box.final_layout.border.left + ifc_box.final_layout.padding.left;
         let content_y =
@@ -628,6 +615,24 @@ impl LayoutEngine {
             }
         }
         rects
+    }
+
+    /// The box whose lines the inline element `node` is laid out in.
+    fn box_with_lines_of(&self, dom: &DomTree, node: NodeId) -> Option<BoxId> {
+        if dom.node(node).data().kind() != NodeKind::Element {
+            return None;
+        }
+        // The nearest ancestor with a box of its own.
+        let mut around =
+            std::iter::successors(dom.flat_tree_parent(node), |&n| dom.flat_tree_parent(n));
+        let boxed = around.find_map(|a| self.tree().box_for_node(a))?;
+        // In a mixed container the inline run lives in an *anonymous* IFC
+        // box: the nearest boxed ancestor is the container, so look for
+        // the anonymous descendant whose contributors include `node`.
+        match self.tree().box_(boxed).ifc.as_ref() {
+            Some(ifc) => ifc.contributors.contains(&node).then_some(boxed),
+            None => self.anonymous_ifc_of(boxed, node),
+        }
     }
 
     /// The anonymous descendant box whose IFC lists `node` as a contributor.
@@ -705,12 +710,27 @@ impl LayoutEngine {
 
     /// The `offset*` family (CSSOM-View `offsetParent` algorithm, without
     /// the `td/th/table` special cases beyond positioned/body ancestors).
+    ///
+    /// An inline element is where its first fragment is and as large as all of
+    /// them together. One without any, an empty `<span>` or a `<br>`, has no
+    /// answer: where in the line it stands is not recorded.
     #[must_use]
     pub fn offset_box(&self, dom: &DomTree, node: NodeId) -> Option<OffsetBox> {
-        let box_id = self.tree().box_for_node(node)?;
-        let layout_box = self.tree().box_(box_id);
-        let size = layout_box.final_layout.size;
-        let position = layout_box.position;
+        let (own, width, height, position) = match self.tree().box_for_node(node) {
+            Some(box_id) => {
+                let layout_box = self.tree().box_(box_id);
+                let size = layout_box.final_layout.size;
+                let own = self.absolute_origin(box_id, false);
+                (own, size.width, size.height, layout_box.position)
+            }
+            None => {
+                let fragments = self.inline_fragment_rects(dom, node, false);
+                let (&(first, _), rest) = fragments.split_first()?;
+                let all = rest.iter().fold(first, |all, (rect, _)| all.union(rect));
+                let size = all.size;
+                (first.origin, size.width, size.height, Position::Static)
+            }
+        };
 
         let is_body = |n: NodeId| -> bool {
             dom.node(n)
@@ -744,7 +764,6 @@ impl LayoutEngine {
             found
         };
 
-        let own = self.absolute_origin(box_id, false);
         let (left, top) = match parent {
             // A statically-positioned body as offsetParent reports offsets
             // relative to the initial containing block, *not* to its own padding
@@ -773,8 +792,8 @@ impl LayoutEngine {
             parent,
             left,
             top,
-            width: size.width,
-            height: size.height,
+            width,
+            height,
         })
     }
 
@@ -872,6 +891,14 @@ impl LayoutEngine {
                 (
                     (area.size.width, area.size.height),
                     (area.origin.x, area.origin.y),
+                )
+            }
+            (None, Some(root)) if b.in_initial_block => {
+                let viewport = self.viewport();
+                let location = self.tree().box_(root).final_layout.location;
+                (
+                    (viewport.width, viewport.height),
+                    (-location.x, -location.y),
                 )
             }
             (None, Some(p)) => {
@@ -984,7 +1011,26 @@ impl LayoutEngine {
         );
 
         let mut hits = Vec::new();
+        // What is in an element of the top layer, but laid out against the viewport,
+        // is not in its box.
+        let mut hoisted: HashMap<BoxId, Vec<BoxId>> = HashMap::new();
+        for &child in &self.tree().box_(root).children {
+            if let Some(layer) = self.tree().top_layer_box_of(child).filter(|&l| l != child) {
+                hoisted.entry(layer).or_default().push(child);
+            }
+        }
+        for &layer in self.tree().top_layer().iter().rev() {
+            let mut above = hoisted.remove(&layer).unwrap_or_default();
+            above.sort_by_key(|&child| (self.tree().box_(child).z_index, child.index()));
+            for child in above.into_iter().rev().chain([layer]) {
+                let child_pt = self.point_in_child(root, child, pt);
+                self.hit_box(dom, child, child_pt, &mut hits);
+            }
+        }
         self.hit_box(dom, root, pt, &mut hits);
+        // The pointer goes through all that a modal dialog blocks, which is
+        // below it.
+        hits.retain(|&node| !dom.is_inert(node));
 
         // Always report the document element last.
         if let Some(root_node) = self.tree().box_(root).dom_node
@@ -1008,6 +1054,20 @@ impl LayoutEngine {
             current = b.parent;
         }
         None
+    }
+
+    /// `pt`, which is relative to the border box of `parent`, relative to that of
+    /// its child.
+    fn point_in_child(&self, parent: BoxId, child: BoxId, pt: Point) -> Point {
+        let mut scroll = self.box_scroll_offset(parent);
+        // A point in the root box has the scroll of the document in it, which
+        // such a child does not follow.
+        if self.tree().is_fixed_to_viewport(child) {
+            let vp = self.viewport_scroll();
+            scroll = Point::new(scroll.x - vp.x, scroll.y - vp.y);
+        }
+        let location = self.tree().box_(child).final_layout.location;
+        Point::new(pt.x + scroll.x - location.x, pt.y + scroll.y - location.y)
     }
 
     /// Recursive hit test. `pt` is relative to `box_id`'s border-box origin.
@@ -1058,10 +1118,13 @@ impl LayoutEngine {
         } else if !clips || within_clip {
             // Children in top-to-bottom paint order: positioned z ≥ 0 above
             // in-flow above positioned z < 0; later siblings above earlier.
+            // The top layer has been asked before.
+            let is_root = b.parent.is_none();
             let mut ordered: Vec<(i32, i32, usize, BoxId)> = b
                 .children
                 .iter()
                 .enumerate()
+                .filter(|&(_, &child)| !is_root || self.tree().top_layer_box_of(child).is_none())
                 .map(|(idx, &child)| {
                     let cb = self.tree().box_(child);
                     let positioned = cb.position != Position::Static;
@@ -1079,13 +1142,8 @@ impl LayoutEngine {
 
             // All hitting siblings contribute (elementsFromPoint reports the
             // full stack, not just the topmost branch), in paint order.
-            let scroll = self.box_scroll_offset(box_id);
             for (priority, _, _, child) in ordered {
-                let child_layout = self.tree().box_(child).final_layout;
-                let child_pt = Point::new(
-                    pt.x + scroll.x - child_layout.location.x,
-                    pt.y + scroll.y - child_layout.location.y,
-                );
+                let child_pt = self.point_in_child(box_id, child, pt);
                 if priority == 0 {
                     below_text.push((child, child_pt));
                 } else {
@@ -1160,7 +1218,8 @@ impl LayoutEngine {
             // dedup guard covers the overlap case — an item with enough
             // `padding-left` to swallow its own marker.
             let reports_hit = match b.pseudo {
-                None | Some(PseudoBox::Marker) => true,
+                // A backdrop is that of the element, and all it can be hit by.
+                None | Some(PseudoBox::Marker | PseudoBox::Backdrop) => true,
                 Some(PseudoBox::Before | PseudoBox::After) => b
                     .dom_node
                     .is_some_and(|owner| self.tree().box_for_node(owner).is_none()),
@@ -1333,16 +1392,6 @@ impl LayoutEngine {
 
     // === scrollParent ===
 
-    /// Whether `box_id` is a `position: fixed` box whose containing block
-    /// (already resolved onto `box.parent` by `hoist_out_of_flow`) fell
-    /// straight through to the root with no real ancestor establishing one —
-    /// i.e. it is fixed to the viewport, which nothing DOM-observable
-    /// scrolls.
-    fn stuck_to_viewport(&self, box_id: BoxId, root: BoxId) -> bool {
-        self.tree().box_(box_id).position == Position::Fixed
-            && self.tree().box_(box_id).parent == Some(root)
-    }
-
     /// Whether `node`'s own principal box is a scroll container on either axis.
     ///
     /// [`Self::scroll_parent`] answers a strictly *ancestor* question (it is
@@ -1374,20 +1423,20 @@ impl LayoutEngine {
     /// first layout (`positioning::containing_block`), so the plain
     /// box-tree `parent` chain used below *is* the containing-block chain,
     /// for in-flow and out-of-flow boxes alike — including the flat tree,
-    /// since the box tree is built from `flat_tree_children`.
+    /// since the box tree is built from `flat_tree_children`. An inline element
+    /// starts at the box that its lines are in, which may scroll them itself.
     #[must_use]
     pub fn scroll_parent(&self, dom: &DomTree, element: NodeId) -> ScrollParent {
         let Some(root) = self.tree().root() else {
             return ScrollParent::None;
         };
-        let Some(box_id) = self.tree().box_for_node(element) else {
-            return ScrollParent::None;
+        let mut ancestor = match self.tree().box_for_node(element) {
+            Some(own) if own == root || self.tree().is_fixed_to_viewport(own) => {
+                return ScrollParent::None;
+            }
+            Some(own) => self.tree().box_(own).parent,
+            None => self.box_with_lines_of(dom, element),
         };
-        if box_id == root || self.stuck_to_viewport(box_id, root) {
-            return ScrollParent::None;
-        }
-
-        let mut ancestor = self.tree().box_(box_id).parent;
         loop {
             let Some(current) = ancestor else {
                 return ScrollParent::None;
@@ -1404,7 +1453,7 @@ impl LayoutEngine {
             {
                 return ScrollParent::Element(node);
             }
-            if self.stuck_to_viewport(current, root) {
+            if self.tree().is_fixed_to_viewport(current) {
                 return ScrollParent::None;
             }
             ancestor = self.tree().box_(current).parent;

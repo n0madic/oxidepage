@@ -73,6 +73,9 @@ enum Activation {
     /// ancestor that would otherwise be activated, because the activation
     /// target is the innermost element that has a behavior at all.
     Label { control: Option<NodeId> },
+    /// The summary of a `<details>`: open it, or close it. Not if the click
+    /// started on interactive content inside, which has a use of its own.
+    Summary { toggles: bool },
 }
 
 /// The DOM spec's **activation target**: the nearest inclusive ancestor with an
@@ -158,6 +161,9 @@ fn activation_kind(
         "label" => Some(Activation::Label {
             control: label_forward_target(dom, id, clicked),
         }),
+        "summary" => dom.details_of_summary(id).map(|_| Activation::Summary {
+            toggles: !is_on_interactive_content(dom, id, clicked),
+        }),
         _ => None,
     }
 }
@@ -173,19 +179,16 @@ fn label_forward_target(dom: &DomTree, label: NodeId, clicked: NodeId) -> Option
     if control == clicked {
         return None;
     }
-    // "Interactive content" between the click and the label: its own activation
-    // (or lack of one) is what the click means, so the label stays out of it.
-    let mut current = Some(clicked);
-    while let Some(id) = current {
-        if id == label {
-            break;
-        }
-        if is_interactive_content(dom, id) {
-            return None;
-        }
-        current = dom.flat_tree_parent(id);
-    }
-    Some(control)
+    (!is_on_interactive_content(dom, label, clicked)).then_some(control)
+}
+
+/// Whether there is **interactive content** between `clicked` and `element`,
+/// which is around it: the activation of that, or the lack of one, is what the
+/// click means then, and `element` stays out of it.
+fn is_on_interactive_content(dom: &DomTree, element: NodeId, clicked: NodeId) -> bool {
+    std::iter::successors(Some(clicked), |&id| dom.flat_tree_parent(id))
+        .take_while(|&id| id != element)
+        .any(|id| is_interactive_content(dom, id))
 }
 
 /// HTML's **interactive content** category, restricted to the elements this
@@ -387,6 +390,18 @@ fn run_activation(
                 click(cx, control)?;
             }
         }
+        Activation::Summary { toggles } => {
+            let mut dom = cx.state.dom.borrow_mut();
+            // Asked again: a listener may have moved the summary.
+            if toggles && let Some(details) = dom.details_of_summary(node) {
+                let open = oxidepage_dom::node::attr_name("open".into());
+                if dom.is_open_details(details) {
+                    dom.remove_attribute(details, &open);
+                } else {
+                    dom.set_attribute(details, open, "".into());
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -513,9 +528,13 @@ fn follow_hyperlink(cx: &BindCx<'_>, node: NodeId) {
 /// `focus{in,out}` pair does. jQuery delegates focus handling through
 /// `focusin`, so both halves matter.
 pub(crate) fn focus(cx: &BindCx<'_>, this: NodeId) -> Result<(), JsThrow> {
-    // A disabled control cannot take focus.
-    if cx.state.dom.borrow().is_actually_disabled(this) {
-        return Ok(());
+    {
+        // Neither a disabled control can take focus, nor what a modal dialog
+        // blocks.
+        let dom = cx.state.dom.borrow();
+        if dom.is_actually_disabled(this) || dom.is_inert(this) {
+            return Ok(());
+        }
     }
     move_focus(cx, Some(this))
 }

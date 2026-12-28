@@ -122,7 +122,10 @@ fn resolve_recursive(tree: &mut LayoutTree, box_id: BoxId) -> Rect {
         // wider than its `clientWidth` for every bullet on the page.
         let is_marker = tree.box_(child).is_outside_marker();
         let contribution = resolve_recursive(tree, child);
-        if !is_multicol && !is_marker {
+        // Neither does the document get longer by what does not scroll with it:
+        // a bar that waits below the edge of the viewport cannot be scrolled to.
+        let is_fixed = tree.is_fixed_to_viewport(child);
+        if !is_multicol && !is_marker && !is_fixed {
             children_extent = children_extent.union(&contribution);
             let m = tree.box_(child).final_layout.margin;
             if x_end_positive {

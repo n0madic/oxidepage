@@ -454,6 +454,68 @@ fn viewport_scroll_clamps_and_shifts() {
     assert_eq!(result.x, 0.0);
 }
 
+fn rect(dom: &DomTree, layout: &LayoutEngine, id: &str) -> [f32; 4] {
+    let rect = layout.border_box(find_by_id(dom, id)).unwrap();
+    [
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+    ]
+}
+
+/// What nothing around it contains is placed in the viewport (800x600 here), however
+/// long the page is. Only the fixed ones stay there when the page scrolls.
+#[test]
+fn a_box_that_nothing_contains_is_placed_in_the_viewport() {
+    for (height, can_scroll) in [(3000, true), (50, false)] {
+        let (dom, _s, mut layout) = setup(&format!(
+            "<body style='margin: 0'><div style='height: {height}px'></div>\
+             <div id=bar style='position: fixed; bottom: 0; width: 50px; height: 20px'></div>\
+             <div id=all style='position: fixed; inset: 0'></div>\
+             <div id=middle style='position: fixed; inset: 0; margin: auto; width: 100px;\
+               height: 50%'></div>\
+             <div id=abs style='position: absolute; bottom: 0; right: 0; width: 30px;\
+               height: 10%'></div>\
+             <div id=below style='position: fixed; top: 5000px; width: 9px; height: 9px'></div>",
+        ));
+        let is = |layout: &LayoutEngine, id, expected| {
+            assert_eq!(rect(&dom, layout, id), expected, "{id}, {height}px");
+        };
+        is(&layout, "bar", [0.0, 580.0, 50.0, 20.0]);
+        is(&layout, "all", [0.0, 0.0, 800.0, 600.0]);
+        is(&layout, "middle", [350.0, 150.0, 100.0, 300.0]);
+        is(&layout, "abs", [770.0, 540.0, 30.0, 60.0]);
+        let bar = find_by_id(&dom, "bar");
+        let all = find_by_id(&dom, "all");
+        let used = layout.used_box_values(bar).unwrap();
+        let inset = [580.0, 750.0, 0.0, 0.0].map(Some);
+        assert_eq!(used.inset, inset, "{height}px");
+
+        // The one far below adds nothing to what can be scrolled to.
+        let y = layout.set_viewport_scroll(0.0, 400.0).y;
+        assert_eq!(y, if can_scroll { 400.0 } else { 0.0 });
+        is(&layout, "bar", [0.0, 580.0, 50.0, 20.0]);
+        is(&layout, "all", [0.0, 0.0, 800.0, 600.0]);
+        is(&layout, "abs", [770.0, 540.0 - y, 30.0, 60.0]);
+        let hits = layout.elements_from_point(&dom, 5.0, 595.0);
+        assert_eq!(hits[..2], [all, bar], "{height}px");
+    }
+}
+
+/// The scroll of the document is not that of a transformed box, which contains
+/// fixed ones.
+#[test]
+fn a_fixed_box_in_a_transformed_one_scrolls_with_it() {
+    let (dom, _s, mut layout) = setup(
+        "<body style='margin: 0'><div style='height: 3000px; transform: translateX(10px)'>\
+         <div id=in style='position: fixed; top: 700px; left: 0; width: 5px; height: 5px'>\
+         </div></div>",
+    );
+    layout.set_viewport_scroll(0.0, 400.0);
+    assert_eq!(rect(&dom, &layout, "in"), [10.0, 300.0, 5.0, 5.0]);
+}
+
 #[test]
 fn used_box_values_reflect_layout() {
     let (dom, _s, layout) = setup(

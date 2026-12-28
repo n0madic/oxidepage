@@ -176,6 +176,15 @@ impl Surface {
     }
 }
 
+/// What is at the top left corner of the picture, in CSS px.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Offsets {
+    /// In coordinates of the document.
+    pub document: oxidepage_base::Point,
+    /// In coordinates of the viewport. Zero if the picture is that of the viewport.
+    pub viewport: oxidepage_base::Point,
+}
+
 /// The rasterization state: a stack of draw surfaces (base + opacity layers),
 /// each with its own clip stack.
 pub(crate) struct Canvas {
@@ -198,10 +207,10 @@ pub(crate) struct Canvas {
     /// unscrolled; document-anchored content is translated by `-scroll` at draw
     /// time (innermost, i.e. before any CSS `transform`), reproducing the
     /// geometry a scroll-baked list would have had.
-    scroll: oxidepage_base::Point,
+    offsets: Offsets,
     /// Nesting depth of viewport-anchored (`position: fixed`) subtrees, toggled
     /// by the `PushViewportAnchor` / `PopViewportAnchor` markers. While non-zero
-    /// the document scroll is suppressed, pinning the content to the viewport.
+    /// content is translated by [`Offsets::viewport`], pinning it to the viewport.
     viewport_anchor: u32,
     /// Nesting depth of clips that leave nothing visible. While non-zero no item
     /// paints.
@@ -235,7 +244,7 @@ impl Canvas {
         height: u32,
         scale: f32,
         background: PaintColor,
-        scroll: oxidepage_base::Point,
+        offsets: Offsets,
     ) -> Option<Self> {
         let mut base = Pixmap::new(width, height)?;
         base.fill(skia_color(background));
@@ -255,7 +264,7 @@ impl Canvas {
             scale: Transform::from_scale(scale, scale),
             ctm: Transform::identity(),
             ctm_stack: Vec::new(),
-            scroll,
+            offsets,
             viewport_anchor: 0,
             suppressed: 0,
             dpr: scale,
@@ -297,13 +306,13 @@ impl Canvas {
     }
 
     /// The document scroll to apply to the content currently being drawn: the
-    /// live scroll for document-anchored content, zero inside a viewport anchor
-    /// (`position: fixed`, which stays pinned).
+    /// live scroll for document-anchored content, that of the viewport itself
+    /// inside a viewport anchor (`position: fixed`, which stays pinned).
     fn content_scroll(&self) -> oxidepage_base::Point {
         if self.viewport_anchor > 0 {
-            oxidepage_base::Point::ZERO
+            self.offsets.viewport
         } else {
-            self.scroll
+            self.offsets.document
         }
     }
 
@@ -1056,8 +1065,8 @@ mod tests {
     /// image, which rasterizes to the device size, is keyed by that size.
     #[test]
     fn raster_pixmap_is_cached_per_id_across_device_sizes() {
-        let mut canvas = Canvas::new(16, 16, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
-            .expect("canvas");
+        let mut canvas =
+            Canvas::new(16, 16, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         let image = checker();
         let first = canvas
             .image_pixmap(ImageId(7), &image, (10, 10))
@@ -1077,14 +1086,8 @@ mod tests {
     /// vector image is rasterized at.
     #[test]
     fn device_size_includes_the_canvas_scale() {
-        let canvas = Canvas::new(
-            200,
-            200,
-            2.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let canvas =
+            Canvas::new(200, 200, 2.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         assert_eq!(
             canvas.device_size(Rect::from_xywh(0.0, 0.0, 50.0, 50.0)),
             Some((100, 100))
@@ -1095,14 +1098,8 @@ mod tests {
     /// pixmap is requested, rather than a 1×1 rasterization being blown up.
     #[test]
     fn device_size_rejects_a_collapsed_rect() {
-        let canvas = Canvas::new(
-            200,
-            200,
-            1.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let canvas =
+            Canvas::new(200, 200, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         assert_eq!(
             canvas.device_size(Rect::from_xywh(0.0, 0.0, 0.0, 50.0)),
             None
@@ -1130,8 +1127,8 @@ mod tests {
     /// drawn without its text clip would be a slab over the text.
     #[test]
     fn a_refused_text_clip_hides_its_content() {
-        let mut canvas = Canvas::new(20, 20, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
-            .expect("canvas");
+        let mut canvas =
+            Canvas::new(20, 20, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         let resources = ResourceTable::default();
         let whole = Rect::from_xywh(0.0, 0.0, 20.0, 20.0);
         let fill = |color| DisplayItem::Fill {
@@ -1163,14 +1160,8 @@ mod tests {
     /// the whole canvas (finding H1 — the core memory bound).
     #[test]
     fn layer_pixmap_tracks_the_clip_not_the_canvas() {
-        let mut canvas = Canvas::new(
-            200,
-            200,
-            1.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let mut canvas =
+            Canvas::new(200, 200, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         push_rect_clip(&mut canvas, Rect::from_xywh(10.0, 20.0, 40.0, 30.0));
         canvas.push_layer(0.5, Transform2D::IDENTITY);
         let layer = canvas.surfaces.last().expect("layer surface");
@@ -1186,8 +1177,8 @@ mod tests {
     /// to), and the depth cap still bounds how many can stack.
     #[test]
     fn layer_depth_is_capped() {
-        let mut canvas = Canvas::new(64, 64, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
-            .expect("canvas");
+        let mut canvas =
+            Canvas::new(64, 64, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         // Push far more layers than the cap; excess ones must not allocate.
         for _ in 0..(MAX_LAYER_DEPTH + 50) {
             canvas.push_layer(0.9, Transform2D::IDENTITY);
@@ -1207,8 +1198,8 @@ mod tests {
     /// Clip depth is capped per surface; excess clips allocate no mask.
     #[test]
     fn clip_depth_is_capped() {
-        let mut canvas = Canvas::new(64, 64, 1.0, PaintColor::WHITE, oxidepage_base::Point::ZERO)
-            .expect("canvas");
+        let mut canvas =
+            Canvas::new(64, 64, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         for _ in 0..(MAX_CLIP_DEPTH + 50) {
             push_rect_clip(&mut canvas, Rect::from_xywh(0.0, 0.0, 32.0, 32.0));
         }
@@ -1227,14 +1218,8 @@ mod tests {
     /// N-per-level full-canvas allocations this would be gigabytes.
     #[test]
     fn deep_nesting_is_bounded() {
-        let mut canvas = Canvas::new(
-            256,
-            256,
-            1.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let mut canvas =
+            Canvas::new(256, 256, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         let list = empty_list(256.0, 256.0);
         let mut items = Vec::new();
         for i in 0..500 {
@@ -1269,14 +1254,8 @@ mod tests {
     #[test]
     fn unclipped_layer_nesting_is_bounded_by_the_byte_budget() {
         let side = 2048u32; // 16 MiB per full-canvas layer
-        let mut canvas = Canvas::new(
-            side,
-            side,
-            1.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let mut canvas =
+            Canvas::new(side, side, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
 
         let mut peak_surfaces = 1;
         for _ in 0..MAX_LAYER_DEPTH {
@@ -1305,14 +1284,8 @@ mod tests {
     /// pop-time compositing is what makes this cheap enough to also exercise.
     #[test]
     fn effect_budget_is_refunded_on_pop() {
-        let mut canvas = Canvas::new(
-            256,
-            256,
-            1.0,
-            PaintColor::WHITE,
-            oxidepage_base::Point::ZERO,
-        )
-        .expect("canvas");
+        let mut canvas =
+            Canvas::new(256, 256, 1.0, PaintColor::WHITE, Offsets::default()).expect("canvas");
         let list = empty_list(256.0, 256.0);
         let items = vec![
             DisplayItem::PushLayer {

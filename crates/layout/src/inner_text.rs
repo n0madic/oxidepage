@@ -36,6 +36,10 @@ pub fn inner_text(dom: &DomTree, element: NodeId) -> Option<String> {
     if !is_being_rendered(dom, element) {
         return None;
     }
+    // Rendered, for it could be opened at any time, but no text of it is.
+    if dom.is_hidden_by_details(element) {
+        return Some(String::new());
+    }
     let mut walk = Walk {
         dom,
         out: Output::default(),
@@ -229,6 +233,8 @@ enum Accepts {
     Options,
     /// `<optgroup>`: options only.
     GroupedOptions,
+    /// A `<details>` that is closed: its summary only.
+    Summary,
     /// Only children a slot of the shadow root shows.
     Slotted,
     /// Inside `<svg>` but outside `<text>`: elements, but no character data.
@@ -249,6 +255,8 @@ impl Context {
         } else if dom.is_slot_element(element) && !dom.assigned_slot_nodes(element).is_empty() {
             // Fallback content, displaced by what is assigned.
             Accepts::Nothing
+        } else if dom.is_closed_details(element) {
+            Accepts::Summary
         } else if is_html && tag == "select" {
             Accepts::Options
         } else if is_html && tag == "optgroup" {
@@ -394,6 +402,7 @@ impl Walk<'_> {
             Accepts::All => true,
             Accepts::Nothing => false,
             Accepts::Slotted => self.dom.assigned_slot(node).is_some(),
+            Accepts::Summary => self.dom.details_of_summary(node).is_some(),
             Accepts::Options => self.is_html(node, &["option", "optgroup"]),
             Accepts::GroupedOptions => self.is_html(node, &["option"]),
             Accepts::Elements => self.dom.node(node).as_element().is_some(),

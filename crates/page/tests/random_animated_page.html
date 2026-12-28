@@ -32,8 +32,9 @@ const root = host.attachShadow({ mode: 'open' });
 root.innerHTML = `<style>${css}</style><slot></slot>`;
 
 const names = () => one(['g', 'l', 'm', 'n', 'k', 'h', 'g n', 'l h', 'm n', 'n l']);
-const markup = () => Array.from({ length: 1 + random(4) },
-  () => `<p class="${names()}">x<b class="${names()}">y</b></p>`).join('');
+const paragraph = () => `<p class="${names()}">x<b class="${names()}">y</b></p>`;
+const markup = () => Array.from({ length: 1 + random(4) }, () => random(4) ? paragraph() :
+  `<dialog class="${names()}">${paragraph()}<input></dialog>`).join('');
 const nodes = () => {
   const parent = document.createElement('div');
   parent.innerHTML = markup();
@@ -48,8 +49,17 @@ const inside = () => {
   }
   return inner.querySelector('div') ?? inner.body;
 };
-const all = () => [document, root, inside()].flatMap(at => [...at.querySelectorAll('p, b')]);
+const all = () => [document, root, inside()].flatMap(at => [...at.querySelectorAll('p, b, dialog')]);
 const pick = () => one(all()) ?? document.createElement('p');
+// One that is open already or is not in a document cannot be made modal.
+const dialog = () => {
+  const found = all().filter(e => e.localName === 'dialog');
+  return one(found) ?? document.createElement('dialog');
+};
+const showModal = () => {
+  const it = dialog();
+  if (it.isConnected && !it.open && it.ownerDocument.defaultView) it.showModal();
+};
 
 const changes = [
   () => { plain.innerHTML = markup(); },
@@ -86,6 +96,12 @@ const changes = [
     plain.replaceWith(other);
     other.id = 'plain';
   },
+  showModal,
+  showModal,
+  () => { dialog().close('x'); },
+  () => { dialog().toggleAttribute('open'); },
+  () => { dialog().focus(); },
+  () => { document.elementFromPoint(random(800), random(600)); },
   () => { pick().offsetWidth; },
   () => { getComputedStyle(pick()).opacity; },
 ];
@@ -99,7 +115,8 @@ function step() {
   }
 }
 for (const type of ['animationstart', 'animationiteration', 'animationend', 'animationcancel',
-  'transitionrun', 'transitionend', 'transitioncancel']) {
+  'transitionrun', 'transitionend', 'transitioncancel', 'beforetoggle', 'toggle', 'close',
+  'focus']) {
   document.addEventListener(type, () => { events++; if (!random(3)) step(); }, true);
 }
 const timer = setInterval(() => { step(); if (steps >= STEPS) clearInterval(timer); }, INTERVAL);

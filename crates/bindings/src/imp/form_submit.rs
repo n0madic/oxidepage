@@ -15,8 +15,7 @@
 //! Deliberately not implemented (each would be a fake, not a simplification):
 //! `<input type=image>` (not a listed control, so it has no coordinates to
 //! submit), the `formdata` event, constraint validation (`novalidate` is
-//! reflected but nothing validates), `method=dialog`, and `javascript:` action
-//! URLs. Each of those warns rather than silently doing the wrong thing.
+//! reflected but nothing validates), and `javascript:` action URLs. Each of those warns rather than silently doing the wrong thing.
 
 use oxidepage_base::{DomExceptionKind, NodeId};
 use oxidepage_dom::DomTree;
@@ -99,9 +98,28 @@ fn fire_submit_event(
 }
 
 fn submit_inner(cx: &BindCx<'_>, form: NodeId, submitter: Option<NodeId>) -> Result<(), JsThrow> {
+    // The method attribute is an enumerated attribute whose invalid-value
+    // default is `get`.
+    let (method, dialog) = {
+        let dom = cx.state.dom.borrow();
+        let method = submitter
+            .and_then(|s| attr(&dom, s, "formmethod"))
+            .or_else(|| attr(&dom, form, "method"));
+        let method = method.unwrap_or_default().to_ascii_lowercase();
+        (method, dom.dialog_around(form))
+    };
+    // This one sends nothing: it closes the dialog that the form is in, if any,
+    // and the button says with which result.
+    if method == "dialog" {
+        let Some(dialog) = dialog else {
+            return Ok(());
+        };
+        let result = submitter.and_then(|s| attr(&cx.state.dom.borrow(), s, "value"));
+        return crate::imp::html_dialog_element::close(cx, dialog, result);
+    }
     // The form's own browsing context, whichever window submits it.
     let frame = cx.frame_for(form);
-    let plan = match plan_submission(cx, &frame, form, submitter) {
+    let plan = match plan_submission(cx, &frame, form, submitter, method == "post") {
         Some(plan) => plan,
         None => return Ok(()),
     };
@@ -141,8 +159,9 @@ fn plan_submission(
     frame: &FrameShared,
     form: NodeId,
     submitter: Option<NodeId>,
+    post: bool,
 ) -> Option<Plan> {
-    let (raw_action, raw_method, raw_enctype, document_url) = {
+    let (raw_action, raw_enctype, document_url) = {
         let dom = cx.state.dom.borrow();
         let overridden = |form_attr: &str, own_attr: &str| {
             submitter
@@ -151,7 +170,6 @@ fn plan_submission(
         };
         (
             overridden("formaction", "action"),
-            overridden("formmethod", "method"),
             overridden("formenctype", "enctype"),
             // The **submitting** document's URL: an empty `action` is its own
             // URL, and a relative one resolves against it. `dom.document_url()`
@@ -190,15 +208,6 @@ fn plan_submission(
         cx.warn("form submission: `javascript:` action URLs are not implemented");
         return None;
     }
-
-    // The method attribute is an enumerated attribute whose invalid-value
-    // default is `get`.
-    let method = raw_method.unwrap_or_default().to_ascii_lowercase();
-    if method == "dialog" {
-        cx.warn("form submission: `method=dialog` is not implemented (no `<dialog>` support)");
-        return None;
-    }
-    let post = method == "post";
 
     let enctype = match raw_enctype.unwrap_or_default().to_ascii_lowercase().trim() {
         MULTIPART => MULTIPART,
@@ -368,6 +377,21 @@ pub(crate) fn request_submit(
         }
     }
     submit(cx, form, submitter, /* fire_event */ true)
+}
+
+/// Enter in a text control of `form`, which is a click on its default button: the
+/// first submit button. A disabled one keeps the form from being submitted so, and
+/// one without any is submitted as it is.
+pub(crate) fn submit_implicitly(cx: &BindCx<'_>, form: NodeId) -> Result<(), JsThrow> {
+    let default_button = {
+        let dom = cx.state.dom.borrow();
+        let mut controls = dom.form_controls(form).into_iter();
+        controls.find(|&control| is_submit_button(&dom, control))
+    };
+    match default_button {
+        Some(button) => crate::imp::interaction::click(cx, button),
+        None => submit(cx, form, None, /* fire_event */ true),
+    }
 }
 
 /// Whether `node` is a submit button — `<button>` with a missing/`submit`

@@ -755,6 +755,84 @@ fn page_close_destroys_the_target() {
     );
 }
 
+/// What Playwright does for a context with a viewport: the window first, then the
+/// device. The window keeps its size meanwhile and gives it back at the end.
+#[test]
+fn a_page_has_a_window_of_the_size_of_its_viewport() {
+    let harness = Harness::start();
+    let (mut client, session, target) = harness.attached();
+    let (_, other_session, other) = harness.attached();
+    let size = |client: &mut common::Client| -> String {
+        let expression = "[innerWidth, innerHeight, devicePixelRatio].join()";
+        let params = json!({ "expression": expression, "returnByValue": true });
+        let result = client.call_on(&session, "Runtime.evaluate", params);
+        result["result"]["value"].as_str().expect("text").to_owned()
+    };
+    let initial = size(&mut client);
+
+    let window = client.call_on(&session, "Browser.getWindowForTarget", json!({}));
+    let id = window["windowId"].as_u64().expect("a number");
+    assert_ne!(id, 0, "a driver takes 0 for no window");
+    let bounds = &window["bounds"];
+    assert_eq!(
+        initial,
+        format!("{},{},1", bounds["width"], bounds["height"])
+    );
+    assert_eq!(bounds["windowState"], "normal");
+    let named = client.call("Browser.getWindowForTarget", json!({ "targetId": target }));
+    assert_eq!(named["windowId"], id);
+    let of_other = client.call("Browser.getWindowForTarget", json!({ "targetId": other }));
+    assert_ne!(of_other["windowId"], id, "{other_session} has its own");
+
+    let resize = |width: u32| json!({ "windowId": id, "bounds": { "width": width } });
+    client.call_on(&session, "Browser.setWindowBounds", resize(700));
+    let narrow = size(&mut client);
+    assert_eq!(narrow, format!("700,{},1", bounds["height"]));
+
+    client.call_on(
+        &session,
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": 500, "height": 400, "deviceScaleFactor": 2, "mobile": false }),
+    );
+    client.call_on(&session, "Browser.setWindowBounds", resize(800));
+    assert_eq!(size(&mut client), "500,400,2", "the device stays");
+    let bounds_now = client.call("Browser.getWindowBounds", json!({ "windowId": id }));
+    assert_eq!(bounds_now["bounds"]["width"], 800);
+    client.call_on(&session, "Emulation.clearDeviceMetricsOverride", json!({}));
+    assert_eq!(size(&mut client), format!("800,{},1", bounds["height"]));
+}
+
+#[test]
+fn a_window_does_only_what_is_possible_without_a_screen() {
+    let harness = Harness::start();
+    let (mut client, session, _target) = harness.attached();
+    let window = client.call_on(&session, "Browser.getWindowForTarget", json!({}));
+    let id = window["windowId"].clone();
+    for (bounds, says) in [
+        (
+            json!({ "windowState": "maximized" }),
+            "no state but `normal`",
+        ),
+        (json!({ "left": 10 }), "no screen to move"),
+        (json!({ "width": 0 }), "a width and a height"),
+    ] {
+        let params = json!({ "windowId": id, "bounds": bounds });
+        let error = client
+            .try_call("Browser.setWindowBounds", params)
+            .unwrap_err();
+        assert!(error["message"].as_str().unwrap().contains(says), "{error}");
+    }
+    let params = json!({ "windowId": 9999 });
+    let error = client
+        .try_call("Browser.getWindowBounds", params)
+        .unwrap_err();
+    assert_eq!(error["message"], "Browser window not found");
+    let error = client
+        .try_call("Browser.getWindowForTarget", json!({}))
+        .unwrap_err();
+    assert!(error["message"].as_str().unwrap().contains("sessionId"));
+}
+
 #[test]
 fn page_commands_require_a_session() {
     let harness = Harness::start();

@@ -816,6 +816,52 @@ try {
     assertEqual(missing, 'rejected', 'a missing module');
   });
 
+  // Puppeteer clicks at a quad of the element, and refuses one without a size.
+  await check('controls and inline elements are clicked', async () => {
+    await page.goto(`${base}/controls.html`);
+    for (const id of ['link', 'span', 'box', 'radio', 'send']) {
+      await within(10_000, id, page.click(`#${id}`));
+    }
+    const state = await page.evaluate(() => {
+      const of = (id) => document.getElementById(id);
+      return [
+        location.hash, window.clicked, of('box').checked, of('radio').checked, window.submitted,
+      ].join();
+    });
+    assertEqual(state, '#read,span,true,true,Send', 'what the clicks did');
+    await within(10_000, 'far', page.click('#far'));
+    assertEqual(await page.evaluate(() => location.hash), '#far', 'what has to be scrolled to');
+  });
+
+  await check('what is closed is not visible', async () => {
+    await page.goto(`${base}/controls.html`);
+    const seen = async () => {
+      const all = [await page.$('#more'), await page.$('#question')];
+      return (await Promise.all(all.map((element) => element.isVisible()))).join();
+    };
+    assertEqual(await seen(), 'false,false', 'closed');
+    await within(10_000, 'summary', page.click('summary'));
+    assertEqual(await seen(), 'true,false', 'after a click on the summary');
+  });
+
+  await check('a modal dialog is worked in and blocks the page', async () => {
+    await page.goto(`${base}/controls.html`);
+    await within(10_000, 'ask', page.click('#ask'));
+    await within(10_000, 'modal', page.waitForSelector('#modal', { visible: true }));
+    // The click lands on what is there, and that is the backdrop.
+    await within(10_000, 'span', page.click('#span'));
+    assertEqual(await page.evaluate(() => window.clicked), undefined, 'the page behind it');
+    await page.type('#name', 'me');
+    assertEqual(await page.$eval('#name', (field) => field.value), 'me', 'what was typed');
+    await within(10_000, 'yes', page.click('#yes'));
+    assertEqual(await page.evaluate(() => window.answer), 'yes', 'the answer');
+    await within(10_000, 'ask', page.click('#ask'));
+    await page.keyboard.press('Escape');
+    assertEqual(await page.$eval('#modal', (modal) => modal.open), false, 'after Escape');
+    await within(10_000, 'span', page.click('#span'));
+    assertEqual(await page.evaluate(() => window.clicked), 'span', 'the page afterwards');
+  });
+
 } finally {
   // `disconnect`, not `close`: the endpoint is owned by the runner, which stops
   // it when the harness exits. `browser.close()` here would race the runner's

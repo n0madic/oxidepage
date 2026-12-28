@@ -213,8 +213,8 @@ pub fn block_remove(block: &mut PropertyDeclarationBlock, name: &str) -> String 
 pub struct UnsupportedPseudo;
 
 /// Resolves a `getComputedStyle` pseudo-element argument to a stylo
-/// [`PseudoElement`]. `None`/empty means the element itself; only `::before`
-/// and `::after` are supported (ADR-0005 v1 scope). Returns
+/// [`PseudoElement`]. `None`/empty means the element itself; only `::before`,
+/// `::after` and `::backdrop` are supported (ADR-0005 v1 scope). Returns
 /// [`UnsupportedPseudo`] for a syntactically present but unsupported pseudo (the
 /// caller returns `null`).
 pub fn parse_pseudo(pseudo: Option<&str>) -> Result<Option<PseudoElement>, UnsupportedPseudo> {
@@ -232,6 +232,7 @@ pub fn parse_pseudo(pseudo: Option<&str>) -> Result<Option<PseudoElement>, Unsup
     match name.to_ascii_lowercase().as_str() {
         "before" => Ok(Some(PseudoElement::Before)),
         "after" => Ok(Some(PseudoElement::After)),
+        "backdrop" => Ok(Some(PseudoElement::Backdrop)),
         _ => Err(UnsupportedPseudo),
     }
 }

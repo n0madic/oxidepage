@@ -147,6 +147,7 @@ rectangle in document coordinates is exactly `size = clip.size, scroll = clip.or
 `render_clipped` is a four-line entry point and `RasterOptions` is **untouched**, which keeps
 `xtask/src/reftest.rs` and the whole reftest corpus out of the blast radius. `position: fixed`
 content pins to the clip's own top-left, as it would in a viewport at that scroll position.
+(**Amended by ADR-0064, D6:** it is where the viewport is in the document.)
 
 JPEG cost a dependency edge rather than a build: the workspace already carries `image` with
 the `jpeg` feature, and `paint` already pulls it in. The format choice belongs at the page

@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use oxidepage_base::{DomExceptionKind, FrameId, NodeId};
+use oxidepage_dom::DueEvent;
 use oxidepage_js::{JsThrow, JsValue};
 
 use crate::clone::SerializedValue;
@@ -160,6 +161,13 @@ pub struct AnimationFields {
     pub pseudo_element: String,
 }
 
+/// What a `ToggleEvent` says: `"open"` or `"closed"`, twice.
+#[derive(Clone, Default)]
+pub struct ToggleFields {
+    pub old_state: String,
+    pub new_state: String,
+}
+
 /// Which subinterface a [`UiPayload`] belongs to. The variant *is* the brand:
 /// a `MouseEvent` getter on a `KeyboardEvent` receiver fails here rather than
 /// on the wrapper's prototype, which is what makes every interface's members
@@ -196,6 +204,8 @@ pub enum UiKind {
     /// `AnimationEvent` and `TransitionEvent`, no UI events either.
     Animation(Box<AnimationFields>),
     Transition(Box<AnimationFields>),
+    /// `ToggleEvent`, neither.
+    Toggle(Box<ToggleFields>),
 }
 
 /// The typed payload of a UI event.
@@ -1787,6 +1797,41 @@ pub fn fire_animation_event(
     dispatch_event(cx, EventTargetKey::Node(event.node), &data)?;
     crate::microtask_checkpoint(cx);
     Ok(())
+}
+
+/// Dispatches an event that was due for an element, as a task of its own.
+pub fn fire_due_event(cx: &BindCx<'_>, event: &DueEvent) -> Result<(), JsThrow> {
+    match event {
+        DueEvent::Toggle(toggle) => {
+            fire_toggle_event(cx, "toggle", toggle, false)?;
+            crate::microtask_checkpoint(cx);
+            Ok(())
+        }
+        DueEvent::Close(dialog) => {
+            fire_simple_event(cx, EventTargetKey::Node(*dialog), "close", false)
+        }
+    }
+}
+
+/// Dispatches the `toggle` or `beforetoggle` of an element that was opened or
+/// closed, or is about to be. `false` if a listener has cancelled it.
+pub(crate) fn fire_toggle_event(
+    cx: &BindCx<'_>,
+    event_type: &str,
+    toggle: &oxidepage_dom::Toggle,
+    cancelable: bool,
+) -> Result<bool, JsThrow> {
+    let state = |open: bool| if open { "open" } else { "closed" }.to_owned();
+    let fields = Box::new(ToggleFields {
+        old_state: state(toggle.was_open),
+        new_state: state(toggle.is_open),
+    });
+    let mut data = EventData::new(event_type.to_owned(), false, cancelable, false)
+        .with_ui(UiPayload::new(UiKind::Toggle(fields)));
+    data.is_trusted = true;
+    data.time_stamp = cx.now_ms();
+    let data = cx.new_event_data("ToggleEvent", data);
+    dispatch_event(cx, EventTargetKey::Node(toggle.element), &data)
 }
 
 /// Creates and dispatches a simple engine-generated event (`DOMContentLoaded`,

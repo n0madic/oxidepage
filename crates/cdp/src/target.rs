@@ -29,6 +29,7 @@ use serde::Serialize;
 
 use crate::frame::Frame;
 use crate::token::random_hex;
+use crate::window::Window;
 
 /// What a driver sees when it enumerates targets.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -99,6 +100,7 @@ struct TargetEntry {
     /// the wait finish between the mint and the commit, which is the same stale
     /// read with extra steps.
     navigations_ended: u64,
+    window: Window,
 }
 
 struct Registry {
@@ -111,6 +113,8 @@ struct Registry {
     contexts: HashMap<String, BrowserContext>,
     subscribers: Vec<(SubscriptionId, Sender<TargetSignal>)>,
     next_subscription: u64,
+    /// The number of the window made last.
+    last_window: u32,
 }
 
 /// Identifies one connection's subscription so it can be cancelled.
@@ -166,6 +170,7 @@ impl TargetRegistry {
                 contexts: HashMap::new(),
                 subscribers: Vec::new(),
                 next_subscription: 0,
+                last_window: 0,
             }),
             navigation_ended: Condvar::new(),
         }));
@@ -348,6 +353,8 @@ impl TargetRegistry {
 
         {
             let mut inner = self.lock();
+            inner.last_window += 1;
+            let window = Window::new(inner.last_window);
             inner.order.push(target_id.clone());
             inner.targets.insert(
                 target_id.clone(),
@@ -358,6 +365,7 @@ impl TargetRegistry {
                     frame: Frame::new(target_id.clone(), info.url.clone()),
                     child_loaders: HashMap::new(),
                     navigations_ended: 0,
+                    window,
                 },
             );
             Self::publish(&mut inner, TargetSignal::Created(info));
@@ -516,6 +524,28 @@ impl TargetRegistry {
     #[must_use]
     pub fn info(&self, target_id: &str) -> Option<TargetInfo> {
         self.lock().targets.get(target_id).map(|t| t.info.clone())
+    }
+
+    /// The window of a target, as of now (see [`crate::window`]).
+    #[must_use]
+    pub fn window(&self, target_id: &str) -> Option<Window> {
+        self.lock().targets.get(target_id).map(|t| t.window)
+    }
+
+    pub fn update_window(&self, target_id: &str, change: impl FnOnce(&mut Window)) {
+        if let Some(target) = self.lock().targets.get_mut(target_id) {
+            change(&mut target.window);
+        }
+    }
+
+    /// The target that is in the window `id`.
+    #[must_use]
+    pub fn target_of_window(&self, id: u32) -> Option<String> {
+        let inner = self.lock();
+        let mut targets = inner.targets.iter();
+        targets
+            .find(|(_, target)| target.window.id == id)
+            .map(|(target_id, _)| target_id.clone())
     }
 
     /// A snapshot of a target's frame.

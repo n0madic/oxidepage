@@ -193,16 +193,7 @@ css/css-flexbox/flex-flow-013.html	.flexbox 11	FAIL
 css/css-flexbox/flex-flow-013.html	.flexbox 12	FAIL
 css/css-flexbox/flex-flow-013.html	.flexbox 9	FAIL
 css/css-flexbox/flex-flow-013.html	__harness__	OK
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 10	FAIL
 css/css-flexbox/flex-item-compressible-001.html	.flexbox 12	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 13	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 14	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 15	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 3	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 4	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 5	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 8	FAIL
-css/css-flexbox/flex-item-compressible-001.html	.flexbox 9	FAIL
 css/css-flexbox/flex-item-compressible-001.html	__harness__	OK
 css/css-flexbox/flex-item-compressible-002.html	.flexbox 10	FAIL
 css/css-flexbox/flex-item-compressible-002.html	.flexbox 11	FAIL
@@ -890,18 +881,26 @@ css/cssom-view/offsetTop-offsetLeft-nested-offsetParents.html	__harness__	OK
 css/cssom-view/offsetTop-offsetLeft-with-zoom.html	Verifies that offsetTop and offsetLeft find the right OffsetParent and return values excluding the target zoom	FAIL
 css/cssom-view/offsetTop-offsetLeft-with-zoom.html	__harness__	OK
 css/cssom-view/offsetTopLeft-border-box.html	__harness__	OK
-css/cssom-view/offsetTopLeft-border-box.html	container: 0	FAIL
-css/cssom-view/offsetTopLeft-border-box.html	container: 1	FAIL
-css/cssom-view/offsetTopLeft-border-box.html	container: 24	FAIL
-css/cssom-view/offsetTopLeft-border-box.html	container: 25	FAIL
-css/cssom-view/offsetTopLeft-border-box.html	container: 4	FAIL
-css/cssom-view/offsetTopLeft-border-box.html	container: 5	FAIL
 css/cssom-view/offsetTopLeft-empty-inline-offset.html	__harness__	OK
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 0	FAIL
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 1	FAIL
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 2	FAIL
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 3	FAIL
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 4	FAIL
+css/cssom-view/offsetTopLeft-empty-inline-offset.html	offsetTop/Left of empty inline elements should work as if they were not empty: 5	FAIL
 css/cssom-view/offsetTopLeft-empty-inline.html	__harness__	OK
+css/cssom-view/offsetTopLeft-empty-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 0	FAIL
+css/cssom-view/offsetTopLeft-empty-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 1	FAIL
+css/cssom-view/offsetTopLeft-empty-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 2	FAIL
 css/cssom-view/offsetTopLeft-leading-space-inline.html	__harness__	OK
+css/cssom-view/offsetTopLeft-leading-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 0	FAIL
+css/cssom-view/offsetTopLeft-leading-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 1	FAIL
+css/cssom-view/offsetTopLeft-leading-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 2	FAIL
 css/cssom-view/offsetTopLeft-table-caption.html	__harness__	OK
-css/cssom-view/offsetTopLeft-table-caption.html	offset* APIs on tables with captions.	FAIL
 css/cssom-view/offsetTopLeft-trailing-space-inline.html	__harness__	OK
+css/cssom-view/offsetTopLeft-trailing-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 0	FAIL
+css/cssom-view/offsetTopLeft-trailing-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 1	FAIL
+css/cssom-view/offsetTopLeft-trailing-space-inline.html	offsetTop/Left of empty inline elements should work as if they were not empty: 2	FAIL
 css/cssom-view/offsetTopLeftInScrollableParent.html	__harness__	OK
 css/cssom-view/outer-svg.html	__harness__	OK
 css/cssom-view/position-sticky-root-scroller-with-scroll-behavior.html	Sticky elements work with the root (document) scroller	FAIL
@@ -2668,17 +2667,6 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <A
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <AREA></AREA> of parent <INPUT type=radio></INPUT>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <AREA></AREA> of parent <LABEL><BUTTON type=button></BUTTON></LABEL>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <AREA></AREA> of parent <LABEL><INPUT type=checkbox></INPUT><SPAN></SPAN></LABEL>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <A></A>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <AREA></AREA>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <INPUT type=checkbox></INPUT>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <INPUT type=radio></INPUT>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <LABEL><BUTTON type=button></BUTTON></LABEL>, only child should be activated.	FAIL
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <LABEL><INPUT type=checkbox></INPUT><SPAN></SPAN></LABEL>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=reset></BUTTON></FORM> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	FAIL
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	FAIL
@@ -4514,7 +4502,6 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html	::first-lin
 html/dom/elements/the-innertext-and-outertext-properties/getter.html	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/getter.html	text-transform handles Turkish casing ("<div><div lang='tr' style='text-transform:uppercase'>i ı")	FAIL
 html/dom/elements/the-innertext-and-outertext-properties/getter.html	undefined ("<select><option>one</option><div><optgroup label=optgroup><div><option><span>two")	FAIL
-html/dom/elements/the-innertext-and-outertext-properties/getter.html	unopened <details> ignored ("<div><details><summary>abc</summary>123")	FAIL
 html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html	__harness__	OK
 html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal	__harness__	OK
@@ -5263,8 +5250,7 @@ html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promis
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-event-during-parse.html	__harness__	OK
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-attached-in-event.html	__harness__	OK
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-iframe.html	__harness__	OK
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-onerror.html	Throwing inside an unhandledrejection handler invokes the error handler.	TIMEOUT
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-onerror.html	__harness__	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events-onerror.html	__harness__	OK
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	__harness__	OK
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-queueTask after promise creation/rejection, plus many promise microtasks, is too late to attach a rejection handler	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	delayed handling: a nested-queueTask after promise creation/rejection, plus promise microtasks, is too late to attach a rejection handler	FAIL
@@ -5277,17 +5263,12 @@ html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promis
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	no unhandledrejection/rejectionhandled: rejection handler attached synchronously to a promise created from createImageBitmap	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	unhandledrejection: from a task-delayed rejection	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.dedicatedworker.html	unhandledrejection: from createImageBitmap which is UA triggered	FAIL
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	__harness__	TIMEOUT
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: a task delay before attaching a handler prevents unhandledrejection	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	__harness__	OK
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: delaying handling rejected promise created from createImageBitmap will cause both events to fire	FAIL
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask after promise creation/rejection, plus many promise microtasks, is not too late to attach a rejection handler	FAIL
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask after promise creation/rejection, plus promise microtasks, is not too late to attach a rejection handler	FAIL
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	delayed handling: queueTask before promise creation/rejection, plus many promise microtasks, is not too late to attach a rejection handler	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	no unhandledrejection/rejectionhandled: rejection handler attached synchronously to a promise created from createImageBitmap	FAIL
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (1)	TIMEOUT
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (2)	TIMEOUT
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	rejectionhandled is dispatched from a queued task, and not immediately	TIMEOUT
-html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	unhandledrejection: from a task-delayed rejection	TIMEOUT
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (1)	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	queueTask ordering vs. the task queued for unhandled rejection notification (2)	FAIL
+html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	rejectionhandled is dispatched from a queued task, and not immediately	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.html	unhandledrejection: from createImageBitmap which is UA triggered	FAIL
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-rejection-events.serviceworker.https.html	__harness__	ERROR
 html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/promise-resolution-order.html	Promise rejection ordering	FAIL

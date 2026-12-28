@@ -401,6 +401,96 @@ try {
     assertEqual(missing, 'rejected', 'a missing module');
   });
 
+  // Playwright asks `checkVisibility()` first, and an inline element has no box
+  // of its own to answer with.
+  await check('inline elements are clicked', async () => {
+    const target = requirePage();
+    await target.goto(`${base}/controls.html`);
+    await target.getByRole('link', { name: 'the manual' }).click({ timeout: 10_000 });
+    await target.waitForURL('**/controls.html#read', { timeout: 10_000 });
+    await target.locator('#span').click({ timeout: 10_000 });
+    assertEqual(await target.evaluate(() => window.clicked), 'span', 'the span');
+    await target.locator('#far').click({ timeout: 10_000 });
+    await target.waitForURL('**/controls.html#far', { timeout: 10_000 });
+  });
+
+  await check('form controls are operated', async () => {
+    const target = requirePage();
+    await target.goto(`${base}/controls.html`);
+    const timeout = 10_000;
+    await target.locator('#box').check({ timeout });
+    await target.locator('#radio').check({ timeout });
+    await target.locator('#date').fill('2026-12-28', { timeout });
+    await target.locator('#select').selectOption('two', { timeout });
+    await target.getByRole('button', { name: 'Send' }).click({ timeout });
+    const state = await target.evaluate(() => {
+      const of = (id) => document.getElementById(id);
+      return [
+        of('box').checked, of('radio').checked, of('date').value, of('select').value,
+        window.submitted,
+      ].join();
+    });
+    assertEqual(state, 'true,true,2026-12-28,two,Send', 'the form');
+  });
+
+  await check('what is closed is not visible', async () => {
+    const target = requirePage();
+    await target.goto(`${base}/controls.html`);
+    const seen = async () =>
+      [
+        await target.locator('#more').isVisible(),
+        await target.locator('#question').isVisible(),
+      ].join();
+    assertEqual(await seen(), 'false,false', 'closed');
+    await target.locator('summary').click({ timeout: 10_000 });
+    assertEqual(await seen(), 'true,false', 'after a click on the summary');
+  });
+
+  await check('a modal dialog is worked in and blocks the page', async () => {
+    const target = requirePage();
+    const timeout = 10_000;
+    await target.goto(`${base}/controls.html`);
+    await target.locator('#ask').click({ timeout });
+    const dialog = target.getByRole('dialog');
+    await dialog.waitFor({ timeout });
+    let blocked = false;
+    await target.locator('#span').click({ timeout: 500 }).catch(() => (blocked = true));
+    assert(blocked, 'the page behind it takes no click');
+    await dialog.locator('#name').fill('me', { timeout });
+    await dialog.getByRole('button', { name: 'Yes' }).click({ timeout });
+    assertEqual(await target.evaluate(() => window.answer), 'yes', 'the answer');
+    // From the end of the page, where the dialog is in the viewport all the same.
+    await target.evaluate(() => {
+      scrollTo(0, 1e6);
+      document.getElementById('modal').showModal();
+    });
+    const scrolled = await target.evaluate(() => scrollY);
+    await dialog.locator('#name').click({ timeout });
+    assertEqual(await target.evaluate(() => scrollY), scrolled, 'the scroll position');
+    await target.keyboard.press('Escape');
+    assertEqual(await dialog.isVisible(), false, 'after Escape');
+    await target.locator('#span').click({ timeout });
+    assertEqual(await target.evaluate(() => window.clicked), 'span', 'the page afterwards');
+  });
+
+  // Without options, so with the viewport that Playwright gives every context:
+  // it asks for the window of the page and resizes it.
+  await check('browser.newContext with its default viewport', async () => {
+    const own = await browser.newContext();
+    try {
+      const target = await within(30_000, 'newPage', own.newPage());
+      const size = () => target.evaluate(() => `${innerWidth}x${innerHeight}`);
+      assertEqual(await size(), '1280x720', 'the default viewport');
+      await target.setViewportSize({ width: 500, height: 400 });
+      assertEqual(await size(), '500x400', 'after setViewportSize');
+      const response = await target.goto(`${base}/index.html`);
+      assert(response.ok(), 'the page of the context navigates');
+      assertEqual(await size(), '500x400', 'after a navigation');
+    } finally {
+      await own.close();
+    }
+  });
+
 } finally {
   // `close`, not a teardown of the endpoint: the runner owns the server and
   // stops it when this process exits.

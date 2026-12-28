@@ -28,6 +28,43 @@ h1, h2, h3, h4, h5, h6 {
   font-weight: bold;
 }
 
+/* A dialog is there while it is open. What a closed <details> hides is not
+ * hidden here but in box construction (ADR-0063): text cannot be selected, and
+ * no style of the author's shows it. */
+dialog:not([open]) { display: none; }
+dialog {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  border: solid;
+  padding: 1em;
+  background-color: Canvas;
+  color: CanvasText;
+}
+dialog:modal {
+  -servo-top-layer: auto;
+  position: fixed;
+  overflow: auto;
+  inset-block: 0;
+  max-width: calc(100% - 6px - 2em);
+  max-height: calc(100% - 6px - 2em);
+}
+::backdrop {
+  -servo-top-layer: auto;
+  display: block;
+  position: fixed;
+  inset: 0;
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
+details > summary:first-of-type {
+  display: list-item;
+  list-style: disclosure-closed inside;
+}
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+
 /* Inline defaults. */
 a, abbr, b, bdi, bdo, cite, code, data, dfn, em, i, kbd, mark, q, s, samp,
 small, span, strong, sub, sup, time, u, var, wbr {
@@ -64,6 +101,17 @@ td, th { display: table-cell; padding: 1px; }
 th { font-weight: bold; text-align: center; }
 colgroup { display: table-column-group; }
 col { display: table-column; }
+
+/* Controls that have a size of their own. A button keeps its label on one line,
+ * spaces included. */
+input:is([type=checkbox i], [type=radio i], [type=submit i], [type=reset i],
+         [type=button i]) {
+  box-sizing: border-box;
+}
+input:is([type=submit i], [type=reset i], [type=button i]) {
+  text-align: center;
+  white-space: pre;
+}
 
 /* Default margins for flow content. */
 body { margin: 8px; }

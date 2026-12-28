@@ -14,6 +14,9 @@
 pub mod arena;
 pub mod custom_element;
 pub mod decode;
+pub mod details;
+pub mod dialog;
+pub mod due_events;
 pub mod dump;
 pub mod event;
 pub mod form;
@@ -26,9 +29,11 @@ pub mod shadow;
 pub mod sink;
 pub mod stylo;
 pub mod stylo_data;
+pub mod top_layer;
 pub mod tree;
 
 pub use custom_element::{CustomElementReaction, CustomElementState, is_valid_custom_element_name};
+pub use due_events::{DueEvent, Toggle};
 pub use event::{AddEventListenerOptions, Event, EventPhase, ListenerCallback, ListenerId};
 pub use form::{ClickActivation, FormState, SelectedFile, SelectionDirection, input_type};
 pub use node::{

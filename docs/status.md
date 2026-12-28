@@ -549,6 +549,20 @@ v1 limits.
   validation (`checkValidity()`, `:valid`/`:invalid`), and there is no
   `DataTransfer`, so page script still cannot write `input.files`.
   Decisions and v1 limits: ADR-0019, ADR-0032.
+- **What is seen of an element (ADR-0063)**: `checkVisibility()` and `offset*` know
+  inline elements, in a slot too. A closed `<dialog>` or `<details>` shows none of its
+  contents; a click on the `<summary>` opens it, and `toggle` is a `ToggleEvent`.
+  Checkboxes, radio buttons and `<input>` buttons have a size. **Not implemented:**
+  groups of `<details>` by `name`, the look of form controls (frames, padding, their values), and any size for
+  `<input type=file|range|color|image>`.
+- **Dialogs and the top layer (ADR-0064)**: `show()`, `showModal()`, `close()`,
+  `returnValue` and `<form method=dialog>`, with `beforetoggle`, `toggle`, `cancel` and
+  `close`. A modal dialog is in the middle of the viewport above everything, over its
+  `::backdrop`; the rest of the document gets neither clicks nor the focus; Escape closes
+  it. Fixed boxes, and absolute ones that nothing contains, are placed in the viewport,
+  not in the page. Enter in a field clicks the default button of its form. **Not
+  implemented:** `popover`, `inert`, `requestClose()`, `closedby`, an animated
+  `::backdrop`.
 - **`FormData`**: done. `new FormData(form)` runs HTML's "construct the entry list"
   over the form's successful controls, and the object is a real entry list
   (`append`/`delete`/`get`/`getAll`/`has`/`set`, plus `entries`/`keys`/`values`/
@@ -619,7 +633,7 @@ v1 limits.
   innermost element with a behavior *at all*, so a label must shadow its
   ancestors or a click inside one activates the wrong element. **Not
   implemented:** `<input type=image>`, the `formdata` event, constraint
-  validation, `<details>`/`<summary>`,
+  validation,
   `<meta http-equiv=refresh>`, `beforeunload`/`unload`, real
   popups for `target` (a `target` link navigates in place and warns), bfcache, and
   `HashChangeEvent` (so `hashchange` is a plain `Event` and `e.oldURL` is honestly

@@ -268,7 +268,7 @@ pub(crate) fn break_opportunities(tree: &LayoutTree, flow: BoxId, rounded: bool)
     }
 
     fn is_in_flow(b: &LayoutBox) -> bool {
-        b.style.position != taffy::Position::Absolute && b.style.float == taffy::Float::None
+        !b.style.position.is_out_of_flow() && b.style.float == taffy::Float::None
     }
 
     /// Whether a column break may be taken *inside* `b`. A box that is not a

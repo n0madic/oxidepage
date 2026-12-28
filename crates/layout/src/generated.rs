@@ -29,6 +29,7 @@ pub fn computed_style(
         None | Some(PseudoBox::Marker) => dom.primary_style(node),
         Some(PseudoBox::Before) => dom.pseudo_style(node, &PseudoElement::Before),
         Some(PseudoBox::After) => dom.pseudo_style(node, &PseudoElement::After),
+        Some(PseudoBox::Backdrop) => dom.pseudo_style(node, &PseudoElement::Backdrop),
     }
 }
 
@@ -50,8 +51,8 @@ pub(crate) fn generated_content(
     which: PseudoBox,
 ) -> Option<GeneratedContent> {
     // A marker's content comes from `list-style-type`, not from the `content`
-    // cascade.
-    if which == PseudoBox::Marker {
+    // cascade, and a backdrop has none.
+    if matches!(which, PseudoBox::Marker | PseudoBox::Backdrop) {
         return None;
     }
     let style = computed_style(dom, node, Some(which))?;

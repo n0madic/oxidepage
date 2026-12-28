@@ -31,7 +31,11 @@ pub(crate) fn value(cx: &BindCx<'_>, this: NodeId) -> Result<String, JsThrow> {
 }
 
 pub(crate) fn set_value(cx: &BindCx<'_>, this: NodeId, value: String) -> Result<(), JsThrow> {
-    cx.state.dom.borrow_mut().set_form_value(this, value);
+    if cx.state.dom.borrow().form_value_is_attribute(this) {
+        super::reflect::set_string(cx, this, "value", value);
+    } else {
+        cx.state.dom.borrow_mut().set_form_value(this, value);
+    }
     Ok(())
 }
 

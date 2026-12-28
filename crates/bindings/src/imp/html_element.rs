@@ -287,16 +287,7 @@ pub(crate) fn tab_index(cx: &BindCx<'_>, this: NodeId) -> Result<f64, JsThrow> {
         "a" | "area" | "button" | "frame" | "iframe" | "input" | "object" | "select"
         | "textarea" => 0.0,
         "summary" => {
-            let is_details_summary = dom.node(this).parent().is_some_and(|parent| {
-                dom.node(parent)
-                    .as_element()
-                    .is_some_and(|p| p.is_html_element() && &**p.local_name() == "details")
-                    && dom.children(parent).find(|&c| {
-                        dom.node(c)
-                            .as_element()
-                            .is_some_and(|e| e.is_html_element() && &**e.local_name() == "summary")
-                    }) == Some(this)
-            });
+            let is_details_summary = dom.details_of_summary(this).is_some();
             if is_details_summary { 0.0 } else { -1.0 }
         }
         _ => -1.0,

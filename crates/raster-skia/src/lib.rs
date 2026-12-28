@@ -9,7 +9,7 @@ pub(crate) mod canvas;
 pub(crate) mod glyphs;
 pub(crate) mod path;
 
-use oxidepage_base::{Point, Rect, Size};
+use oxidepage_base::{Point, Rect};
 use oxidepage_paint::{Color, DisplayList};
 
 /// A rendered RGBA image (straight alpha, 8 bits per channel, row-major).
@@ -91,20 +91,23 @@ pub fn render(list: &DisplayList, options: &RasterOptions) -> RasterImage {
 /// — which stay pinned. Content is clipped to the viewport.
 #[must_use]
 pub fn render_scrolled(list: &DisplayList, options: &RasterOptions, scroll: Point) -> RasterImage {
-    render_sized(list, options, list.viewport, scroll)
+    render_sized(list, options, Rect::new(scroll, list.viewport), scroll)
 }
 
 /// Rasterizes the `clip` rectangle of the document (CSS px, document
 /// coordinates) — CDP's `Page.captureScreenshot` `clip`.
 ///
-/// A clip *is* the `(size, scroll)` pair [`render_sized`] already takes: the
-/// output is `clip.size` and the content is offset by `clip.origin`, which is
-/// exactly "render the viewport as if it were this big and scrolled to here".
-/// `position: fixed` content therefore pins to the clip's own top-left, as it
-/// would in a viewport at that scroll position.
+/// `scroll` is that of the document. It says where in the document the viewport is,
+/// and so the `position: fixed` content, which is in the picture if `clip` has that
+/// part of the document.
 #[must_use]
-pub fn render_clipped(list: &DisplayList, options: &RasterOptions, clip: Rect) -> RasterImage {
-    render_sized(list, options, clip.size, clip.origin)
+pub fn render_clipped(
+    list: &DisplayList,
+    options: &RasterOptions,
+    clip: Rect,
+    scroll: Point,
+) -> RasterImage {
+    render_sized(list, options, clip, scroll)
 }
 
 /// Rasterizes `list` over the whole document extent (`content_size`) instead of
@@ -112,21 +115,27 @@ pub fn render_clipped(list: &DisplayList, options: &RasterOptions, clip: Rect) -
 ///
 /// The list always covers the whole document (there is only one builder), so
 /// this differs from [`render_scrolled`] purely in what it is told to cover: it
-/// paints from the document's top-left and ignores the viewport (document)
-/// scroll — the same geometry the PDF export uses (ADR-0007 D8).
+/// paints from the document's top-left, whatever the document's `scroll`
+/// (ADR-0007 D8). That is only where the `position: fixed` content is, as in
+/// [`render_clipped`].
 #[must_use]
-pub fn render_full_page(list: &DisplayList, options: &RasterOptions) -> RasterImage {
-    // The whole document is painted from its top-left, so document scroll does
-    // not apply; viewport-anchor markers become no-ops at zero scroll.
-    render_sized(list, options, list.content_size, Point::ZERO)
+pub fn render_full_page(list: &DisplayList, options: &RasterOptions, scroll: Point) -> RasterImage {
+    let all = Rect::new(Point::ZERO, list.content_size);
+    render_sized(list, options, all, scroll)
 }
 
+/// Rasterizes the part `area` of the document while it is scrolled by `scroll`.
 fn render_sized(
     list: &DisplayList,
     options: &RasterOptions,
-    size: Size,
+    area: Rect,
     scroll: Point,
 ) -> RasterImage {
+    let size = area.size;
+    let offsets = canvas::Offsets {
+        document: area.origin,
+        viewport: Point::new(area.origin.x - scroll.x, area.origin.y - scroll.y),
+    };
     let scale = options.scale.max(f32::EPSILON);
     let (width, height) = clamp_device_size(
         (size.width * scale).ceil().max(1.0),
@@ -135,7 +144,7 @@ fn render_sized(
 
     // A `None` here means even the clamped base pixmap could not be allocated
     // (genuine OOM); return a tiny transparent placeholder instead of panicking.
-    let Some(mut canvas) = canvas::Canvas::new(width, height, scale, options.background, scroll)
+    let Some(mut canvas) = canvas::Canvas::new(width, height, scale, options.background, offsets)
     else {
         return RasterImage {
             width: 1,

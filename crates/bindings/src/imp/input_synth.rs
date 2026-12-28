@@ -517,10 +517,14 @@ pub struct KeyInput<'a> {
 /// holds focus — which is what a browser does and what makes a global hotkey
 /// listener on `document` work.
 fn key_target(cx: &BindCx<'_>) -> Option<NodeId> {
-    if let Some(focused) = cx.state.dom.borrow().focused() {
-        return Some(focused);
+    let (focused, document) = {
+        let dom = cx.state.dom.borrow();
+        let focused = dom.focused().filter(|&focused| !dom.is_inert(focused));
+        (focused, dom.document())
+    };
+    if focused.is_some() {
+        return focused;
     }
-    let document = cx.state.dom.borrow().document();
     crate::imp::document::body(cx, document).ok().flatten()
 }
 
@@ -636,7 +640,7 @@ fn run_key_default_action(
             if cx.state.dom.borrow().allows_implicit_submission(target) {
                 let form = cx.state.dom.borrow().form_owner(target);
                 if let Some(form) = form {
-                    crate::imp::form_submit::submit(cx, form, None, /* fire_event */ true)?;
+                    crate::imp::form_submit::submit_implicitly(cx, form)?;
                 }
                 return Ok(());
             }
@@ -646,6 +650,14 @@ fn run_key_default_action(
             edit_text(cx, target, Some("\n".to_owned()), false)
         }
         "Escape" => {
+            let dialog = {
+                let dom = cx.state.dom.borrow();
+                let document = dom.containing_document(target);
+                document.and_then(|document| dom.blocking_dialog(document))
+            };
+            if let Some(dialog) = dialog {
+                return crate::imp::html_dialog_element::request_close(cx, dialog);
+            }
             if cx.state.dom.borrow().focused() == Some(target) {
                 crate::imp::interaction::set_focus_from_input(cx, None)?;
             }

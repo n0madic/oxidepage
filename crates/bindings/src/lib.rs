@@ -53,7 +53,7 @@ pub use dialog::{DialogEvent, DialogHandler, DialogKind, DialogRequest, DialogRe
 pub use errors::{eval_script, notify_rejections, report_exception, report_script_exception};
 pub use events::{
     EventTargetKey, Modifiers, deliver_message, dispatch_event, dispatch_event_in_this_world,
-    dispatch_event_with, fire_animation_event, fire_pop_state, fire_simple_event,
+    dispatch_event_with, fire_animation_event, fire_due_event, fire_pop_state, fire_simple_event,
     hears_animation_iterations,
 };
 pub use filedata::FileInput;

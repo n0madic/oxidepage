@@ -279,8 +279,28 @@ interface HTMLDataListElement : HTMLElement {};
 interface HTMLOutputElement : HTMLElement {};
 interface HTMLProgressElement : HTMLElement {};
 interface HTMLMeterElement : HTMLElement {};
-interface HTMLDetailsElement : HTMLElement {};
-interface HTMLDialogElement : HTMLElement {};
+// `name`, which makes a group of them, is not implemented.
+interface HTMLDetailsElement : HTMLElement {
+  [CEReactions] attribute boolean open;
+};
+dictionary ToggleEventInit : EventInit {
+  DOMString oldState = "";
+  DOMString newState = "";
+};
+// Without `source`, which says what opened a popover.
+interface ToggleEvent : Event {
+  constructor(DOMString type, optional ToggleEventInit eventInitDict = {});
+  readonly attribute DOMString oldState;
+  readonly attribute DOMString newState;
+};
+// Without `requestClose()` and `closedBy`.
+interface HTMLDialogElement : HTMLElement {
+  [CEReactions] attribute boolean open;
+  attribute DOMString returnValue;
+  [CEReactions] undefined show();
+  [CEReactions] undefined showModal();
+  [CEReactions] undefined close(optional DOMString returnValue);
+};
 interface HTMLMenuElement : HTMLElement {};
 interface HTMLTimeElement : HTMLElement {};
 interface HTMLDataElement : HTMLElement {};

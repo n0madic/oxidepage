@@ -23,15 +23,17 @@ use oxidepage_style::{StyleEngine, Viewport};
 use servo_arc::Arc as ServoArc;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use style::values::specified::box_::DisplayInside;
 use taffy::AvailableSpace;
 
-use crate::construct::{build_layout_tree, capture_text_fields, taffy_style_for};
+use crate::construct::{build_layout_tree, capture_text_fields, pseudo_box_for, taffy_style_for};
 use crate::fonts::FontSystem;
+use crate::generated::computed_style;
 use crate::intrinsic_size::resolve_intrinsic_size_keywords;
 use crate::overflow::resolve_scrollable_overflow;
 use crate::positioning::{hoist_out_of_flow, restore_static_positions};
 use crate::scroll::ScrollState;
-use crate::tree::{BoxId, BoxKind, LayoutTree};
+use crate::tree::{BoxId, BoxKind, LayoutTree, PseudoBox};
 
 /// The state of the world a layout was computed for. Reflow is skipped while
 /// the stamp matches.
@@ -568,6 +570,19 @@ impl LayoutEngine {
         }
     }
 
+    /// Whether `node` generates a box, in the terms of CSS: it has one of its
+    /// own in the tree, or it is an inline element in someone's line. As of the
+    /// last reflow, which is where the answer comes from: an element that is not
+    /// rendered, whatever the reason, is not in it.
+    #[must_use]
+    pub fn generates_box(&self, node: NodeId) -> bool {
+        self.tree.box_for_node(node).is_some()
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.ifc_contributors.contains(&node))
+    }
+
     /// Records the styled elements (and pseudo styles / IFC contributors)
     /// the current box tree was built from.
     fn take_snapshot(&self, dom: &DomTree, document: NodeId) -> BuildSnapshot {
@@ -632,6 +647,9 @@ impl LayoutEngine {
         }
         // A decoded image changes intrinsic sizes captured at construction.
         if snapshot.images_version != self.images.borrow().version() {
+            return false;
+        }
+        if !self.backdrops_match(dom) {
             return false;
         }
         // A newly registered web font changes glyph resolution: text must
@@ -827,6 +845,33 @@ impl LayoutEngine {
             snapshot.element_styles[snap_index].1 = new_style;
         }
         true
+    }
+
+    /// Whether the backdrops in the box tree are what the styles of today ask for,
+    /// in all that layout goes by. It is not worth a patch when they are not: they
+    /// change with a class of the dialog, if ever. *Which* elements there are in
+    /// the top layer is a matter of the structure version.
+    fn backdrops_match(&self, dom: &DomTree) -> bool {
+        let boxes = |pseudo: Option<PseudoBox>| {
+            let boxes = self.tree.top_layer().iter().map(|&id| self.tree.box_(id));
+            boxes.filter(move |b| b.pseudo == pseudo)
+        };
+        boxes(None).filter_map(|b| b.dom_node).all(|element| {
+            let style = computed_style(dom, element, Some(PseudoBox::Backdrop))
+                .filter(|style| style.get_display().inside() != DisplayInside::None);
+            let built = boxes(Some(PseudoBox::Backdrop)).find(|b| b.dom_node == Some(element));
+            match (style, built) {
+                (None, None) => true,
+                (Some(style), Some(built)) => {
+                    let new = pseudo_box_for(element, PseudoBox::Backdrop, &style);
+                    built.adjust_style(new.style) == built.style
+                        && (new.position, new.z_index) == (built.position, built.z_index)
+                        && new.pointer_events_none == built.pointer_events_none
+                        && new.has_transform == built.has_transform
+                }
+                _ => false,
+            }
+        })
     }
 
     /// Debug dump of the box tree with computed layouts.

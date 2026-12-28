@@ -14,8 +14,8 @@ use style::values::computed::CSSPixelLength;
 use taffy::{
     AvailableSpace, BlockContext, BlockFormattingContext, BoxSizing, CollapsibleMarginSet,
     CoreStyle as _, LayoutInput, LayoutOutput, LayoutPartialTree as _, MaybeMath as _,
-    MaybeResolve as _, NodeId, OofCandidate, Overflow, Point, Position, ResolveOrZero as _,
-    RunMode, Size, SizingMode, compute_oof_layout_for_area,
+    MaybeResolve as _, NodeId, OofCandidate, Overflow, Point, ResolveOrZero as _, RunMode, Size,
+    SizingMode, compute_oof_layout_for_area,
 };
 
 use crate::taffy_impl::{overflow_within, resolve_calc_value};
@@ -227,6 +227,7 @@ impl LayoutTree {
         // Short circuit if inline context contains no text or inline boxes
         if !has_styles_preventing_being_collapsed_through
             && inline_layout.text.is_empty()
+            && inline_layout.min_height == 0.0
             && inline_layout.layout.inline_boxes().len() == 0
         {
             // Put layout back
@@ -288,7 +289,7 @@ impl LayoutTree {
                 .margin
                 .resolve_or_zero(inputs.parent_size, resolve_calc_value);
 
-            if style.position == Position::Absolute {
+            if style.position.is_out_of_flow() {
                 // Zero-sized in the line; it only marks the static position.
                 ibox.width = 0.0;
                 ibox.height = 0.0;
@@ -356,7 +357,7 @@ impl LayoutTree {
             },
         );
 
-        let height = inline_layout.layout.height();
+        let height = inline_layout.layout.height().max(inline_layout.min_height);
 
         let final_size = inputs
             .known_dimensions
@@ -370,7 +371,7 @@ impl LayoutTree {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let child_box_id = BoxId::from(taffy::NodeId::from(ibox.id));
                     let child = self.box_(child_box_id);
-                    if child.style.position == Position::Absolute {
+                    if child.style.position.is_out_of_flow() {
                         static_positions.insert(
                             child_box_id,
                             // At its place in the text, but at the top of the

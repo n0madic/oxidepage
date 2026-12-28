@@ -5166,6 +5166,7 @@ impl Page {
         !self.hooks.timers.has_live()
             && !self.hooks.has_pending_raf()
             && !self.has_ending_animations()
+            && !self.shared.dom.borrow().has_due_events()
             && self.in_flight.get() == 0
             && self.ready_scripts.borrow().is_empty()
             && !self.script_net_pending()
@@ -5477,6 +5478,8 @@ impl Page {
             // A sibling page of this browsing context wrote to a shared storage
             // area; deliver the `storage` events it owes this document.
             progressed |= self.drain_storage_events();
+            // What was opened or closed owes `toggle` and `close` events.
+            progressed |= self.drain_due_events();
             // Script scrolls queue `scroll` events; dispatch them as tasks.
             progressed |= self.drain_scroll_events();
             // Payloads page script handed to an `add_binding` function.
@@ -7841,6 +7844,45 @@ impl Page {
             // dropped for want of a sink — the value still has to go, or it
             // keeps the memory of a window that has ended.
         }
+    }
+
+    /// Dispatches what elements are owed for what has happened to them: `toggle`
+    /// and `close` (`oxidepage_dom::due_events`). Not those of a document that is being parsed: its own script is to
+    /// come first, which has yet to listen. Those of an element whose document is
+    /// not rendered, or not any more, are dropped, as a task of such a document
+    /// never runs.
+    fn drain_due_events(&self) -> bool {
+        if !self.shared.dom.borrow().has_due_events() {
+            return false;
+        }
+        let mut progressed = false;
+        let due = self.shared.dom.borrow().due_events();
+        for (number, element) in due {
+            let frame = self.frame_of(element);
+            let is_main = |frame: &Rc<frame::Frame>| frame.id() == MAIN_FRAME;
+            if self.shared.parsing() && frame.as_ref().is_some_and(is_main) {
+                continue;
+            }
+            // Gone if a listener of an earlier one has navigated, or there is a
+            // later `toggle` instead.
+            let event = self.shared.dom.borrow_mut().take_due_event(number);
+            let Some(event) = event else {
+                continue;
+            };
+            progressed = true;
+            if let Some(frame) = frame {
+                self.with_cx_in(frame.shared().default_world(), |cx| {
+                    if let Err(error) = oxidepage_bindings::fire_due_event(cx, &event) {
+                        report_throw(&self.hooks, error);
+                    }
+                });
+            }
+            self.release_load_pin(element);
+        }
+        if progressed {
+            self.microtask_checkpoint_all();
+        }
+        progressed
     }
 
     /// Dispatches `scroll` events for the targets whose position changed

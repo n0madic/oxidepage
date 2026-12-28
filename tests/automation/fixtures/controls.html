@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Controls</title>
+<p>Read <a id="link" href="#read">the <b>manual</b></a> or <span id="span">this</span>.</p>
+<form id="form" onsubmit="window.submitted = event.submitter.value; return false">
+  <label><input id="box" type="checkbox"> agree</label>
+  <input id="radio" type="radio" name="r"><input id="date" type="date">
+  <select id="select"><option>one<option>two</select>
+  <input id="send" type="submit" value="Send">
+</form>
+<details id="details"><summary>More</summary><p id="more">text</p></details>
+<dialog id="dialog"><p id="question">Sure?</p></dialog>
+<button id="ask" onclick="document.getElementById('modal').showModal()">Ask</button>
+<dialog id="modal"><form method="dialog">
+  <input id="name"> <button id="yes" value="yes">Yes</button>
+</form></dialog>
+<div style="height: 3000px"></div>
+<p>Further down is <a id="far" href="#far">a link</a>.</p>
+<script>
+  document.getElementById('modal').onclose = (event) => {
+    window.answer = event.target.returnValue;
+  };
+  document.getElementById('span').onclick = () => { window.clicked = 'span' };
+</script>

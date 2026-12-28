@@ -206,3 +206,47 @@ fn png_is_still_the_default_format() {
     // …and the wrapper is the same picture.
     assert_eq!(bytes, tall_page().screenshot(1.0));
 }
+
+/// What is fixed to the viewport is where that is in the document, whichever part of
+/// the document the picture has.
+#[test]
+fn a_clip_of_a_scrolled_page_has_the_fixed_box_that_is_there() {
+    let page = load_html_page(
+        "<!DOCTYPE html><body style='margin:0'><div style='height:3000px; background:#ff0000'>\
+         </div><div style='position:fixed; right:0; bottom:0; width:100px; height:50px;\
+         background:linear-gradient(#0000ff, #0000ff)'></div>\
+         <dialog style='width:200px; height:100px; padding:0; border:0; background:#00ff00'>\
+         </dialog><style>::backdrop { background: none }</style>",
+        PageOptions {
+            viewport: Some(VIEWPORT),
+            ..PageOptions::default()
+        },
+    )
+    .unwrap();
+    let show = "scrollTo(0, 1000); document.querySelector('dialog').showModal(); scrollY";
+    assert_eq!(page.eval_to_string(show).unwrap(), "1000");
+    let shot = |clip, full_page| {
+        page.render_pixels_with(&ScreenshotOptions {
+            clip,
+            full_page,
+            ..ScreenshotOptions::default()
+        })
+    };
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    let dialog = shot(Some(Rect::from_xywh(300.0, 1250.0, 200.0, 100.0)), false);
+    assert_eq!([dialog.pixel(1, 1), dialog.pixel(198, 98)], [GREEN; 2]);
+    let bar = shot(Some(Rect::from_xywh(690.0, 1540.0, 110.0, 60.0)), false);
+    assert_eq!(bar.pixel(5, 30), RED);
+    assert_eq!([bar.pixel(11, 11), bar.pixel(108, 58)], [BLUE; 2]);
+    // The viewport is not here.
+    let top = shot(Some(Rect::from_xywh(0.0, 0.0, 800.0, 600.0)), false);
+    assert_eq!([top.pixel(400, 300), top.pixel(790, 590)], [RED; 2]);
+
+    let all = shot(None, true);
+    assert_eq!((all.width, all.height), (800, 3000));
+    assert_eq!([all.pixel(400, 300), all.pixel(790, 590)], [RED; 2]);
+    assert_eq!([all.pixel(400, 1300), all.pixel(790, 1590)], [GREEN, BLUE]);
+}

@@ -146,6 +146,11 @@ pub fn build_display_list(
     builder.paint_canvas(root, content_size, viewport_size);
 
     builder.paint_box(root);
+    // Above everything, and out of reach of all that the root and the other
+    // elements around it do to what they contain: clip it, fade it, move it.
+    for &layer in tree.top_layer() {
+        builder.paint_box(layer);
+    }
 
     DisplayList {
         viewport: viewport_size,
@@ -387,11 +392,12 @@ impl<'a> Builder<'a> {
             .and_then(|s| oxidepage_layout::transform::resolve(s, border_box))
             .unwrap_or(Transform2D::IDENTITY);
 
-        // A `position: fixed` box is pinned to the viewport: wrap its whole
+        // A `position: fixed` box is pinned to the viewport, unless there is an
+        // ancestor that it is fixed to instead: wrap its whole
         // subtree so the rasterizer suppresses the document scroll for it. The
         // marker sits outside the opacity/transform layer — the box's own
         // transform still maps its (unscrolled, viewport-space) content.
-        let viewport_anchored = b.position == Position::Fixed;
+        let viewport_anchored = tree.is_fixed_to_viewport(box_id);
         if viewport_anchored {
             self.items.push(DisplayItem::PushViewportAnchor);
         }
@@ -793,7 +799,10 @@ impl<'a> Builder<'a> {
             .iter()
             // A hoisted box is laid out here but painted by the parent it was
             // built under (which lists it in `hoisted_children`).
-            .filter(|&&child| tree.box_(child).static_parent.is_none())
+            .filter(|&&child| {
+                let child = tree.box_(child);
+                child.static_parent.is_none() && !child.in_top_layer
+            })
             .chain(parent.hoisted_children.iter())
             .map(|&child| {
                 let cb = tree.box_(child);

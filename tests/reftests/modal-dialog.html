@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<title>A modal dialog is above everything, in the middle, over its backdrop</title>
+<link rel="match" href="modal-dialog-ref.html">
+<style>
+  body { margin: 0; height: 2000px; background: #ffffff; }
+  .in { transform: translate(30px, 30px); overflow: hidden; width: 20px; height: 20px; opacity: 0.5; }
+  .above { position: fixed; top: 0; left: 0; width: 200px; height: 600px; background: #0000ff; z-index: 9; }
+  dialog { width: 200px; height: 100px; padding: 0; border: 10px solid #000000; background: #00ff00; }
+  #first::backdrop { background: #ff0000; inset: 0 0 300px 0; }
+  #second::backdrop { background: #ffff00; inset: 0 0 500px 0; }
+  #second { width: 50px; }
+</style>
+<div class="in"><dialog id="first"></dialog></div>
+<dialog id="second"></dialog>
+<div class="above"></div>
+<script>
+  first.showModal();
+  second.showModal();
+</script>

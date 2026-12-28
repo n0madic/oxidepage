@@ -1,13 +1,15 @@
-//! The `Browser` domain: identity, shutdown, download policy.
+//! The `Browser` domain: identity, shutdown, download policy, windows.
 
 use std::sync::Arc;
 
-use oxidepage_engine::page_api::{DownloadBehavior, NavigatorProfile};
+use oxidepage_engine::PageHandle;
+use oxidepage_engine::page_api::{DownloadBehavior, NavigatorProfile, Viewport};
 use serde::Deserialize;
 
 use crate::error::{CommandResult, ProtocolError};
 use crate::message::Request;
 use crate::session::Connection;
+use crate::window;
 
 /// The protocol revision this server is written against.
 ///
@@ -22,6 +24,9 @@ pub fn dispatch(connection: &Arc<Connection>, request: &Request) -> CommandResul
         "Browser.getVersion" => get_version(),
         "Browser.close" => close(connection),
         "Browser.setDownloadBehavior" => set_download_behavior(connection, request),
+        "Browser.getWindowForTarget" => get_window_for_target(connection, request),
+        "Browser.getWindowBounds" => get_window_bounds(connection, request),
+        "Browser.setWindowBounds" => set_window_bounds(connection, request),
         _ => Err(ProtocolError::method_not_found(&request.method)),
     }
 }
@@ -37,6 +42,113 @@ fn get_version() -> CommandResult {
         // that branches on this would otherwise take a V8-specific path through
         // an engine that is not V8.
         "jsVersion": "QuickJS-NG",
+    }))
+}
+
+/// `Browser.getWindowForTarget`: of the target named, or of the session's own.
+///
+/// Playwright sends it for every page of a context with a viewport, which is
+/// what `browser.newContext()` makes unless told otherwise.
+fn get_window_for_target(connection: &Arc<Connection>, request: &Request) -> CommandResult {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        target_id: Option<String>,
+    }
+    let params: Params = request.parse()?;
+    let target_id = match params.target_id {
+        Some(target_id) => target_id,
+        None => connection.require_session(request)?.target_id.clone(),
+    };
+    let window = connection.registry.window(&target_id);
+    let window = window.ok_or_else(|| ProtocolError::no_target(&target_id))?;
+    Ok(serde_json::json!({
+        "windowId": window.id,
+        "bounds": bounds_of(connection, &target_id)?,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowBounds {
+    left: Option<i32>,
+    top: Option<i32>,
+    width: Option<u32>,
+    height: Option<u32>,
+    window_state: Option<String>,
+}
+
+fn get_window_bounds(connection: &Arc<Connection>, request: &Request) -> CommandResult {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        window_id: u32,
+    }
+    let params: Params = request.parse()?;
+    let target_id = target_of_window(connection, params.window_id)?;
+    Ok(serde_json::json!({ "bounds": bounds_of(connection, &target_id)? }))
+}
+
+/// `Browser.setWindowBounds`, of which only the size means anything: without a
+/// screen a window can be neither moved nor maximized.
+fn set_window_bounds(connection: &Arc<Connection>, request: &Request) -> CommandResult {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        window_id: u32,
+        bounds: WindowBounds,
+    }
+    let Params { window_id, bounds } = request.parse()?;
+    let target_id = target_of_window(connection, window_id)?;
+    if bounds.window_state.is_some_and(|state| state != "normal") {
+        return Err(ProtocolError::server(
+            "Browser.setWindowBounds: there is no screen, so a window has no state but `normal`",
+        ));
+    }
+    if [bounds.left, bounds.top]
+        .into_iter()
+        .flatten()
+        .any(|at| at != 0)
+    {
+        return Err(ProtocolError::server(
+            "Browser.setWindowBounds: there is no screen to move a window on",
+        ));
+    }
+    if [bounds.width, bounds.height].contains(&Some(0)) {
+        return Err(ProtocolError::invalid_params(
+            "Browser.setWindowBounds: a window has a width and a height",
+        ));
+    }
+    let page = page_of(connection, &target_id)?;
+    let size = window::size(&connection.registry, &target_id, &page)?;
+    let size = Viewport {
+        width: bounds.width.map_or(size.width, |width| width as f32),
+        height: bounds.height.map_or(size.height, |height| height as f32),
+        dpr: size.dpr,
+    };
+    window::resize(&connection.registry, &target_id, &page, size)?;
+    Ok(serde_json::json!({}))
+}
+
+fn target_of_window(connection: &Connection, window_id: u32) -> Result<String, ProtocolError> {
+    let target = connection.registry.target_of_window(window_id);
+    target.ok_or_else(|| ProtocolError::server("Browser window not found"))
+}
+
+fn page_of(connection: &Connection, target_id: &str) -> Result<PageHandle, ProtocolError> {
+    let page = connection.registry.page(target_id);
+    page.ok_or_else(|| ProtocolError::no_target(target_id))
+}
+
+fn bounds_of(connection: &Connection, target_id: &str) -> CommandResult {
+    let page = page_of(connection, target_id)?;
+    let size = window::size(&connection.registry, target_id, &page)?;
+    Ok(serde_json::json!({
+        "left": 0,
+        "top": 0,
+        "width": size.width.round() as u32,
+        "height": size.height.round() as u32,
+        "windowState": "normal",
     }))
 }
 

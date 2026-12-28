@@ -478,6 +478,8 @@ pub struct ElementData {
     /// dirty value/checkedness flags. Allocated only for the elements that have
     /// it — see [`FormState`](crate::form::FormState).
     pub(crate) form: Option<Box<FormState>>,
+    /// The same of a `<dialog>`.
+    pub(crate) dialog: Option<Box<crate::dialog::DialogState>>,
 }
 
 impl ElementData {
@@ -499,6 +501,7 @@ impl ElementData {
             image_settled: false,
             custom_state: CustomElementState::default(),
             form: None,
+            dialog: None,
         }
     }
 

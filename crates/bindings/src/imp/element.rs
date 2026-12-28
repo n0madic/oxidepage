@@ -816,9 +816,8 @@ pub(crate) fn client_height(cx: &BindCx<'_>, this: NodeId) -> Result<f64, JsThro
 
 /// `checkVisibility()`. Per spec: false if `this` has no associated box —
 /// `display: none` on itself or an ancestor, including across a shadow-DOM
-/// slot assignment, since box construction only reaches a slotted node once
-/// every flat-tree ancestor up to it is displayed, so `box_for_node` alone
-/// captures that case. `checkVisibilityCSS`/`visibilityProperty` additionally
+/// slot assignment, or in a closed `<details>`: box construction gets to none of
+/// those, so `generates_box` alone captures it, for an element in a line too. `checkVisibilityCSS`/`visibilityProperty` additionally
 /// require the *used* `visibility` to be `visible`; `visibility` is an
 /// inherited property, so an ancestor's `visibility: hidden` is already
 /// folded into the cascade result and needs no separate ancestor walk.
@@ -844,7 +843,7 @@ pub(crate) fn check_visibility(
     let check_opacity = dict_bool("checkOpacity")? || dict_bool("opacityProperty")?;
 
     Ok(flush_layout(cx, this, |dom, layout| {
-        if layout.tree().box_for_node(this).is_none() {
+        if !layout.generates_box(this) {
             return false;
         }
         if check_visibility_css {
