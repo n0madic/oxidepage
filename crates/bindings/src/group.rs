@@ -19,6 +19,7 @@ use oxidepage_js::JsValue;
 
 use crate::errors::MutedScripts;
 use crate::events::{EventTargetKey, ListenerRegistry};
+#[cfg(feature = "intl")]
 use crate::intl::Formatters;
 use crate::state::{HostData, WorldId, WorldState};
 use crate::windowless::Windowless;
@@ -41,6 +42,7 @@ pub struct RealmGroup {
     /// Of the runtime, not of a window: windows call each other's functions.
     pub(crate) muted: RefCell<MutedScripts>,
     /// Of no window either: it is data about languages, and no value of script.
+    #[cfg(feature = "intl")]
     pub(crate) formatters: Formatters,
     /// The DOM spec's "mutation observer microtask queued" flag, one per agent.
     /// Set when a record is queued and the compound microtask is enqueued;

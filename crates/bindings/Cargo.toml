@@ -8,10 +8,20 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["intl", "intl-words", "intl-currency-names"]
+# The Internationalization API, 12 MiB of a program of 38, most of it data about
+# languages (ADR-0062, D11). Without it there is no `Intl`, and `toLocaleString()`
+# goes by no language.
+intl = ["dep:oxidepage-intl"]
+# Two parts of that data. `crates/intl/Cargo.toml` says what they are.
+intl-words = ["intl", "oxidepage-intl/words"]
+intl-currency-names = ["intl", "oxidepage-intl/currency-names"]
+
 [dependencies]
 oxidepage-base = { workspace = true }
 oxidepage-dom = { workspace = true }
-oxidepage-intl = { workspace = true }
+oxidepage-intl = { workspace = true, optional = true }
 oxidepage-js = { workspace = true }
 oxidepage-layout = { workspace = true }
 oxidepage-net = { workspace = true }

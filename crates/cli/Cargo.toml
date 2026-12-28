@@ -12,6 +12,13 @@ authors.workspace = true
 name = "oxidepage"
 path = "src/main.rs"
 
+[features]
+default = ["intl", "intl-words", "intl-currency-names"]
+# Passed on to `oxidepage-bindings`, which says what they are.
+intl = ["oxidepage-page/intl"]
+intl-words = ["oxidepage-page/intl-words"]
+intl-currency-names = ["oxidepage-page/intl-currency-names"]
+
 [dependencies]
 oxidepage-bindings = { workspace = true }
 oxidepage-dom = { workspace = true }

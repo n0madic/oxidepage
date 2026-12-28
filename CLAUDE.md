@@ -26,12 +26,18 @@ cargo fmt --all --check
 cargo clippy -p oxidepage-paint --all-targets --features svg,webp -- -D warnings
 cargo test -p oxidepage-paint --features svg,webp
 
+# `Intl` is on by default and always on in a build of the workspace (xtask asks for it),
+# so what a build without it does has to be asked of single packages. Features: intl,
+# intl-words, intl-currency-names (ADR-0062, D11); CI does it for "" and for "intl".
+cargo test -p oxidepage-bindings -p oxidepage-page --no-default-features --features "" --test worker_scope --test page --test intl
+
 # CI also runs these two, which nothing else covers:
 cargo audit                                    # RustSec gate over Cargo.lock
 cargo +1.96.0 check --workspace --all-targets  # the declared MSRV
 
 # Size-optimized binary (29.9 MiB vs release's 38.2 MiB, <1% slower):
 cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
+# ... and without `Intl` (18.3 MiB): add --no-default-features
 ```
 
 The `min-size` profile keeps `opt-level = 3` and `panic = "unwind"` **on purpose**, and the reasons are load-bearing — read the comment above it in `Cargo.toml` before touching it. In short: a whole-binary `opt-level = "s"` measured **2x slower** end-to-end (the engine is compute-bound in raster/shaping/cascade/JS), and `panic = "abort"` would defeat `layout::webfont`'s `catch_unwind` trust boundary, turning a hostile web font into a remote process kill. Per-crate `opt-level = "s"` entries are each measured, not guessed; `psl` is deliberately absent because "s" changes it by zero bytes (it is a compiled data table).

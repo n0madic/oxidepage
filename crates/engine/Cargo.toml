@@ -8,6 +8,13 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["intl", "intl-words", "intl-currency-names"]
+# Passed on to `oxidepage-bindings`, which says what they are.
+intl = ["oxidepage-page/intl"]
+intl-words = ["oxidepage-page/intl-words"]
+intl-currency-names = ["oxidepage-page/intl-currency-names"]
+
 [dependencies]
 oxidepage-page = { workspace = true }
 oxidepage-net = { workspace = true }

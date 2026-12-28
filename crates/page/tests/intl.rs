@@ -3,6 +3,9 @@
 //! `intl/cases.js` asks for what pages ask for in the languages most of them are
 //! in, and `intl/node.txt` is what node says to that. Whether the interface is
 //! that of ECMA-402 is for `cargo xtask test262` to say.
+//!
+//! What a page sees in a build without `Intl` is in `page.rs`.
+#![cfg(feature = "intl")]
 
 use std::time::Duration;
 
@@ -49,18 +52,29 @@ fn eval(page: &Page, source: &str) -> String {
         .unwrap_or_else(|error| panic!("{source}\n{error}"))
 }
 
+/// Whether a case goes by data that this build was made without.
+fn is_left_out(case: &str) -> bool {
+    let is_name = case.contains(r#""currencyDisplay":"name""#);
+    let is_words = ["ja\tword", "th\tword", "zh\tword"]
+        .iter()
+        .any(|words| case.starts_with(words));
+    (is_name && !cfg!(feature = "intl-currency-names"))
+        || (is_words && !cfg!(feature = "intl-words"))
+}
+
 #[test]
 fn a_page_reads_what_browsers_show() {
     let ours = eval(&page(), CASES);
     let mut different = Vec::new();
     for (ours, node) in ours.lines().zip(NODE.lines()) {
-        if ours != node {
+        if ours != node && !is_left_out(node) {
             different.push((ours, node));
         }
     }
     assert_eq!(ours.lines().count(), NODE.lines().count());
     let known: Vec<_> = DIFFERENT
         .iter()
+        .filter(|(case, _)| !is_left_out(case))
         .map(|(case, answer)| format!("{case}\t{answer}"))
         .collect();
     let ours: Vec<_> = different.iter().map(|(ours, _)| *ours).collect();
@@ -105,6 +119,32 @@ fn what_the_language_had_already_goes_by_the_locale() {
     ] {
         assert_eq!(eval(&page, source), expected, "{source}");
     }
+}
+
+/// What a build without a part of the data says instead.
+#[test]
+fn what_was_left_out_has_a_plain_answer() {
+    let page = page();
+    let name =
+        "(5).toLocaleString('en', { style: 'currency', currency: 'USD', currencyDisplay: 'name' })";
+    let words = "[...new Intl.Segmenter('ja', { granularity: 'word' }).segment('吾輩は猫')]
+        .map(({ segment }) => segment).join('|')";
+    assert_eq!(
+        eval(&page, name),
+        if cfg!(feature = "intl-currency-names") {
+            "5.00 US dollars"
+        } else {
+            "5.00 USD"
+        }
+    );
+    assert_eq!(
+        eval(&page, words),
+        if cfg!(feature = "intl-words") {
+            "吾輩|は|猫"
+        } else {
+            "吾|輩|は|猫"
+        }
+    );
 }
 
 /// An option of the standard that is not done must not be passed over in

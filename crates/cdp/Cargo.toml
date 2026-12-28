@@ -8,6 +8,13 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["intl", "intl-words", "intl-currency-names"]
+# Passed on to `oxidepage-bindings`, which says what they are.
+intl = ["oxidepage-engine/intl"]
+intl-words = ["oxidepage-engine/intl-words"]
+intl-currency-names = ["oxidepage-engine/intl-currency-names"]
+
 [dependencies]
 oxidepage-engine.workspace = true
 crossbeam-channel.workspace = true

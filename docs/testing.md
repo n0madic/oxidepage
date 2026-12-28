@@ -47,7 +47,8 @@ cargo xtask fetch-test262      # re-vendor test/intl402 of test262
 test262 says whether `Intl` behaves as ECMA-402 has it, and next to nothing of
 the texts. For these `crates/page/tests/intl.rs` compares with what node
 answered, which is saved beside it in `intl/node.txt`; its `cases.js` says how to
-make that anew.
+make that anew. All of this is about a build with everything. The tests that know of
+the smaller ones run with `--no-default-features`, as `docs/development.md` shows.
 
 ## The expectation files are a two-sided contract, not a suppression list
 

@@ -9,6 +9,14 @@ license = "MIT AND Unicode-3.0"
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["words", "currency-names"]
+# The dictionaries that Chinese, Japanese, Thai, Lao, Khmer and Burmese are taken
+# apart into words with: 2.9 MiB. Without them every character is a word there.
+words = []
+# "US dollars" and the like in all languages: 1.6 MiB. Without them it is `USD`.
+currency-names = []
+
 [dependencies]
 icu_calendar = { workspace = true }
 icu_casemap = { workspace = true }

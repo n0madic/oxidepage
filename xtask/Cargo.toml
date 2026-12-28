@@ -16,7 +16,8 @@ oxidepage-idl = { workspace = true }
 # panic here instead of a closed socket.
 oxidepage-cdp = { workspace = true }
 oxidepage-engine = { workspace = true }
-oxidepage-page = { workspace = true }
+# With all of `Intl`, which test262 asks for.
+oxidepage-page = { workspace = true, features = ["default"] }
 oxidepage-raster-skia = { workspace = true }
 oxidepage-js = { workspace = true }
 # The WPT `url/` runner serves vendored files over loopback so those tests

@@ -373,7 +373,9 @@ v1 limits.
   and their like go by them. The texts are those of browsers with few exceptions,
   checked against node; 1097 of 1131 tests of test262 pass. Not there: `style: 'unit'`
   (a `RangeError`), `DisplayNames`, `DurationFormat`, 113 locales that CLDR counts
-  as unfinished, and a time zone chosen by a driver.
+  as unfinished, and a time zone chosen by a driver. A build may leave out all of it,
+  the dictionaries of words, or the names of currencies (features `intl`, `intl-words`
+  and `intl-currency-names`).
 - **CSS animations and transitions (ADR-0061)**: done, in real time. An element with
   a `transition` used to keep the style it had before a change for good, invisible
   menus and dialogs among them. Styles, geometry and pictures now have an animation

@@ -847,9 +847,13 @@ fn currency_names_of(
             })
             .ok()
     };
-    let response = DataMarkerAttributes::try_from_str(currency)
-        .ok()
-        .and_then(load);
+    let response = if cfg!(feature = "currency-names") {
+        DataMarkerAttributes::try_from_str(currency)
+            .ok()
+            .and_then(load)
+    } else {
+        None
+    };
     let names = match &response {
         Some(response) => rules.texts(&response.payload.get().elements),
         None => vec![(Category::Other, currency.into())],

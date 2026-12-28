@@ -1348,3 +1348,27 @@ fn meta_reflects_its_attributes() {
         "long"
     );
 }
+
+/// A build may leave `Intl` out (ADR-0062, D11). A page can see that, and what
+/// the language has without it still answers, in no language in particular.
+#[cfg(not(feature = "intl"))]
+#[test]
+fn a_build_without_intl_has_none() {
+    let page = load_html_page("<!DOCTYPE html>", PageOptions::default()).unwrap();
+    for (source, expected) in [
+        ("typeof Intl", "undefined"),
+        ("'Intl' in window", "false"),
+        ("(1234567.891).toLocaleString('de-DE')", "1234567.891"),
+        (
+            "typeof new Date(0).toLocaleString('de-DE', { dateStyle: 'long' })",
+            "string",
+        ),
+        (
+            "['b', 'a'].sort((a, b) => a.localeCompare(b, 'de')).join('')",
+            "ab",
+        ),
+        ("'i'.toLocaleUpperCase('tr')", "I"),
+    ] {
+        assert_eq!(eval_string(&page, source), expected, "{source}");
+    }
+}

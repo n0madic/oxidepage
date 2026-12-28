@@ -36,7 +36,11 @@ impl Segmenter {
                 let mut options = WordBreakOptions::default();
                 options.content_locale = Some(&language);
                 options.invariant_options = WordBreakInvariantOptions::default();
-                Kind::Word(Box::new(WordSegmenter::try_new_dictionary(options).ok()?))
+                Kind::Word(Box::new(if cfg!(feature = "words") {
+                    WordSegmenter::try_new_dictionary(options).ok()?
+                } else {
+                    WordSegmenter::try_new_for_non_complex_scripts(options).ok()?
+                }))
             }
             "sentence" => {
                 let mut options = SentenceBreakOptions::default();
@@ -77,38 +81,52 @@ impl Segmenter {
 ///
 /// Browsers take syllables of Hangul for a script that has a dictionary, which
 /// parts them from letters and digits next to them: `iPhone은` is two words.
+///
+/// Without the dictionaries (the feature `words`) the library leaves a text whole
+/// that is in one of their scripts, however long. The rules by themselves end a
+/// word at each character there, and so do we.
 fn push_words(piece: &[u16], start: usize, ends: &mut Vec<End>) {
     let classes = CodePointMapData::<WordBreak>::new();
     let mut at = start;
     let mut is_word = false;
     let mut joiners = 0;
     let mut was_hangul = None;
+    let mut was_unknown = false;
+    let mut characters = GraphemeClusterSegmenter::new()
+        .segment_utf16(piece)
+        .peekable();
     for c in char::decode_utf16(piece.iter().copied()) {
         let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
         let class = classes.get(c);
+        // Of a script that has a dictionary. Marks have a class of their own.
+        let is_unknown = class == WordBreak::Other && c.is_alphabetic();
         if !matches!(
             class,
             WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ
         ) {
             let is_hangul = ('\u{ac00}'..='\u{d7a3}').contains(&c);
-            if was_hangul.is_some_and(|was| was != is_hangul) {
+            let is_apart =
+                !cfg!(feature = "words") && at > start && (is_unknown || was_unknown) && {
+                    while characters.next_if(|end| start + end < at).is_some() {}
+                    characters.peek().is_some_and(|end| start + end == at)
+                };
+            if is_apart || was_hangul.is_some_and(|was| was != is_hangul) {
                 ends.push(End { at, is_word });
                 (is_word, joiners) = (false, 0);
             }
             was_hangul = Some(is_hangul);
+            was_unknown = is_unknown;
         }
         joiners += usize::from(class == WordBreak::ExtendNumLet);
         is_word |= joiners > 1
-            || match class {
+            || is_unknown
+            || matches!(
+                class,
                 WordBreak::ALetter
-                | WordBreak::HebrewLetter
-                | WordBreak::Katakana
-                | WordBreak::Numeric => true,
-                // Of a script that has a dictionary. Marks have a class of
-                // their own.
-                WordBreak::Other => c.is_alphabetic(),
-                _ => false,
-            };
+                    | WordBreak::HebrewLetter
+                    | WordBreak::Katakana
+                    | WordBreak::Numeric
+            );
         at += c.len_utf16();
     }
     ends.push(End { at, is_word });
@@ -199,13 +217,34 @@ mod tests {
             pieces("en|word", "I can't, 3.5!"),
             ["[I]", " ", "[can't]", ",", " ", "[3.5]", "!"]
         );
-        assert_eq!(pieces("ja|word", "吾輩は猫"), ["[吾輩]", "[は]", "[猫]"]);
         assert_eq!(pieces("hi|word", "नमस्ते।"), ["[नमस्ते]", "।"]);
         assert_eq!(
             pieces("en|sentence", "Is it? It is 3.5 so. Yes"),
             ["Is it? ", "It is 3.5 so. ", "Yes"]
         );
         assert!(pieces("en|word", "").is_empty());
+    }
+
+    #[cfg(feature = "words")]
+    #[test]
+    fn a_dictionary_knows_the_words() {
+        assert_eq!(pieces("ja|word", "吾輩は猫"), ["[吾輩]", "[は]", "[猫]"]);
+        assert_eq!(pieces("th|word", "ภาษาไทย"), ["[ภาษา]", "[ไทย]"]);
+    }
+
+    /// A character of theirs, marks and all, and nothing changes for others.
+    #[cfg(not(feature = "words"))]
+    #[test]
+    fn without_a_dictionary_a_character_is_a_word() {
+        assert_eq!(
+            pieces("ja|word", "吾輩は、タワーabc猫"),
+            ["[吾]", "[輩]", "[は]", "、", "[タワー]", "[abc]", "[猫]"]
+        );
+        assert_eq!(pieces("th|word", "ที่นี่ 5"), ["[ที่]", "[นี่]", " ", "[5]"]);
+        assert_eq!(
+            pieces("ko|word", "좋네요 can't"),
+            ["[좋네요]", " ", "[can't]"]
+        );
     }
 
     /// What browsers say, less the names of the rules.

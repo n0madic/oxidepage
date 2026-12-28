@@ -17,6 +17,14 @@ cargo fmt --all --check
 # The optional paint decoders are off by default; CI builds and tests them separately.
 cargo clippy -p oxidepage-paint --all-targets --features svg,webp -- -D warnings
 cargo test -p oxidepage-paint --features svg,webp
+
+# `Intl` and two parts of it are on by default, and always on in a build of the
+# workspace, since xtask asks for them. So a build without them has to name its
+# packages; CI does it for "" and for "intl" (ADR-0062, D11).
+cargo clippy -p oxidepage-intl -p oxidepage-bindings -p oxidepage-page -p oxidepage-engine \
+    -p oxidepage-cdp -p oxidepage-cli --all-targets --no-default-features --features "" -- -D warnings
+cargo test -p oxidepage-intl -p oxidepage-bindings -p oxidepage-page --no-default-features \
+    --features "" --lib --test every_locale --test worker_scope --test page --test intl
 ```
 
 Single tests (integration binaries are named by file stem):
@@ -45,10 +53,12 @@ cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
 ```
 
 29.9 MiB vs. release's 38.2 MiB (macOS/arm64, measured 2026-12-28 — a
-snapshot that drifts up with every dependency; 12 of them are `Intl`, ADR-0062),
-for well under 1% wall-clock cost; build time roughly triples. The `min-size` profile keeps `opt-level = 3` and
-`panic = "unwind"` **on purpose**, and the reasons are load-bearing — read
-the comment above the profile in `Cargo.toml` before touching it. In short: a
+snapshot that drifts up with every dependency), for well under 1% wall-clock
+cost; build time roughly triples. With `--no-default-features` it is 18.3 MiB,
+and has no `Intl`; the README lists what is between the two. The `min-size`
+profile keeps `opt-level = 3` and `panic = "unwind"` **on purpose**, and the
+reasons are load-bearing — read the comment above the profile in `Cargo.toml`
+before touching it. In short: a
 whole-binary `opt-level = "s"` measured **2x slower** end-to-end (the engine
 is compute-bound in raster/shaping/cascade/JS), and `panic = "abort"` would
 defeat *two* `catch_unwind` trust boundaries — `layout::webfont` around a

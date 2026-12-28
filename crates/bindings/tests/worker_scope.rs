@@ -290,7 +290,10 @@ fn a_worker_has_exactly_these_globals() {
 
     let (worker, _page) = worker();
     let own = worker.string("Object.getOwnPropertyNames(self).sort().join(' ')");
-    let expected: Vec<&str> = OWN.split_whitespace().collect();
+    let expected: Vec<&str> = OWN
+        .split_whitespace()
+        .filter(|name| cfg!(feature = "intl") || *name != "Intl")
+        .collect();
     // The engine brings a few of the web's names itself (`atob`), so being in
     // a bare realm excuses only what the list does not ask for.
     let own: Vec<&str> = own

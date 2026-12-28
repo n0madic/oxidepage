@@ -17,17 +17,19 @@ oxidepage-net = { path = "crates/net" }
 oxidepage-dom = { path = "crates/dom" }
 oxidepage-js = { path = "crates/js" }
 oxidepage-idl = { path = "crates/idl" }
-oxidepage-intl = { path = "crates/intl" }
-oxidepage-bindings = { path = "crates/bindings" }
+# `default-features = false` here and below is what lets `--no-default-features`
+# of the program reach `Intl`, which is a choice of the build (ADR-0062, D11).
+oxidepage-intl = { path = "crates/intl", default-features = false }
+oxidepage-bindings = { path = "crates/bindings", default-features = false }
 oxidepage-style = { path = "crates/style" }
 oxidepage-layout = { path = "crates/layout" }
 oxidepage-paint = { path = "crates/paint" }
 oxidepage-raster-skia = { path = "crates/raster-skia" }
 oxidepage-raster-vello = { path = "crates/raster-vello" }
 oxidepage-export-pdf = { path = "crates/export-pdf" }
-oxidepage-page = { path = "crates/page" }
-oxidepage-engine = { path = "crates/engine" }
-oxidepage-cdp = { path = "crates/cdp" }
+oxidepage-page = { path = "crates/page", default-features = false }
+oxidepage-engine = { path = "crates/engine", default-features = false }
+oxidepage-cdp = { path = "crates/cdp", default-features = false }
 
 # External dependencies
 # Pinned: the nested-module `meta()` path (import.meta.url for statically

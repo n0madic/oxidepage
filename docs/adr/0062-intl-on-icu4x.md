@@ -122,6 +122,43 @@ run in workers, but for those that need a second realm. What they cannot say is
 whether a text is the right one. That is in `crates/page/tests/intl/`: 2,000 lines of
 what node answers in 48 languages, saved in the repository, so that CI needs no node.
 
+### D11 — A build may leave it out
+
+Not everyone who renders pages needs their languages, and twelve megabytes are a third
+of the program. So `Intl` is a choice of the build, on by default:
+
+| Feature | Without it | Smaller by |
+|---|---|---|
+| `intl` | no `Intl`, as if this record had not been made | 12.0 MiB |
+| `intl-words` | words of six scripts are not known | 2.9 MiB |
+| `intl-currency-names` | the code of a currency for its name | 1.6 MiB |
+
+`bindings` has the features, and every crate above it passes them on, so that one can
+build any of them alone. The dependencies between our crates are without default
+features for the same reason: a single one with them would turn all of them on.
+
+Without `intl` nothing pretends: `Intl` is not there, and what ECMA-262 has of its own
+goes by no language, as it allows. A page can check that, and hardly any does, since
+every browser has `Intl`. So a script that formats a date may stop with a
+`ReferenceError`, in English like in any other language, and such a build is for pages
+one knows. The README says so.
+
+The other two break no script, but they are less honest than we like to be (P6), for a
+page cannot find out that they are missing. ECMA-402 permits both, and the alternatives
+are worse. A currency without a name has its code there anyway. And a
+`Segmenter` cannot refuse a language, since it goes by the text and not by the locale.
+What the library does without a dictionary, though, is to take a whole sentence for one
+word. We end a word at each character of these scripts, which is what the rules of
+UAX 29 say of ideographs when nobody knows better.
+
+The dictionary of Chinese and Japanese (2.0 MiB) could be parted from those of
+South-East Asia (1.0 MiB), but only through an interface that the library calls
+unstable.
+
+A build of the workspace has all of `Intl`, for xtask runs test262 with it. A job of CI
+lints and tests two of the smaller builds, that without anything and that with `intl`
+alone.
+
 ## Consequences
 
 - The program grows by 12 MiB, from 26 to 38. Of this 3.4 MiB are names around dates,

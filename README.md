@@ -75,6 +75,36 @@ cargo build --release -p oxidepage-cli
 The binary is at `target/release/oxidepage`. It's tested on Linux, macOS,
 and Windows.
 
+### A smaller binary
+
+Almost a third of the binary is what `Intl` knows about languages. The command above
+builds all of it in. If size matters more to you, `--no-default-features` leaves all of
+it out, and `--features` brings back what you name:
+
+| Added to `cargo build --release -p oxidepage-cli` | Size | `Intl` | Dictionaries | Currency names |
+|---|---|---|---|---|
+| nothing | 38 MiB | yes | yes | yes |
+| `--no-default-features --features intl-words` | 37 MiB | yes | yes | no |
+| `--no-default-features --features intl-currency-names` | 35 MiB | yes | no | yes |
+| `--no-default-features --features intl` | 34 MiB | yes | no | no |
+| `--no-default-features` | 26 MiB | no | no | no |
+
+- Without the dictionaries `Intl.Segmenter` does not know the words of Chinese,
+  Japanese, Thai, Lao, Khmer and Burmese, and takes each character for one.
+- Without the currency names a page that asks for them gets the code: `5.00 USD`, not
+  `5.00 US dollars`.
+- Without `Intl`, `toLocaleString()` ignores the language.
+
+**Leave out all of `Intl` only for pages you know.** Every browser has it, so pages
+seldom check: a script that uses it stops with `Intl is not defined`, and what it was
+to show is missing, from a screenshot as well. That happens to pages in English like
+to any other. For the web at large take `--no-default-features --features intl`: only
+some texts differ there.
+
+`--profile min-size` in place of `--release` makes each some 8 MiB smaller still. The
+sizes are those of macOS on ARM. Keep the `-p oxidepage-cli`: a build of the whole
+workspace always has all of `Intl`.
+
 ## Usage
 
 ### Render a screenshot, PDF, or HTML
@@ -201,6 +231,9 @@ it as a path or git dependency (there's no crates.io release yet):
 [dependencies]
 oxidepage-page = { git = "https://github.com/n0madic/oxidepage" }
 ```
+
+With `default-features = false` it comes without `Intl`, and `features` takes the
+names in [A smaller binary](#a-smaller-binary). The same goes for the `engine` crate.
 
 ```rust
 use oxidepage_page::{Page, PageOptions, WaitUntil};
