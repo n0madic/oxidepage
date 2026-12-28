@@ -304,4 +304,6 @@ let url = page.with(|p| p.dom().document_url().to_owned())?;
 
 ## License
 
-MIT
+MIT, but for what `Intl` knows of languages: the tables of CLDR and the rules of
+ICU are © Unicode, Inc., under [the Unicode License](crates/intl/LICENSE-UNICODE),
+whose text has to go with every copy of the program.

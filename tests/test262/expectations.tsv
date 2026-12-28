@@ -1,0 +1,36 @@
+# Tests of test/intl402 that are expected to fail, one per line.
+# Regenerate with `cargo xtask test262 --update`; everything else passes.
+test/intl402/Collator/proto-from-ctor-realm.js	FAIL
+test/intl402/DateTimeFormat/proto-from-ctor-realm.js	FAIL
+test/intl402/Intl/getCanonicalLocales/non-iana-canon.js	FAIL
+test/intl402/Intl/supportedValuesOf/units-accepted-by-NumberFormat.js	FAIL
+test/intl402/ListFormat/constructor/constructor/proto-from-ctor-realm.js	FAIL
+test/intl402/Locale/constructor-non-iana-canon.js	FAIL
+test/intl402/Locale/proto-from-ctor-realm.js	FAIL
+test/intl402/Locale/prototype/getCollations/language-subtag-with-more-than-three-letters.js	FAIL
+test/intl402/Locale/prototype/getNumberingSystems/language-subtag-with-more-than-three-letters.js	FAIL
+test/intl402/Locale/prototype/getTextInfo/language-subtag-with-more-than-three-letters.js	FAIL
+test/intl402/Locale/prototype/maximize/language-subtag-with-more-than-three-letters.js	FAIL
+test/intl402/NumberFormat/constructor-unit.js	FAIL
+test/intl402/NumberFormat/constructor-unitDisplay.js	FAIL
+test/intl402/NumberFormat/proto-from-ctor-realm.js	FAIL
+test/intl402/NumberFormat/prototype/format/unit-de-DE.js	FAIL
+test/intl402/NumberFormat/prototype/format/unit-en-US.js	FAIL
+test/intl402/NumberFormat/prototype/format/unit-ja-JP.js	FAIL
+test/intl402/NumberFormat/prototype/format/unit-ko-KR.js	FAIL
+test/intl402/NumberFormat/prototype/format/unit-zh-TW.js	FAIL
+test/intl402/NumberFormat/prototype/format/units.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/percent-en-US.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit-de-DE.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit-en-US.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit-ja-JP.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit-ko-KR.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit-zh-TW.js	FAIL
+test/intl402/NumberFormat/prototype/formatToParts/unit.js	FAIL
+test/intl402/NumberFormat/prototype/resolvedOptions/return-keys-order-default.js	FAIL
+test/intl402/NumberFormat/style-unit.js	FAIL
+test/intl402/PluralRules/proto-from-ctor-realm.js	FAIL
+test/intl402/PluralRules/prototype/resolvedOptions/plural-categories-order.js	FAIL
+test/intl402/RelativeTimeFormat/constructor/constructor/proto-from-ctor-realm.js	FAIL
+test/intl402/Segmenter/constructor/constructor/proto-from-ctor-realm.js	FAIL
+test/intl402/Segmenter/proto-from-ctor-realm.js	FAIL

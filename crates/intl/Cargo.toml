@@ -1,0 +1,31 @@
+[package]
+name = "oxidepage-intl"
+description = "What the ECMAScript Internationalization API says, without the script side"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Ours is MIT; PROVENANCE.md says what is not ours.
+license = "MIT AND Unicode-3.0"
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+icu_calendar = { workspace = true }
+icu_casemap = { workspace = true }
+icu_collator = { workspace = true }
+icu_datetime = { workspace = true }
+icu_experimental = { workspace = true }
+icu_list = { workspace = true }
+icu_locale = { workspace = true }
+icu_pattern = { workspace = true }
+icu_plurals = { workspace = true }
+icu_properties = { workspace = true }
+icu_provider = { workspace = true }
+icu_segmenter = { workspace = true }
+icu_time = { workspace = true }
+jiff = { workspace = true }
+writeable = { workspace = true }
+zerovec = { workspace = true }
+
+[lints]
+workspace = true

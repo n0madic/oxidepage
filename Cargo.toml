@@ -17,6 +17,7 @@ oxidepage-net = { path = "crates/net" }
 oxidepage-dom = { path = "crates/dom" }
 oxidepage-js = { path = "crates/js" }
 oxidepage-idl = { path = "crates/idl" }
+oxidepage-intl = { path = "crates/intl" }
 oxidepage-bindings = { path = "crates/bindings" }
 oxidepage-style = { path = "crates/style" }
 oxidepage-layout = { path = "crates/layout" }
@@ -137,6 +138,32 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 resvg = { version = "0.48", default-features = false }
 pdf-writer = "0.15"
 
+# Internationalization (ADR-0062): ICU4X with the data compiled in. stylo and
+# parley bring some of these crates anyway, so a bump has to leave one copy of
+# each in `cargo tree -d`. Exact pins, for two reasons. The data structures we
+# read (`provider` modules, `unstable`) are outside of what the library promises
+# to keep, and `icu_experimental`, the only place that has names of currencies
+# and relative times, breaks its interface in almost every release. And the data
+# has to be of the release of CLDR that `xtask/src/cldr.rs` reads patterns from.
+icu_calendar = "=2.4.0"
+icu_casemap = "=2.4.0"
+icu_collator = "=2.4.1"
+icu_datetime = "=2.4.0"
+icu_experimental = "=0.7.0"
+icu_list = "=2.4.0"
+icu_locale = "=2.4.1"
+icu_pattern = "0.5"
+icu_plurals = { version = "=2.4.0", features = ["unstable"] }
+icu_properties = "=2.4.0"
+icu_provider = "=2.4.0"
+icu_segmenter = "=2.4.0"
+icu_time = "=2.4.0"
+writeable = "0.6"
+zerovec = "0.11"
+# Offsets of time zones, from a database of its own on every platform: what
+# `Intl` answers must not depend on the age of the system's.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
+
 # Network stack (Phase 3): async runtime, HTTP client, TLS, cookies, cache.
 # TLS provider is `ring` with bundled Mozilla roots (`webpki-roots`) to avoid
 # the aws-lc-rs C/NASM toolchain that breaks Windows CI (design ADR-0004).
@@ -215,9 +242,10 @@ strip = true
 # 8 interleaved runs each, medians): +0.67% wall-clock (12.045s vs 11.965s) —
 # inside the run-to-run spread. PNG output is byte-identical.
 #
-# Sizes, re-measured 2026-12-23 (macOS/arm64, `-p oxidepage-cli`): 24.3 MiB ->
-# 17.0 MiB (-30%). They drift upward with every dependency, so treat them as a
-# snapshot; the *ratio* is what has held. Only the sizes were re-measured — the
+# Sizes, re-measured 2026-12-28 (macOS/arm64, `-p oxidepage-cli`): 38.2 MiB ->
+# 29.9 MiB (-22%). They drift upward with every dependency, so treat them as a
+# snapshot. The ratio was -30% until the data of `Intl` came (ADR-0062), 11 MiB
+# that no profile makes smaller. Only the sizes were re-measured — the
 # wall-clock figures above are the original run.
 #
 # `opt-level` stays at 3. A whole-binary `opt-level = "s"` was measured at **2x

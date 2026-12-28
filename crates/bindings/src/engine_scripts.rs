@@ -19,10 +19,17 @@ pub(crate) static STREAMS: EngineScript =
 /// clones anything.
 pub(crate) static CLONE: EngineScript =
     EngineScript::new("oxidepage:clone.js", include_str!("clone.js"));
+/// The names of the Internationalization API (ADR-0062), a function of what
+/// loads the rest.
+pub(crate) static INTL_NAMES: EngineScript =
+    EngineScript::new("oxidepage:intl_names.js", include_str!("intl_names.js"));
+/// What is behind those names, run the first time a realm uses one of them.
+pub(crate) static INTL: EngineScript =
+    EngineScript::new("oxidepage:intl.js", include_str!("intl.js"));
 
 /// Whether a script of that name is the engine's own and no part of the page.
 pub(crate) fn is_engine_script(name: &str) -> bool {
-    [&BOOTSTRAP, &STREAMS, &CLONE]
+    [&BOOTSTRAP, &STREAMS, &CLONE, &INTL_NAMES, &INTL]
         .iter()
         .any(|script| script.name == name)
 }

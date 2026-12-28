@@ -3,11 +3,13 @@
 //! Commands that back later phases (`codegen`, `wpt`, `reftest`) are
 //! scaffolded here and error out until their phase lands.
 
+mod cldr;
 mod golden;
 mod nodeharness;
 mod playwright;
 mod puppeteer;
 mod reftest;
+mod test262;
 mod testserver;
 mod wpt;
 
@@ -27,6 +29,26 @@ fn main() -> ExitCode {
         Some("fetch-html5lib") => fetch_html5lib(),
         Some("codegen") => codegen(args.iter().any(|a| a == "--check")),
         Some("fetch-wpt") => wpt::fetch(&workspace_root()),
+        Some("intl-data") => {
+            let from = args
+                .iter()
+                .position(|a| a == "--from")
+                .and_then(|i| args.get(i + 1))
+                .map(Path::new);
+            cldr::generate(&workspace_root(), from)
+        }
+        Some("fetch-test262") => test262::fetch(&workspace_root()),
+        Some("test262") => {
+            let update = args.iter().any(|a| a == "--update");
+            let filter = args
+                .iter()
+                .position(|a| a == "--filter")
+                .and_then(|i| args.get(i + 1))
+                .map(String::as_str);
+            test262::run(&workspace_root(), update, filter)
+        }
+        // The child process of `test262`.
+        Some("test262-batch") => test262::run_child(&workspace_root()),
         Some("wpt") => {
             let update = args.iter().any(|a| a == "--update");
             let filter = args
@@ -99,9 +121,14 @@ fn usage() {
          commands:\n\
          \x20 fetch-html5lib     vendor html5lib-tests tree-construction data into tests/\n\
          \x20 codegen [--check]  regenerate crates/bindings/src/generated.rs from WebIDL\n\
+         \x20 intl-data [--from <unpacked CLDR release>]\n\
+         \x20                    regenerate crates/intl/data from CLDR\n\
          \x20 fetch-wpt          vendor WPT subsets (resources, dom/nodes, dom/events)\n\
          \x20 wpt [--update] [--filter <substr>]\n\
          \x20                    run vendored WPT subsets against expectations\n\
+         \x20 fetch-test262      vendor the Intl tests of test262 (tests/test262)\n\
+         \x20 test262 [--update] [--filter <substr>]\n\
+         \x20                    run them against expectations\n\
          \x20 golden [--update] [--filter <substr>]\n\
          \x20                    compare display-list JSON goldens (tests/goldens)\n\
          \x20 reftest [--filter <substr>]\n\
@@ -113,6 +140,34 @@ fn usage() {
          \x20                    drive the CDP endpoint with a real Playwright\n\
          \x20                    (tests/playwright; needs a Node toolchain)"
     );
+}
+
+/// Puts the files that `patterns` name, of one revision of a repository, into
+/// `dir`, which is emptied first. Nothing else is downloaded.
+fn sparse_checkout(dir: &Path, repo: &str, rev: &str, patterns: &[&str]) -> Result<(), String> {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let git = |args: &[&str]| match Command::new("git").args(args).current_dir(dir).status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("git {} exited with {status}", args[0])),
+        Err(e) => Err(format!("git: {e}")),
+    };
+    git(&["init", "--quiet"])?;
+    git(&["remote", "add", "origin", repo])?;
+    git(&["sparse-checkout", "init", "--no-cone"])?;
+    git(&[&["sparse-checkout", "set", "--no-cone"], patterns].concat())?;
+    git(&[
+        "fetch",
+        "--quiet",
+        "--depth",
+        "1",
+        "--filter=blob:none",
+        "origin",
+        rev,
+    ])?;
+    git(&["checkout", "--quiet", "FETCH_HEAD"])
 }
 
 /// Regenerates the WebIDL bindings glue. With `--check`, verifies the

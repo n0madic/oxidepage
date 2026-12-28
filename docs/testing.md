@@ -11,6 +11,8 @@ cargo xtask wpt-single tests/wpt/vendor/dom/nodes/Node-appendChild.html
 cargo xtask wpt --update             # rebaseline expectations.tsv
 cargo xtask golden [--update] [--filter <stem>]   # display-list JSON goldens
 cargo xtask reftest [--filter <stem>]             # Ahem pixel reftests
+cargo run --release -p xtask -- test262           # ECMA-402, the tests of `Intl`
+cargo xtask test262 [--update] [--filter <substr>]
 cargo xtask puppeteer [--update] [--filter <substr>]  # real Puppeteer over the CDP endpoint
 cargo xtask playwright [--update] [--filter <substr>] # real Playwright over the CDP endpoint
 ```
@@ -39,11 +41,17 @@ pinned upstream revisions:
 ```sh
 cargo xtask fetch-wpt          # vendor the pinned WPT subset
 cargo xtask fetch-html5lib     # re-vendor the html5lib-tests tree-construction suite
+cargo xtask fetch-test262      # re-vendor test/intl402 of test262
 ```
+
+test262 says whether `Intl` behaves as ECMA-402 has it, and next to nothing of
+the texts. For these `crates/page/tests/intl.rs` compares with what node
+answered, which is saved beside it in `intl/node.txt`; its `cases.js` says how to
+make that anew.
 
 ## The expectation files are a two-sided contract, not a suppression list
 
-All four fail CI on regressions **and on unexpected passes and stale
+All five fail CI on regressions **and on unexpected passes and stale
 entries**:
 
 - `tests/wpt/expectations.tsv` — only non-PASS outcomes are listed; absent
@@ -61,6 +69,9 @@ entries**:
   `cargo xtask playwright --update`. **Currently empty**: every check passes
   (ADR-0034), so any line appearing here is a regression that was written down
   rather than fixed.
+
+- `tests/test262/expectations.tsv` — one `path<TAB>FAIL` line per test that is
+  expected to fail. Regenerate with `cargo xtask test262 --update`.
 
 So **fixing a bug breaks CI until you update the expectation**. The
 expectation edit lands in the same commit as the behavior change; diff the

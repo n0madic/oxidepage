@@ -32,7 +32,7 @@ use rquickjs::context::intrinsic::{Eval, RegExpCompiler};
 use rquickjs::function::{Constructor, Rest, This};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::object::Filter;
+use rquickjs::object::{Filter, Property};
 use rquickjs::prelude::Coerced;
 use rquickjs::{
     Array, ArrayBuffer, Atom, Context, Ctx, Exception, Function, JsLifetime, Module, Object,
@@ -663,7 +663,10 @@ impl CompiledScript {
             // SAFETY: `function` is alive and belongs to this context. What
             // comes back is null or `len` bytes that are ours to free.
             let code = unsafe {
-                let flags = qjs::JS_WRITE_OBJ_BYTECODE;
+                // Without the text of the functions, which is most of the bytes
+                // and of the time it takes to load them. Script that prints one
+                // is told `[native code]`, as of any function of a browser.
+                let flags = qjs::JS_WRITE_OBJ_BYTECODE | qjs::JS_WRITE_OBJ_STRIP_SOURCE;
                 let bytes = qjs::JS_WriteObject(raw, &mut len, function.as_raw(), flags as i32);
                 if bytes.is_null() {
                     return Err(JsError::Engine(rquickjs::Error::Allocation.to_string()));
@@ -1473,9 +1476,12 @@ impl<'js> JsScope for QuickScope<'js> {
 
     fn new_array(&self, items: &[JsValue]) -> Result<JsObject, JsError> {
         let array = Array::new(self.ctx.clone()).map_err(|e| self.error_from(e))?;
-        for (i, item) in items.iter().enumerate() {
+        for (index, item) in (0_u32..).zip(items) {
             let value = self.export(item).map_err(|e| self.error_from(e))?;
-            array.set(i, value).map_err(|e| self.error_from(e))?;
+            // Defined and not set: a page may have put a setter for an index on
+            // `Array.prototype`, and nobody assigns anything here.
+            let element = Property::from(value).writable().enumerable().configurable();
+            array.prop(index, element).map_err(|e| self.error_from(e))?;
         }
         Ok(self.import_obj(array.into_object()))
     }

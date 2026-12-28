@@ -258,7 +258,7 @@ fn a_worker_has_exactly_these_globals() {
         AbortController AbortSignal Blob ByteLengthQueuingStrategy CountQueuingStrategy Crypto
         CustomEvent DOMException DOMRect DOMRectReadOnly DedicatedWorkerGlobalScope
         ErrorEvent Event EventTarget File FileList FileReader FormData
-        Headers MessageEvent Performance PerformanceEntry PerformanceMark PerformanceMeasure
+        Headers Intl MessageEvent Performance PerformanceEntry PerformanceMark PerformanceMeasure
         PerformanceObserver PerformanceObserverEntryList PerformanceResourceTiming ProgressEvent
         PromiseRejectionEvent
         ReadableStream ReadableStreamDefaultController ReadableStreamDefaultReader Request Response

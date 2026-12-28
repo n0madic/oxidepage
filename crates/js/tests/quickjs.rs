@@ -904,6 +904,24 @@ fn strict_equals_preserves_object_identity() {
 }
 
 #[test]
+fn a_new_array_calls_no_setter_of_the_page() {
+    let realm = realm();
+    realm.with_scope(|s| {
+        s.eval(
+            "globalThis.calls = 0;
+             Object.defineProperty(Array.prototype, 0, { set() { calls++; }, configurable: true });",
+            "t",
+        )
+        .unwrap();
+        let array = s.new_array(&[JsValue::Number(7.0)]).unwrap();
+        s.set(&s.global(), "array", &JsValue::Object(array))
+            .unwrap();
+        let answer = s.eval("`${calls} ${JSON.stringify(array)}`", "t").unwrap();
+        assert!(matches!(answer, JsValue::String(v) if v == "0 [7]"));
+    });
+}
+
+#[test]
 fn arrays_and_accessors() {
     let realm = realm();
     realm.with_scope(|s| {
@@ -1568,9 +1586,11 @@ fn a_compiled_script_does_what_eval_does() {
         evaluated,
         "object,undefined,2,function add(a) { return a + 1; },3"
     );
-    // Twice: the second realm gets the same script and not what is left of it.
-    assert_eq!(observe(&|s| s.run(&script).unwrap()), evaluated);
-    assert_eq!(observe(&|s| s.run(&script).unwrap()), evaluated);
+    // All but the text of the function, which is nobody's business. Twice: the
+    // second realm gets the same script and not what is left of it.
+    let native = "object,undefined,2,function add() {\n    [native code]\n},3";
+    assert_eq!(observe(&|s| s.run(&script).unwrap()), native);
+    assert_eq!(observe(&|s| s.run(&script).unwrap()), native);
 }
 
 #[test]

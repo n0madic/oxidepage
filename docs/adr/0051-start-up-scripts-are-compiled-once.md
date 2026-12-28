@@ -1,6 +1,6 @@
 # ADR-0051: The engine's own scripts are compiled once per process
 
-- Status: accepted
+- Status: accepted; D4 superseded by ADR-0062 D5
 - Date: 2026-12-25
 
 ## Context
@@ -48,6 +48,8 @@ Every realm loads the bytecode, the first one included. There is one path, and
 every test takes it.
 
 ### D4 — The source text stays in the bytecode
+
+**Superseded by ADR-0062 D5**, which leaves it out.
 
 `Function.prototype.toString` of a function written in these files returns its
 text, as before. Leaving the text out would make the bytecode less than a fifth of its size

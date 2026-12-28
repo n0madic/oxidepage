@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 oxidepage-base = { workspace = true }
 oxidepage-dom = { workspace = true }
+oxidepage-intl = { workspace = true }
 oxidepage-js = { workspace = true }
 oxidepage-layout = { workspace = true }
 oxidepage-net = { workspace = true }

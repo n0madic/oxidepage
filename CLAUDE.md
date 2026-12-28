@@ -30,7 +30,7 @@ cargo test -p oxidepage-paint --features svg,webp
 cargo audit                                    # RustSec gate over Cargo.lock
 cargo +1.96.0 check --workspace --all-targets  # the declared MSRV
 
-# Size-optimized binary (17.0 MiB vs release's 24.3 MiB, <1% slower):
+# Size-optimized binary (29.9 MiB vs release's 38.2 MiB, <1% slower):
 cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
 ```
 
@@ -68,6 +68,8 @@ cargo xtask wpt-single tests/wpt/vendor/dom/nodes/Node-appendChild.html ['?varia
 cargo xtask wpt --update             # rebaseline expectations.tsv
 cargo xtask golden [--update] [--filter <stem>]   # display-list JSON goldens
 cargo xtask reftest [--filter <stem>]             # Ahem pixel reftests
+cargo run --release -p xtask -- test262           # ECMA-402, the tests of `Intl`; --update, --filter
+cargo xtask intl-data [--from <unpacked CLDR>]    # regenerate crates/intl/data
 cargo xtask puppeteer [--update] [--filter <substr>]  # real Puppeteer over the CDP endpoint
 cargo xtask playwright [--update] [--filter <substr>] # real Playwright over the CDP endpoint
 ```
@@ -87,6 +89,7 @@ runner and not the other.
 - `tests/html5lib-expectations.txt` — enforced by a plain `#[test]` in `crates/dom/tests/html5lib.rs`, not by xtask. Hand-delete the lines you fixed.
 - `tests/automation/expectations.tsv` — one `name<TAB>FAIL` line per Puppeteer check that is expected to fail. Regenerate with `cargo xtask puppeteer --update` (it refuses `--filter`, for the same reason `wpt` does).
 - `tests/playwright/expectations.tsv` — the same, for `cargo xtask playwright --update`.
+- `tests/test262/expectations.tsv` — the same, for `cargo xtask test262 --update`.
 
 So **fixing a bug breaks CI until you update the expectation**. The expectation edit lands in the same commit as the behavior change; diff the regenerated TSV and confirm every line that vanished is one you meant to fix.
 
@@ -118,7 +121,7 @@ cargo run -p oxidepage-cli -- serve [--port N] [--viewport WxH] [--allow-private
 base ──┬─ dom ── style ── layout ── paint ─┬─ raster-skia ─┐
        │                                   └─ export-pdf ──┤
        ├─ net ─────────────────────────────────────────────┤
-js ────┴───────────── bindings ─────────────────────────────┴── page ─┬─ engine ── cdp ─┬─ cli
+js, intl ┴──────────── bindings ─────────────────────────────┴── page ─┬─ engine ── cdp ─┬─ cli
                                                                       └─────────────────┘
 idl (build-time only: consumed by xtask codegen, not by any runtime crate)
 ```
@@ -210,11 +213,11 @@ The cached display list is keyed on a `PaintStamp` (dom/style/element-scroll/ima
 4. `cargo xtask codegen` (CI gates freshness with `--check`).
 5. Implement the now-missing `imp::<module>::<fn>`; the compiler dictates the exact signature.
 
-JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install; the Streams Standard is its sibling `streams.js` (ADR-0048), and structured clone is `clone.js`. The process compiles each once and every realm loads the bytecode (ADR-0051, `engine_scripts.rs`), so what they *do* when they run is the per-iframe cost, and their size a tenth of what it was. `CompiledScript` has no way in or out for bytes on purpose: the engine runs bytecode unchecked.
+JS-side helpers (the `WeakMap` wrapper cache, proxy traps) live in `crates/bindings/src/bootstrap.js`, `include_str!`d and evaluated at realm install; the Streams Standard is its sibling `streams.js` (ADR-0048), and structured clone is `clone.js`. The process compiles each once and every realm loads the bytecode (ADR-0051, `engine_scripts.rs`), so what they *do* when they run is the per-iframe cost, and their size a tenth of what it was. `Intl` is two of them (ADR-0062): every realm runs `intl_names.js`, only names and shells, and the first use loads `intl.js`. By then the page has run, so `intl.js` may use nothing of the page's realm but what `intl_names.js` has put into `captured`. The bytecode has no source text, so these functions print `[native code]`. `CompiledScript` has no way in or out for bytes on purpose: the engine runs bytecode unchecked.
 
 ## Conventions
 
 - **P6 "Absent beats fake":** APIs we do not implement are **not installed**. Feature detection must work. No always-failing stubs, no silent no-ops — deliberate, documented exceptions only.
 - **P7 "Conformance is automated":** correctness is measured against WPT, not against recollection of the spec.
-- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (stylo ↔ selectors/cssparser/html5ever ↔ `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the `rust-version` floor; rquickjs is pinned to `=0.15.0` for the nested-module `meta()` path). Read the comment before bumping.
+- Deps in `[workspace.dependencies]` carry comments explaining every `=x.y.z` pin (the `icu_*` crates go with the release of CLDR in `xtask/src/cldr.rs`, whose tables `crates/intl/data` holds; stylo ↔ selectors/cssparser/html5ever ↔ `stylo_taffy` ↔ taffy move in lockstep, and `stylo_taffy` sets the `rust-version` floor; rquickjs is pinned to `=0.15.0` for the nested-module `meta()` path). Read the comment before bumping.
 - Testing has no shared helper crate: tests that need HTTP hand-roll a loopback server on `127.0.0.1:0`. Net tests reach it via `ResourcePolicy::permissive_localhost()`; the default policy blocks private hosts, and **CI never touches the real internet**.

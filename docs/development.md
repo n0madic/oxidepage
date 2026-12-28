@@ -44,9 +44,9 @@ cargo bench -p oxidepage-page --bench geometry_rmw
 cargo build --profile min-size -p oxidepage-cli   # -> target/min-size/oxidepage
 ```
 
-17.0 MiB vs. release's 24.3 MiB (macOS/arm64, measured 2026-12-23 — a
-snapshot that drifts up with every dependency), for well under 1% wall-clock
-cost; build time roughly triples. The `min-size` profile keeps `opt-level = 3` and
+29.9 MiB vs. release's 38.2 MiB (macOS/arm64, measured 2026-12-28 — a
+snapshot that drifts up with every dependency; 12 of them are `Intl`, ADR-0062),
+for well under 1% wall-clock cost; build time roughly triples. The `min-size` profile keeps `opt-level = 3` and
 `panic = "unwind"` **on purpose**, and the reasons are load-bearing — read
 the comment above the profile in `Cargo.toml` before touching it. In short: a
 whole-binary `opt-level = "s"` measured **2x slower** end-to-end (the engine
@@ -69,6 +69,17 @@ cargo xtask codegen            # --check verifies freshness (runs in CI)
 hand-edited; see "Adding a DOM interface or method" in the architecture
 notes below for the full workflow.
 
+## Regenerating the language data
+
+`crates/intl/data/*.txt` are made of a pinned release of CLDR (ADR-0062):
+
+```sh
+cargo xtask intl-data [--from <unpacked release>]   # fetches it without --from
+```
+
+That release has to be the one that the data of the `icu_*` crates in `Cargo.lock`
+was made of, so the two are bumped together.
+
 ## Workspace layout
 
 ```
@@ -78,6 +89,7 @@ crates/
 │                 # selectors integration (querySelector*)
 ├── js            # JsEngine/JsRealm/JsScope traits + QuickJS-NG backend
 ├── idl           # WebIDL sources + codegen (weedle2 → bindings glue)
+├── intl          # what `Intl` says: ICU4X, tables of CLDR; no JS, no DOM
 ├── bindings      # wrapper cache & pins, generated + hand-written DOM glue,
 │                 # JS event dispatch, observers, console, globals
 ├── net           # fetch stack: SSRF connector, HTTP(S) client, cookies,
@@ -98,6 +110,7 @@ crates/
 xtask/            # cargo xtask: vendoring, codegen, WPT / golden / reftest runners
 tests/
 ├── html5lib-tests/   # vendored html5lib tree-construction suite
+├── test262/          # vendored tests of ECMA-402 + expectations.tsv
 ├── wpt/              # vendored WPT subsets + expectations.tsv
 ├── goldens/          # display-list JSON goldens (cargo xtask golden)
 └── reftests/         # Ahem pixel-compare reftests (cargo xtask reftest)

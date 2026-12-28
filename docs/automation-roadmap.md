@@ -835,8 +835,8 @@ The original scope follows, for the record.
     touch events).
   - `Emulation.setLocaleOverride`: implement as `Accept-Language` +
     `navigator.language`/`languages`.
-  - `Emulation.setTimezoneOverride`: **reject with an error.** QuickJS-NG has no
-    ICU, so there is no `Intl` and `Date` follows the process timezone; a page
+  - `Emulation.setTimezoneOverride`: **reject with an error.** `Date` follows
+    the process timezone, and QuickJS-NG has no way to set another; a page
     silently formatting dates in the wrong zone is worse than
     `context({ timezoneId })` failing loudly. Same for
     `Emulation.setGeolocationOverride` — there is no Geolocation API to override.

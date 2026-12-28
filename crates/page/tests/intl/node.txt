@@ -1,0 +1,1998 @@
+en-US	number	{}	1,234,567.891
+en-US	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+en-US	number	{"style":"currency","currency":"EUR"}	€1,234.50
+en-US	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	($1,234.50)
+en-US	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 Japanese yen
+en-US	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 Ukrainian hryvnias
+en-US	number	{"notation":"compact"}	15K
+en-US	number	{"notation":"compact","compactDisplay":"long"}	2.5 million
+en-US	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+en-US	number	{"notation":"scientific"}	1.2E-4
+en-US	number parts	minusSign[-]currency[$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+en-US	number range	1,000–2,500
+en-US	date	{}	3/5/2024
+en-US	date	{"dateStyle":"full","timeStyle":"long"}	Tuesday, March 5, 2024 at 3:07:09 PM GMT+1
+en-US	date	{"dateStyle":"long"}	March 5, 2024
+en-US	date	{"dateStyle":"medium","timeStyle":"short"}	Mar 5, 2024, 3:07 PM
+en-US	date	{"dateStyle":"short","timeStyle":"medium"}	3/5/24, 3:07:09 PM
+en-US	date	{"weekday":"short","month":"short","day":"numeric"}	Tue, Mar 5
+en-US	date	{"year":"numeric","month":"long"}	March 2024
+en-US	date	{"month":"2-digit","day":"2-digit"}	03/05
+en-US	date	{"hour":"numeric"}	3 PM
+en-US	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+en-US	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 PM GMT+1
+en-US	date	{"weekday":"long"}	Tuesday
+en-US	date	{"era":"short","year":"numeric"}	2024 AD
+en-US	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+en-US	date parts	month[Mar]literal[ ]day[5]literal[, ]year[2024]
+en-US	date range	Mar 5<2009>–<2009>7, 2024
+en-US	date range parts	month shared[March]literal shared[ ]day startRange[5]literal shared[<2009>–<2009>]day endRange[7]
+en-US	time range	3:07<2009>–<2009>4:37 PM
+en-US	cardinal	other,one,other,other,other,other,other,other,other
+en-US	ordinal	other,one,two,few,other,other,one,other,other
+en-US	conjunction	A and B	A, B, and C
+en-US	disjunction	A or B	A, B, or C
+en-US	unit	A, B	A, B, C
+en-US	relative always	1 day ago	in 1 week	5 months ago	in 2.5 hours
+en-US	relative auto	yesterday	next week	5 months ago	in 2.5 hours
+en-US	relative parts	integer minute[1]group minute[,]integer minute[200]literal[m ago]
+en-US	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-US	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-US	case	II Iİ ΆΣ SS	ii ıi̇ άς
+en-GB	number	{}	1,234,567.891
+en-GB	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+en-GB	number	{"style":"currency","currency":"EUR"}	€1,234.50
+en-GB	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+en-GB	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 Japanese yen
+en-GB	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 Ukrainian hryvnias
+en-GB	number	{"notation":"compact"}	15k
+en-GB	number	{"notation":"compact","compactDisplay":"long"}	2.5 million
+en-GB	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+en-GB	number	{"notation":"scientific"}	1.2E-4
+en-GB	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+en-GB	number range	1,000–2,500
+en-GB	date	{}	05/03/2024
+en-GB	date	{"dateStyle":"full","timeStyle":"long"}	Tuesday, 5 March 2024 at 15:07:09 CET
+en-GB	date	{"dateStyle":"long"}	5 March 2024
+en-GB	date	{"dateStyle":"medium","timeStyle":"short"}	5 Mar 2024, 15:07
+en-GB	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/2024, 15:07:09
+en-GB	date	{"weekday":"short","month":"short","day":"numeric"}	Tue 5 Mar
+en-GB	date	{"year":"numeric","month":"long"}	March 2024
+en-GB	date	{"month":"2-digit","day":"2-digit"}	05/03
+en-GB	date	{"hour":"numeric"}	15
+en-GB	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 pm
+en-GB	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+en-GB	date	{"weekday":"long"}	Tuesday
+en-GB	date	{"era":"short","year":"numeric"}	2024 AD
+en-GB	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+en-GB	date parts	day[5]literal[ ]month[Mar]literal[ ]year[2024]
+en-GB	date range	5<2009>–<2009>7 Mar 2024
+en-GB	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[March]
+en-GB	time range	15:07–16:37
+en-GB	cardinal	other,one,other,other,other,other,other,other,other
+en-GB	ordinal	other,one,two,few,other,other,one,other,other
+en-GB	conjunction	A and B	A, B and C
+en-GB	disjunction	A or B	A, B or C
+en-GB	unit	A, B	A, B, C
+en-GB	relative always	1 day ago	in 1 week	5 months ago	in 2.5 hours
+en-GB	relative auto	yesterday	next week	5 months ago	in 2.5 hours
+en-GB	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ min ago]
+en-GB	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-GB	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-GB	case	II Iİ ΆΣ SS	ii ıi̇ άς
+en-IN	number	{}	12,34,567.891
+en-IN	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+en-IN	number	{"style":"currency","currency":"EUR"}	€1,234.50
+en-IN	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	($1,234.50)
+en-IN	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 Japanese yen
+en-IN	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 Ukrainian hryvnias
+en-IN	number	{"notation":"compact"}	15K
+en-IN	number	{"notation":"compact","compactDisplay":"long"}	25<202f>lakh
+en-IN	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+en-IN	number	{"notation":"scientific"}	1.2E-4
+en-IN	number parts	minusSign[-]currency[$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+en-IN	number range	1,000–2,500
+en-IN	date	{}	5/3/2024
+en-IN	date	{"dateStyle":"full","timeStyle":"long"}	Tuesday, 5 March 2024 at 3:07:09 PM GMT+1
+en-IN	date	{"dateStyle":"long"}	5 March 2024
+en-IN	date	{"dateStyle":"medium","timeStyle":"short"}	5 Mar 2024, 3:07 PM
+en-IN	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/24, 3:07:09 PM
+en-IN	date	{"weekday":"short","month":"short","day":"numeric"}	Tue, 5 Mar
+en-IN	date	{"year":"numeric","month":"long"}	March 2024
+en-IN	date	{"month":"2-digit","day":"2-digit"}	05/03
+en-IN	date	{"hour":"numeric"}	3 PM
+en-IN	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+en-IN	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 PM GMT+1
+en-IN	date	{"weekday":"long"}	Tuesday
+en-IN	date	{"era":"short","year":"numeric"}	2024 AD
+en-IN	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+en-IN	date parts	day[5]literal[ ]month[Mar]literal[ ]year[2024]
+en-IN	date range	5–7 Mar 2024
+en-IN	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[March]
+en-IN	time range	3:07<2009>–<2009>4:37 PM
+en-IN	cardinal	other,one,other,other,other,other,other,other,other
+en-IN	ordinal	other,one,two,few,other,other,one,other,other
+en-IN	conjunction	A and B	A, B and C
+en-IN	disjunction	A or B	A, B or C
+en-IN	unit	A, B	A, B, C
+en-IN	relative always	1 day ago	in 1 week	5 months ago	in 2.5 hours
+en-IN	relative auto	yesterday	next week	5 months ago	in 2.5 hours
+en-IN	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ min ago]
+en-IN	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-IN	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+en-IN	case	II Iİ ΆΣ SS	ii ıi̇ άς
+de-DE	number	{}	1.234.567,891
+de-DE	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+de-DE	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+de-DE	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1.234,50<a0>$
+de-DE	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Japanische Yen
+de-DE	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrainische Hrywen
+de-DE	number	{"notation":"compact"}	15.300
+de-DE	number	{"notation":"compact","compactDisplay":"long"}	2,5 Millionen
+de-DE	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+de-DE	number	{"notation":"scientific"}	1,2E-4
+de-DE	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$]
+de-DE	number range	1.000–2.500
+de-DE	date	{}	5.3.2024
+de-DE	date	{"dateStyle":"full","timeStyle":"long"}	Dienstag, 5. März 2024 um 15:07:09 MEZ
+de-DE	date	{"dateStyle":"long"}	5. März 2024
+de-DE	date	{"dateStyle":"medium","timeStyle":"short"}	05.03.2024, 15:07
+de-DE	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24, 15:07:09
+de-DE	date	{"weekday":"short","month":"short","day":"numeric"}	Di., 5. März
+de-DE	date	{"year":"numeric","month":"long"}	März 2024
+de-DE	date	{"month":"2-digit","day":"2-digit"}	05.03.
+de-DE	date	{"hour":"numeric"}	15 Uhr
+de-DE	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+de-DE	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 MEZ
+de-DE	date	{"weekday":"long"}	Dienstag
+de-DE	date	{"era":"short","year":"numeric"}	2024 n. Chr.
+de-DE	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+de-DE	date parts	day[05]literal[.]month[03]literal[.]year[2024]
+de-DE	date range	05.–07.03.2024
+de-DE	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[März]
+de-DE	time range	15:07–16:37 Uhr
+de-DE	cardinal	other,one,other,other,other,other,other,other,other
+de-DE	ordinal	other,other,other,other,other,other,other,other,other
+de-DE	conjunction	A und B	A, B und C
+de-DE	disjunction	A oder B	A, B oder C
+de-DE	unit	A, B	A, B und C
+de-DE	relative always	vor 1 Tag	in 1 Woche	vor 5 Monaten	in 2,5 Stunden
+de-DE	relative auto	gestern	nächste Woche	vor 5 Monaten	in 2,5 Stunden
+de-DE	relative parts	literal[vor ]integer minute[1]group minute[.]integer minute[200]literal[ m]
+de-DE	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-DE	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-DE	case	II Iİ ΆΣ SS	ii ıi̇ άς
+de-AT	number	{}	1<a0>234<a0>567,891
+de-AT	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+de-AT	number	{"style":"currency","currency":"EUR"}	€<a0>1.234,50
+de-AT	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-$<a0>1.234,50
+de-AT	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Japanische Yen
+de-AT	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrainische Hrywen
+de-AT	number	{"notation":"compact"}	15<a0>300
+de-AT	number	{"notation":"compact","compactDisplay":"long"}	2,5 Millionen
+de-AT	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+de-AT	number	{"notation":"scientific"}	1,2E-4
+de-AT	number parts	minusSign[-]currency[$]literal[<a0>]integer[1]group[.]integer[234]decimal[,]fraction[50]
+de-AT	number range	1<a0>000–2<a0>500
+de-AT	date	{}	5.3.2024
+de-AT	date	{"dateStyle":"full","timeStyle":"long"}	Dienstag, 5. März 2024 um 15:07:09 MEZ
+de-AT	date	{"dateStyle":"long"}	5. März 2024
+de-AT	date	{"dateStyle":"medium","timeStyle":"short"}	05.03.2024, 15:07
+de-AT	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24, 15:07:09
+de-AT	date	{"weekday":"short","month":"short","day":"numeric"}	Di., 5. März
+de-AT	date	{"year":"numeric","month":"long"}	März 2024
+de-AT	date	{"month":"2-digit","day":"2-digit"}	05.03.
+de-AT	date	{"hour":"numeric"}	15 Uhr
+de-AT	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+de-AT	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 MEZ
+de-AT	date	{"weekday":"long"}	Dienstag
+de-AT	date	{"era":"short","year":"numeric"}	2024 n. Chr.
+de-AT	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+de-AT	date parts	day[05]literal[.]month[03]literal[.]year[2024]
+de-AT	date range	05.–07.03.2024
+de-AT	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[März]
+de-AT	time range	15:07–16:37 Uhr
+de-AT	cardinal	other,one,other,other,other,other,other,other,other
+de-AT	ordinal	other,other,other,other,other,other,other,other,other
+de-AT	conjunction	A und B	A, B und C
+de-AT	disjunction	A oder B	A, B oder C
+de-AT	unit	A, B	A, B und C
+de-AT	relative always	vor 1 Tag	in 1 Woche	vor 5 Monaten	in 2,5 Stunden
+de-AT	relative auto	gestern	nächste Woche	vor 5 Monaten	in 2,5 Stunden
+de-AT	relative parts	literal[vor ]integer minute[1]group minute[<a0>]integer minute[200]literal[ m]
+de-AT	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-AT	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-AT	case	II Iİ ΆΣ SS	ii ıi̇ άς
+de-CH	number	{}	1'234'567.891
+de-CH	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+de-CH	number	{"style":"currency","currency":"EUR"}	EUR<a0>1'234.50
+de-CH	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	$-1'234.50
+de-CH	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1'235 Japanische Yen
+de-CH	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 Ukrainische Hrywen
+de-CH	number	{"notation":"compact"}	15'300
+de-CH	number	{"notation":"compact","compactDisplay":"long"}	2.5 Millionen
+de-CH	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99'000
+de-CH	number	{"notation":"scientific"}	1.2E-4
+de-CH	number parts	currency[$]minusSign[-]integer[1]group[']integer[234]decimal[.]fraction[50]
+de-CH	number range	1'000–2'500
+de-CH	date	{}	5.3.2024
+de-CH	date	{"dateStyle":"full","timeStyle":"long"}	Dienstag, 5. März 2024 um 15:07:09 MEZ
+de-CH	date	{"dateStyle":"long"}	5. März 2024
+de-CH	date	{"dateStyle":"medium","timeStyle":"short"}	05.03.2024, 15:07
+de-CH	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24, 15:07:09
+de-CH	date	{"weekday":"short","month":"short","day":"numeric"}	Di., 5. März
+de-CH	date	{"year":"numeric","month":"long"}	März 2024
+de-CH	date	{"month":"2-digit","day":"2-digit"}	05.03.
+de-CH	date	{"hour":"numeric"}	15 Uhr
+de-CH	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+de-CH	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 MEZ
+de-CH	date	{"weekday":"long"}	Dienstag
+de-CH	date	{"era":"short","year":"numeric"}	2024 n. Chr.
+de-CH	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+de-CH	date parts	day[05]literal[.]month[03]literal[.]year[2024]
+de-CH	date range	05.–07.03.2024
+de-CH	date range parts	month shared[März]literal shared[ ]day startRange[5]literal shared[.–]day endRange[7]literal shared[.]
+de-CH	time range	15:07–16:37 Uhr
+de-CH	cardinal	other,one,other,other,other,other,other,other,other
+de-CH	ordinal	other,other,other,other,other,other,other,other,other
+de-CH	conjunction	A und B	A, B und C
+de-CH	disjunction	A oder B	A, B oder C
+de-CH	unit	A, B	A, B und C
+de-CH	relative always	vor 1 Tag	in 1 Woche	vor 5 Monaten	in 2.5 Stunden
+de-CH	relative auto	gestern	nächste Woche	vor 5 Monaten	in 2.5 Stunden
+de-CH	relative parts	literal[vor ]integer minute[1]group minute[']integer minute[200]literal[ m]
+de-CH	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-CH	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+de-CH	case	II Iİ ΆΣ SS	ii ıi̇ άς
+fr-FR	number	{}	1<202f>234<202f>567,891
+fr-FR	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+fr-FR	number	{"style":"currency","currency":"EUR"}	1<202f>234,50<a0>€
+fr-FR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1<202f>234,50<a0>$US)
+fr-FR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<202f>235 yens japonais
+fr-FR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 hryvnia ukrainienne
+fr-FR	number	{"notation":"compact"}	15<a0>k
+fr-FR	number	{"notation":"compact","compactDisplay":"long"}	2,5 millions
+fr-FR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<202f>000
+fr-FR	number	{"notation":"scientific"}	1,2E-4
+fr-FR	number parts	minusSign[-]integer[1]group[<202f>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$US]
+fr-FR	number range	1<202f>000–2<202f>500
+fr-FR	date	{}	05/03/2024
+fr-FR	date	{"dateStyle":"full","timeStyle":"long"}	mardi 5 mars 2024 à 15:07:09 UTC+1
+fr-FR	date	{"dateStyle":"long"}	5 mars 2024
+fr-FR	date	{"dateStyle":"medium","timeStyle":"short"}	5 mars 2024, 15:07
+fr-FR	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/2024 15:07:09
+fr-FR	date	{"weekday":"short","month":"short","day":"numeric"}	mar. 5 mars
+fr-FR	date	{"year":"numeric","month":"long"}	mars 2024
+fr-FR	date	{"month":"2-digit","day":"2-digit"}	05/03
+fr-FR	date	{"hour":"numeric"}	15
+fr-FR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+fr-FR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 UTC+1
+fr-FR	date	{"weekday":"long"}	mardi
+fr-FR	date	{"era":"short","year":"numeric"}	2024 ap. J.-C.
+fr-FR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+fr-FR	date parts	day[5]literal[ ]month[mars]literal[ ]year[2024]
+fr-FR	date range	5–7 mars 2024
+fr-FR	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[mars]
+fr-FR	time range	15:07<2009>–<2009>16:37
+fr-FR	cardinal	one,one,other,other,other,other,other,one,many
+fr-FR	ordinal	other,one,other,other,other,other,other,other,other
+fr-FR	conjunction	A et B	A, B et C
+fr-FR	disjunction	A ou B	A, B ou C
+fr-FR	unit	A et B	A, B et C
+fr-FR	relative always	il y a 1 jour	dans 1 semaine	il y a 5 mois	dans 2,5 heures
+fr-FR	relative auto	hier	la semaine prochaine	il y a 5 mois	dans 2,5 heures
+fr-FR	relative parts	literal[-]integer minute[1]group minute[<202f>]integer minute[200]literal[ min]
+fr-FR	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fr-FR	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fr-FR	case	II Iİ ΆΣ SS	ii ıi̇ άς
+fr-CA	number	{}	1<a0>234<a0>567,891
+fr-CA	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+fr-CA	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+fr-CA	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1<a0>234,50<a0>$<a0>US)
+fr-CA	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235<a0>yens japonais
+fr-CA	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00<a0>hryvnia ukrainienne
+fr-CA	number	{"notation":"compact"}	15<a0>k
+fr-CA	number	{"notation":"compact","compactDisplay":"long"}	2,5 millions
+fr-CA	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+fr-CA	number	{"notation":"scientific"}	1,2E-4
+fr-CA	number parts	minusSign[-]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$<a0>US]
+fr-CA	number range	1<a0>000–2<a0>500
+fr-CA	date	{}	2024-03-05
+fr-CA	date	{"dateStyle":"full","timeStyle":"long"}	mardi 5 mars 2024 à 15 h 07 min 09 s UTC+1
+fr-CA	date	{"dateStyle":"long"}	5 mars 2024
+fr-CA	date	{"dateStyle":"medium","timeStyle":"short"}	5 mars 2024, 15 h 07
+fr-CA	date	{"dateStyle":"short","timeStyle":"medium"}	2024-03-05 15 h 07 min 09 s
+fr-CA	date	{"weekday":"short","month":"short","day":"numeric"}	mar. 5 mars
+fr-CA	date	{"year":"numeric","month":"long"}	mars 2024
+fr-CA	date	{"month":"2-digit","day":"2-digit"}	03-05
+fr-CA	date	{"hour":"numeric"}	15
+fr-CA	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03 h 07 p.m.
+fr-CA	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15 h 07 UTC+1
+fr-CA	date	{"weekday":"long"}	mardi
+fr-CA	date	{"era":"short","year":"numeric"}	2024 ap. J.-C.
+fr-CA	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07 min 09,04 s
+fr-CA	date parts	day[5]literal[ ]month[mars]literal[ ]year[2024]
+fr-CA	date range	5–7 mars 2024
+fr-CA	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[mars]
+fr-CA	time range	15 h 07<2009>–<2009>16 h 37
+fr-CA	cardinal	one,one,other,other,other,other,other,one,many
+fr-CA	ordinal	other,one,other,other,other,other,other,other,other
+fr-CA	conjunction	A et B	A, B et C
+fr-CA	disjunction	A ou B	A, B ou C
+fr-CA	unit	A et B	A, B et C
+fr-CA	relative always	il y a 1 jour	dans 1 semaine	il y a 5 mois	dans 2,5 heures
+fr-CA	relative auto	hier	la semaine prochaine	il y a 5 mois	dans 2,5 heures
+fr-CA	relative parts	literal[-]integer minute[1]group minute[<a0>]integer minute[200]literal[ min]
+fr-CA	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fr-CA	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fr-CA	case	II Iİ ΆΣ SS	ii ıi̇ άς
+es-ES	number	{}	1.234.567,891
+es-ES	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+es-ES	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+es-ES	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1234,50<a0>US$
+es-ES	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 yenes japoneses
+es-ES	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 grivna ucraniana
+es-ES	number	{"notation":"compact"}	15<a0>mil
+es-ES	number	{"notation":"compact","compactDisplay":"long"}	2,5 millones
+es-ES	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+es-ES	number	{"notation":"scientific"}	1,2E-4
+es-ES	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+es-ES	number range	1000-2500
+es-ES	date	{}	5/3/2024
+es-ES	date	{"dateStyle":"full","timeStyle":"long"}	martes, 5 de marzo de 2024, 15:07:09 CET
+es-ES	date	{"dateStyle":"long"}	5 de marzo de 2024
+es-ES	date	{"dateStyle":"medium","timeStyle":"short"}	5 mar 2024, 15:07
+es-ES	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/24, 15:07:09
+es-ES	date	{"weekday":"short","month":"short","day":"numeric"}	mar, 5 mar
+es-ES	date	{"year":"numeric","month":"long"}	marzo de 2024
+es-ES	date	{"month":"2-digit","day":"2-digit"}	5/3
+es-ES	date	{"hour":"numeric"}	15
+es-ES	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p. m.
+es-ES	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+es-ES	date	{"weekday":"long"}	martes
+es-ES	date	{"era":"short","year":"numeric"}	2024 d. C.
+es-ES	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+es-ES	date parts	day[5]literal[ ]month[mar]literal[ ]year[2024]
+es-ES	date range	5–7 mar 2024
+es-ES	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ de ]month shared[marzo]
+es-ES	time range	15:07–16:37
+es-ES	cardinal	other,one,other,other,other,other,other,other,many
+es-ES	ordinal	other,one,other,one,other,other,one,other,other
+es-ES	conjunction	A y B	A, B y C
+es-ES	disjunction	A o B	A, B o C
+es-ES	unit	A y B	A, B y C
+es-ES	relative always	hace 1 día	dentro de 1 semana	hace 5 meses	dentro de 2,5 horas
+es-ES	relative auto	ayer	la próxima semana	hace 5 meses	dentro de 2,5 horas
+es-ES	relative parts	literal[hace ]integer minute[1200]literal[ min]
+es-ES	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz nube ñu ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+es-ES	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz nube ñu ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+es-ES	case	II Iİ ΆΣ SS	ii ıi̇ άς
+es-MX	number	{}	1,234,567.891
+es-MX	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+es-MX	number	{"style":"currency","currency":"EUR"}	EUR<a0>1,234.50
+es-MX	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-USD<a0>1,234.50
+es-MX	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 yenes japoneses
+es-MX	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 grivna ucraniana
+es-MX	number	{"notation":"compact"}	15<a0>k
+es-MX	number	{"notation":"compact","compactDisplay":"long"}	2.5 millones
+es-MX	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+es-MX	number	{"notation":"scientific"}	1.2E-4
+es-MX	number parts	minusSign[-]currency[USD]literal[<a0>]integer[1]group[,]integer[234]decimal[.]fraction[50]
+es-MX	number range	1,000-2,500
+es-MX	date	{}	5/3/2024
+es-MX	date	{"dateStyle":"full","timeStyle":"long"}	martes, 5 de marzo de 2024, 3:07:09 p.m. GMT+1
+es-MX	date	{"dateStyle":"long"}	5 de marzo de 2024
+es-MX	date	{"dateStyle":"medium","timeStyle":"short"}	5 mar 2024, 3:07 p.m.
+es-MX	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/24, 3:07:09 p.m.
+es-MX	date	{"weekday":"short","month":"short","day":"numeric"}	mar 5 de mar
+es-MX	date	{"year":"numeric","month":"long"}	marzo de 2024
+es-MX	date	{"month":"2-digit","day":"2-digit"}	05/03
+es-MX	date	{"hour":"numeric"}	3 p.m.
+es-MX	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p.m.
+es-MX	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 p.m. GMT+1
+es-MX	date	{"weekday":"long"}	martes
+es-MX	date	{"era":"short","year":"numeric"}	2024 d.C.
+es-MX	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+es-MX	date parts	day[5]literal[ ]month[mar]literal[ ]year[2024]
+es-MX	date range	5–7 de mar de 2024
+es-MX	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ de ]month shared[marzo]
+es-MX	time range	3:07–4:37 p.m.
+es-MX	cardinal	other,one,other,other,other,other,other,other,many
+es-MX	ordinal	other,one,other,one,other,other,one,other,other
+es-MX	conjunction	A y B	A, B y C
+es-MX	disjunction	A o B	A, B o C
+es-MX	unit	A y B	A, B y C
+es-MX	relative always	hace 1 día	dentro de 1 semana	hace 5 meses	dentro de 2.5 horas
+es-MX	relative auto	ayer	la semana próxima	hace 5 meses	dentro de 2.5 horas
+es-MX	relative parts	literal[hace ]integer minute[1]group minute[,]integer minute[200]literal[ min]
+es-MX	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz nube ñu ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+es-MX	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz nube ñu ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+es-MX	case	II Iİ ΆΣ SS	ii ıi̇ άς
+it-IT	number	{}	1.234.567,891
+it-IT	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+it-IT	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+it-IT	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1234,50<a0>USD
+it-IT	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 yen giapponesi
+it-IT	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 grivnie ucraine
+it-IT	number	{"notation":"compact"}	15K
+it-IT	number	{"notation":"compact","compactDisplay":"long"}	2,5 milioni
+it-IT	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+it-IT	number	{"notation":"scientific"}	1,2E-4
+it-IT	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+it-IT	number range	1000-2500
+it-IT	date	{}	05/03/2024
+it-IT	date	{"dateStyle":"full","timeStyle":"long"}	martedì 5 marzo 2024 alle ore 15:07:09 CET
+it-IT	date	{"dateStyle":"long"}	5 marzo 2024
+it-IT	date	{"dateStyle":"medium","timeStyle":"short"}	5 mar 2024, 15:07
+it-IT	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/24, 15:07:09
+it-IT	date	{"weekday":"short","month":"short","day":"numeric"}	mar 5 mar
+it-IT	date	{"year":"numeric","month":"long"}	marzo 2024
+it-IT	date	{"month":"2-digit","day":"2-digit"}	05/03
+it-IT	date	{"hour":"numeric"}	15
+it-IT	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+it-IT	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+it-IT	date	{"weekday":"long"}	martedì
+it-IT	date	{"era":"short","year":"numeric"}	2024 d.C.
+it-IT	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+it-IT	date parts	day[5]literal[ ]month[mar]literal[ ]year[2024]
+it-IT	date range	05–07 mar 2024
+it-IT	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[marzo]
+it-IT	time range	15:07–16:37
+it-IT	cardinal	other,one,other,other,other,other,other,other,many
+it-IT	ordinal	other,other,other,other,other,many,other,other,other
+it-IT	conjunction	A e B	A, B e C
+it-IT	disjunction	A o B	A, B o C
+it-IT	unit	A e B	A, B e C
+it-IT	relative always	1 giorno fa	tra 1 settimana	5 mesi fa	tra 2,5 ore
+it-IT	relative auto	ieri	settimana prossima	5 mesi fa	tra 2,5 ore
+it-IT	relative parts	integer minute[1200]literal[ min fa]
+it-IT	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+it-IT	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+it-IT	case	II Iİ ΆΣ SS	ii ıi̇ άς
+pt-BR	number	{}	1.234.567,891
+pt-BR	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+pt-BR	number	{"style":"currency","currency":"EUR"}	€<a0>1.234,50
+pt-BR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-US$<a0>1.234,50
+pt-BR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Ienes japoneses
+pt-BR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Hryvnia ucraniano
+pt-BR	number	{"notation":"compact"}	15<a0>mil
+pt-BR	number	{"notation":"compact","compactDisplay":"long"}	2,5 milhões
+pt-BR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+pt-BR	number	{"notation":"scientific"}	1,2E-4
+pt-BR	number parts	minusSign[-]currency[US$]literal[<a0>]integer[1]group[.]integer[234]decimal[,]fraction[50]
+pt-BR	number range	1.000–2.500
+pt-BR	date	{}	05/03/2024
+pt-BR	date	{"dateStyle":"full","timeStyle":"long"}	terça-feira, 5 de março de 2024 às 15:07:09 +1 GMT
+pt-BR	date	{"dateStyle":"long"}	5 de março de 2024
+pt-BR	date	{"dateStyle":"medium","timeStyle":"short"}	5 de mar. de 2024, 15:07
+pt-BR	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/2024, 15:07:09
+pt-BR	date	{"weekday":"short","month":"short","day":"numeric"}	ter., 5 de mar.
+pt-BR	date	{"year":"numeric","month":"long"}	março de 2024
+pt-BR	date	{"month":"2-digit","day":"2-digit"}	05/03
+pt-BR	date	{"hour":"numeric"}	15
+pt-BR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+pt-BR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 +1 GMT
+pt-BR	date	{"weekday":"long"}	terça-feira
+pt-BR	date	{"era":"short","year":"numeric"}	2024 d.C.
+pt-BR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+pt-BR	date parts	day[5]literal[ de ]month[mar.]literal[ de ]year[2024]
+pt-BR	date range	5<2009>–<2009>7 de mar. de 2024
+pt-BR	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ de ]month shared[março]
+pt-BR	time range	15:07<2009>–<2009>16:37
+pt-BR	cardinal	one,one,other,other,other,other,other,one,many
+pt-BR	ordinal	other,other,other,other,other,other,other,other,other
+pt-BR	conjunction	A e B	A, B e C
+pt-BR	disjunction	A ou B	A, B ou C
+pt-BR	unit	A e B	A, B e C
+pt-BR	relative always	há 1 dia	em 1 semana	há 5 meses	em 2,5 horas
+pt-BR	relative auto	ontem	próxima semana	há 5 meses	em 2,5 horas
+pt-BR	relative parts	literal[há ]integer minute[1]group minute[.]integer minute[200]literal[ min.]
+pt-BR	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pt-BR	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pt-BR	case	II Iİ ΆΣ SS	ii ıi̇ άς
+pt-PT	number	{}	1<a0>234<a0>567,891
+pt-PT	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+pt-PT	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+pt-PT	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1234,50<a0>US$)
+pt-PT	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 ienes japoneses
+pt-PT	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 hryvnias ucranianos
+pt-PT	number	{"notation":"compact"}	15<a0>mil
+pt-PT	number	{"notation":"compact","compactDisplay":"long"}	2,5 milhões
+pt-PT	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+pt-PT	number	{"notation":"scientific"}	1,2E-4
+pt-PT	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+pt-PT	number range	1000 - 2500
+pt-PT	date	{}	05/03/2024
+pt-PT	date	{"dateStyle":"full","timeStyle":"long"}	terça-feira, 5 de março de 2024 às 15:07:09 CET
+pt-PT	date	{"dateStyle":"long"}	5 de março de 2024
+pt-PT	date	{"dateStyle":"medium","timeStyle":"short"}	05/03/2024, 15:07
+pt-PT	date	{"dateStyle":"short","timeStyle":"medium"}	05/03/24, 15:07:09
+pt-PT	date	{"weekday":"short","month":"short","day":"numeric"}	terça, 5/03
+pt-PT	date	{"year":"numeric","month":"long"}	março de 2024
+pt-PT	date	{"month":"2-digit","day":"2-digit"}	05/03
+pt-PT	date	{"hour":"numeric"}	15
+pt-PT	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p.m.
+pt-PT	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+pt-PT	date	{"weekday":"long"}	terça-feira
+pt-PT	date	{"era":"short","year":"numeric"}	2024 d.C.
+pt-PT	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+pt-PT	date parts	day[05]literal[/]month[03]literal[/]year[2024]
+pt-PT	date range	05/03/2024<2009>–<2009>07/03/2024
+pt-PT	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ de ]month shared[março]
+pt-PT	time range	15:07<2009>–<2009>16:37
+pt-PT	cardinal	other,one,other,other,other,other,other,other,many
+pt-PT	ordinal	other,other,other,other,other,other,other,other,other
+pt-PT	conjunction	A e B	A, B e C
+pt-PT	disjunction	A ou B	A, B ou C
+pt-PT	unit	A e B	A, B e C
+pt-PT	relative always	há 1 dia	dentro de 1 semana	há 5 meses	dentro de 2,5 horas
+pt-PT	relative auto	ontem	próxima semana	há 5 meses	dentro de 2,5 horas
+pt-PT	relative parts	literal[-]integer minute[1200]literal[ min]
+pt-PT	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pt-PT	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pt-PT	case	II Iİ ΆΣ SS	ii ıi̇ άς
+nl-NL	number	{}	1.234.567,891
+nl-NL	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+nl-NL	number	{"style":"currency","currency":"EUR"}	€<a0>1.234,50
+nl-NL	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$<a0>1.234,50)
+nl-NL	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Japanse yen
+nl-NL	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Oekraïense hryvnia
+nl-NL	number	{"notation":"compact"}	15K
+nl-NL	number	{"notation":"compact","compactDisplay":"long"}	2,5 miljoen
+nl-NL	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+nl-NL	number	{"notation":"scientific"}	1,2E-4
+nl-NL	number parts	currency[US$]literal[<a0>]minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]
+nl-NL	number range	1.000-2.500
+nl-NL	date	{}	5-3-2024
+nl-NL	date	{"dateStyle":"full","timeStyle":"long"}	dinsdag 5 maart 2024 om 15:07:09 CET
+nl-NL	date	{"dateStyle":"long"}	5 maart 2024
+nl-NL	date	{"dateStyle":"medium","timeStyle":"short"}	5 mrt 2024, 15:07
+nl-NL	date	{"dateStyle":"short","timeStyle":"medium"}	05-03-2024, 15:07:09
+nl-NL	date	{"weekday":"short","month":"short","day":"numeric"}	di 5 mrt
+nl-NL	date	{"year":"numeric","month":"long"}	maart 2024
+nl-NL	date	{"month":"2-digit","day":"2-digit"}	05-03
+nl-NL	date	{"hour":"numeric"}	15
+nl-NL	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p.m.
+nl-NL	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+nl-NL	date	{"weekday":"long"}	dinsdag
+nl-NL	date	{"era":"short","year":"numeric"}	2024 n.Chr.
+nl-NL	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+nl-NL	date parts	day[5]literal[ ]month[mrt]literal[ ]year[2024]
+nl-NL	date range	5–7 mrt 2024
+nl-NL	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[maart]
+nl-NL	time range	15:07–16:37
+nl-NL	cardinal	other,one,other,other,other,other,other,other,other
+nl-NL	ordinal	other,other,other,other,other,other,other,other,other
+nl-NL	conjunction	A en B	A, B en C
+nl-NL	disjunction	A of B	A, B of C
+nl-NL	unit	A en B	A, B en C
+nl-NL	relative always	1 dag geleden	over 1 week	5 maanden geleden	over 2,5 uur
+nl-NL	relative auto	gisteren	volgende week	5 maanden geleden	over 2,5 uur
+nl-NL	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ min. geleden]
+nl-NL	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+nl-NL	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+nl-NL	case	II Iİ ΆΣ SS	ii ıi̇ άς
+sv-SE	number	{}	1<a0>234<a0>567,891
+sv-SE	number	{"style":"percent","maximumFractionDigits":1}	−25,6<a0>%
+sv-SE	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+sv-SE	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	−1<a0>234,50<a0>US$
+sv-SE	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 japanska yen
+sv-SE	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrainska hryvnia
+sv-SE	number	{"notation":"compact"}	15<a0>tn
+sv-SE	number	{"notation":"compact","compactDisplay":"long"}	2,5 miljoner
+sv-SE	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+sv-SE	number	{"notation":"scientific"}	1,2×10^−4
+sv-SE	number parts	minusSign[−]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+sv-SE	number range	1<a0>000–2<a0>500
+sv-SE	date	{}	2024-03-05
+sv-SE	date	{"dateStyle":"full","timeStyle":"long"}	tisdag 5 mars 2024 kl. 15:07:09 CET
+sv-SE	date	{"dateStyle":"long"}	5 mars 2024
+sv-SE	date	{"dateStyle":"medium","timeStyle":"short"}	5 mars 2024 15:07
+sv-SE	date	{"dateStyle":"short","timeStyle":"medium"}	2024-03-05 15:07:09
+sv-SE	date	{"weekday":"short","month":"short","day":"numeric"}	tis 5 mars
+sv-SE	date	{"year":"numeric","month":"long"}	mars 2024
+sv-SE	date	{"month":"2-digit","day":"2-digit"}	05/03
+sv-SE	date	{"hour":"numeric"}	15
+sv-SE	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 em
+sv-SE	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+sv-SE	date	{"weekday":"long"}	tisdag
+sv-SE	date	{"era":"short","year":"numeric"}	2024 e.Kr.
+sv-SE	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+sv-SE	date parts	day[5]literal[ ]month[mars]literal[ ]year[2024]
+sv-SE	date range	5–7 mars 2024
+sv-SE	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[mars]
+sv-SE	time range	15:07–16:37
+sv-SE	cardinal	other,one,other,other,other,other,other,other,other
+sv-SE	ordinal	other,one,one,other,other,other,one,other,other
+sv-SE	conjunction	A och B	A, B och C
+sv-SE	disjunction	A eller B	A, B eller C
+sv-SE	unit	A, B	A, B, C
+sv-SE	relative always	för 1 dag sedan	om 1 vecka	för 5 månader sedan	om 2,5 timmar
+sv-SE	relative auto	i går	nästa vecka	för 5 månader sedan	om 2,5 timmar
+sv-SE	relative parts	literal[−]integer minute[1]group minute[<a0>]integer minute[200]literal[ min]
+sv-SE	order	10 9 apfel Apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+sv-SE	order of numbers	9 10 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+sv-SE	case	II Iİ ΆΣ SS	ii ıi̇ άς
+da-DK	number	{}	1.234.567,891
+da-DK	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+da-DK	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+da-DK	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1.234,50<a0>USD
+da-DK	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 japanske yen
+da-DK	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrainsk grynia
+da-DK	number	{"notation":"compact"}	15<a0>t
+da-DK	number	{"notation":"compact","compactDisplay":"long"}	2,5 millioner
+da-DK	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+da-DK	number	{"notation":"scientific"}	1,2E-4
+da-DK	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+da-DK	number range	1.000-2.500
+da-DK	date	{}	5.3.2024
+da-DK	date	{"dateStyle":"full","timeStyle":"long"}	tirsdag den 5. marts 2024 kl. 15.07.09 CET
+da-DK	date	{"dateStyle":"long"}	5. marts 2024
+da-DK	date	{"dateStyle":"medium","timeStyle":"short"}	5. mar. 2024, 15.07
+da-DK	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.2024, 15.07.09
+da-DK	date	{"weekday":"short","month":"short","day":"numeric"}	tirs. 5. mar.
+da-DK	date	{"year":"numeric","month":"long"}	marts 2024
+da-DK	date	{"month":"2-digit","day":"2-digit"}	05.03
+da-DK	date	{"hour":"numeric"}	15
+da-DK	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03.07 PM
+da-DK	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15.07 CET
+da-DK	date	{"weekday":"long"}	tirsdag
+da-DK	date	{"era":"short","year":"numeric"}	2024 e.Kr.
+da-DK	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07.09,04
+da-DK	date parts	day[5]literal[. ]month[mar.]literal[ ]year[2024]
+da-DK	date range	5.–7. mar. 2024
+da-DK	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[marts]
+da-DK	time range	15.07–16.37
+da-DK	cardinal	other,one,other,other,other,other,other,one,other
+da-DK	ordinal	other,other,other,other,other,other,other,other,other
+da-DK	conjunction	A og B	A, B og C
+da-DK	disjunction	A eller B	A, B eller C
+da-DK	unit	A og B	A, B og C
+da-DK	relative always	for 1 dag siden	om 1 uge	for 5 måneder siden	om 2,5 timer
+da-DK	relative auto	i går	næste uge	for 5 måneder siden	om 2,5 timer
+da-DK	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ min. siden]
+da-DK	order	10 9 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+da-DK	order of numbers	9 10 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+da-DK	case	II Iİ ΆΣ SS	ii ıi̇ άς
+nb-NO	number	{}	1<a0>234<a0>567,891
+nb-NO	number	{"style":"percent","maximumFractionDigits":1}	−25,6<a0>%
+nb-NO	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+nb-NO	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(USD<a0>1<a0>234,50)
+nb-NO	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 japanske yen
+nb-NO	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrainsk hryvnia
+nb-NO	number	{"notation":"compact"}	15k
+nb-NO	number	{"notation":"compact","compactDisplay":"long"}	2,5 millioner
+nb-NO	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+nb-NO	number	{"notation":"scientific"}	1,2E−4
+nb-NO	number parts	minusSign[−]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+nb-NO	number range	1<a0>000–2<a0>500
+nb-NO	date	{}	5.3.2024
+nb-NO	date	{"dateStyle":"full","timeStyle":"long"}	tirsdag 5. mars 2024 kl. 15:07:09 CET
+nb-NO	date	{"dateStyle":"long"}	5. mars 2024
+nb-NO	date	{"dateStyle":"medium","timeStyle":"short"}	5. mars 2024, 15:07
+nb-NO	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.2024, 15:07:09
+nb-NO	date	{"weekday":"short","month":"short","day":"numeric"}	tir. 5. mars
+nb-NO	date	{"year":"numeric","month":"long"}	mars 2024
+nb-NO	date	{"month":"2-digit","day":"2-digit"}	5.3.
+nb-NO	date	{"hour":"numeric"}	15
+nb-NO	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p.m.
+nb-NO	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+nb-NO	date	{"weekday":"long"}	tirsdag
+nb-NO	date	{"era":"short","year":"numeric"}	2024 e.Kr.
+nb-NO	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+nb-NO	date parts	day[5]literal[. ]month[mars]literal[ ]year[2024]
+nb-NO	date range	5.–7. mars 2024
+nb-NO	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[mars]
+nb-NO	time range	15:07–16:37
+nb-NO	cardinal	other,one,other,other,other,other,other,other,other
+nb-NO	ordinal	other,other,other,other,other,other,other,other,other
+nb-NO	conjunction	A og B	A, B og C
+nb-NO	disjunction	A eller B	A, B eller C
+nb-NO	unit	A og B	A, B og C
+nb-NO	relative always	for 1 døgn siden	om 1 uke	for 5 måneder siden	om 2,5 timer
+nb-NO	relative auto	i går	neste uke	for 5 måneder siden	om 2,5 timer
+nb-NO	relative parts	literal[-]integer minute[1]group minute[<a0>]integer minute[200]literal[ min]
+nb-NO	order	10 9 apfel Apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+nb-NO	order of numbers	9 10 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+nb-NO	case	II Iİ ΆΣ SS	ii ıi̇ άς
+fi-FI	number	{}	1<a0>234<a0>567,891
+fi-FI	number	{"style":"percent","maximumFractionDigits":1}	−25,6<a0>%
+fi-FI	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+fi-FI	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	−1<a0>234,50<a0>$
+fi-FI	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 Japanin jeniä
+fi-FI	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrainan hryvniaa
+fi-FI	number	{"notation":"compact"}	15<a0>t.
+fi-FI	number	{"notation":"compact","compactDisplay":"long"}	2,5 miljoonaa
+fi-FI	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+fi-FI	number	{"notation":"scientific"}	1,2E−4
+fi-FI	number parts	minusSign[−]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$]
+fi-FI	number range	1<a0>000–2<a0>500
+fi-FI	date	{}	5.3.2024
+fi-FI	date	{"dateStyle":"full","timeStyle":"long"}	tiistai 5. maaliskuuta 2024 klo 15.07.09 UTC+1
+fi-FI	date	{"dateStyle":"long"}	5. maaliskuuta 2024
+fi-FI	date	{"dateStyle":"medium","timeStyle":"short"}	5.3.2024 klo 15.07
+fi-FI	date	{"dateStyle":"short","timeStyle":"medium"}	5.3.2024 klo 15.07.09
+fi-FI	date	{"weekday":"short","month":"short","day":"numeric"}	ti 5.3.
+fi-FI	date	{"year":"numeric","month":"long"}	maaliskuu 2024
+fi-FI	date	{"month":"2-digit","day":"2-digit"}	05.03.
+fi-FI	date	{"hour":"numeric"}	15
+fi-FI	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03.07 ip.
+fi-FI	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15.07 UTC+1
+fi-FI	date	{"weekday":"long"}	tiistai
+fi-FI	date	{"era":"short","year":"numeric"}	2024 jKr.
+fi-FI	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	7.09,04
+fi-FI	date parts	day[5]literal[.]month[3]literal[.]year[2024]
+fi-FI	date range	5.–7.3.2024
+fi-FI	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[maaliskuuta]
+fi-FI	time range	15.07–16.37
+fi-FI	cardinal	other,one,other,other,other,other,other,other,other
+fi-FI	ordinal	other,other,other,other,other,other,other,other,other
+fi-FI	conjunction	A ja B	A, B ja C
+fi-FI	disjunction	A tai B	A, B tai C
+fi-FI	unit	A ja B	A, B ja C
+fi-FI	relative always	1 päivä sitten	1 viikon päästä	5 kuukautta sitten	2,5 tunnin päästä
+fi-FI	relative auto	eilen	ensi viikolla	5 kuukautta sitten	2,5 tunnin päästä
+fi-FI	relative parts	integer minute[1]group minute[<a0>]integer minute[200]literal[ min sitten]
+fi-FI	order	10 9 apfel Apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fi-FI	order of numbers	9 10 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+fi-FI	case	II Iİ ΆΣ SS	ii ıi̇ άς
+pl-PL	number	{}	1<a0>234<a0>567,891
+pl-PL	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+pl-PL	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+pl-PL	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1234,50<a0>USD)
+pl-PL	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 jenów japońskich
+pl-PL	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 hrywny ukraińskiej
+pl-PL	number	{"notation":"compact"}	15<a0>tys.
+pl-PL	number	{"notation":"compact","compactDisplay":"long"}	2,5 miliona
+pl-PL	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+pl-PL	number	{"notation":"scientific"}	1,2E-4
+pl-PL	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+pl-PL	number range	1000–2500
+pl-PL	date	{}	5.03.2024
+pl-PL	date	{"dateStyle":"full","timeStyle":"long"}	wtorek, 5 marca 2024 15:07:09 CET
+pl-PL	date	{"dateStyle":"long"}	5 marca 2024
+pl-PL	date	{"dateStyle":"medium","timeStyle":"short"}	5 mar 2024, 15:07
+pl-PL	date	{"dateStyle":"short","timeStyle":"medium"}	5.03.2024, 15:07:09
+pl-PL	date	{"weekday":"short","month":"short","day":"numeric"}	wt., 5 mar
+pl-PL	date	{"year":"numeric","month":"long"}	marzec 2024
+pl-PL	date	{"month":"2-digit","day":"2-digit"}	05.03
+pl-PL	date	{"hour":"numeric"}	15
+pl-PL	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+pl-PL	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+pl-PL	date	{"weekday":"long"}	wtorek
+pl-PL	date	{"era":"short","year":"numeric"}	2024 n.e.
+pl-PL	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+pl-PL	date parts	day[5]literal[ ]month[mar]literal[ ]year[2024]
+pl-PL	date range	5–7 mar 2024
+pl-PL	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[marca]
+pl-PL	time range	15:07–16:37
+pl-PL	cardinal	many,one,few,few,many,many,many,other,many
+pl-PL	ordinal	other,other,other,other,other,other,other,other,other
+pl-PL	conjunction	A i B	A, B i C
+pl-PL	disjunction	A lub B	A, B lub C
+pl-PL	unit	A i B	A, B i C
+pl-PL	relative always	1 dzień temu	za 1 tydzień	5 miesięcy temu	za 2,5 godziny
+pl-PL	relative auto	wczoraj	w przyszłym tygodniu	5 miesięcy temu	za 2,5 godziny
+pl-PL	relative parts	integer minute[1200]literal[ min temu]
+pl-PL	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pl-PL	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+pl-PL	case	II Iİ ΆΣ SS	ii ıi̇ άς
+cs-CZ	number	{}	1<a0>234<a0>567,891
+cs-CZ	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+cs-CZ	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+cs-CZ	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1<a0>234,50<a0>US$
+cs-CZ	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 japonských jenů
+cs-CZ	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrajinské hřivny
+cs-CZ	number	{"notation":"compact"}	15<a0>tis.
+cs-CZ	number	{"notation":"compact","compactDisplay":"long"}	2,5 milionu
+cs-CZ	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+cs-CZ	number	{"notation":"scientific"}	1,2E-4
+cs-CZ	number parts	minusSign[-]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+cs-CZ	number range	1<a0>000–2<a0>500
+cs-CZ	date	{}	5. 3. 2024
+cs-CZ	date	{"dateStyle":"full","timeStyle":"long"}	úterý 5. března 2024 v 15:07:09 SEČ
+cs-CZ	date	{"dateStyle":"long"}	5. března 2024
+cs-CZ	date	{"dateStyle":"medium","timeStyle":"short"}	5. 3. 2024 15:07
+cs-CZ	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24 15:07:09
+cs-CZ	date	{"weekday":"short","month":"short","day":"numeric"}	út 5. 3.
+cs-CZ	date	{"year":"numeric","month":"long"}	březen 2024
+cs-CZ	date	{"month":"2-digit","day":"2-digit"}	05. 03.
+cs-CZ	date	{"hour":"numeric"}	15
+cs-CZ	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 odp.
+cs-CZ	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 SEČ
+cs-CZ	date	{"weekday":"long"}	úterý
+cs-CZ	date	{"era":"short","year":"numeric"}	2024 n. l.
+cs-CZ	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+cs-CZ	date parts	day[5]literal[. ]month[3]literal[. ]year[2024]
+cs-CZ	date range	05.03.2024<2009>–<2009>07.03.2024
+cs-CZ	date range parts	day startRange[5]literal shared[.–]day endRange[7]literal shared[. ]month shared[března]
+cs-CZ	time range	15:07–16:37
+cs-CZ	cardinal	other,one,few,few,other,other,other,many,other
+cs-CZ	ordinal	other,other,other,other,other,other,other,other,other
+cs-CZ	conjunction	A a<a0>B	A, B a<a0>C
+cs-CZ	disjunction	A nebo B	A, B nebo C
+cs-CZ	unit	A a<a0>B	A, B a<a0>C
+cs-CZ	relative always	před 1 dnem	za 1 týden	před 5 měsíci	za 2,5 hodiny
+cs-CZ	relative auto	včera	příští týden	před 5 měsíci	za 2,5 hodiny
+cs-CZ	relative parts	literal[před ]integer minute[1]group minute[<a0>]integer minute[200]literal[ min]
+cs-CZ	order	10 9 apfel Apfel äpfel çelik cena cihaz čaj chata ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+cs-CZ	order of numbers	9 10 Apfel apfel äpfel çelik cena cihaz čaj chata ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+cs-CZ	case	II Iİ ΆΣ SS	ii ıi̇ άς
+sk-SK	number	{}	1<a0>234<a0>567,891
+sk-SK	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+sk-SK	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+sk-SK	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1<a0>234,50<a0>USD)
+sk-SK	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 japonských jenov
+sk-SK	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrajinskej hrivny
+sk-SK	number	{"notation":"compact"}	15<a0>tis.
+sk-SK	number	{"notation":"compact","compactDisplay":"long"}	2,5 milióna
+sk-SK	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+sk-SK	number	{"notation":"scientific"}	1,2e-4
+sk-SK	number parts	minusSign[-]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+sk-SK	number range	1<a0>000 – 2<a0>500
+sk-SK	date	{}	5. 3. 2024
+sk-SK	date	{"dateStyle":"full","timeStyle":"long"}	utorok 5. marca 2024 o 15:07:09 SEČ
+sk-SK	date	{"dateStyle":"long"}	5. marca 2024
+sk-SK	date	{"dateStyle":"medium","timeStyle":"short"}	5. 3. 2024, 15:07
+sk-SK	date	{"dateStyle":"short","timeStyle":"medium"}	5. 3. 2024 15:07:09
+sk-SK	date	{"weekday":"short","month":"short","day":"numeric"}	ut 5. 3.
+sk-SK	date	{"year":"numeric","month":"long"}	marec 2024
+sk-SK	date	{"month":"2-digit","day":"2-digit"}	05. 03.
+sk-SK	date	{"hour":"numeric"}	15
+sk-SK	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+sk-SK	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 SEČ
+sk-SK	date	{"weekday":"long"}	utorok
+sk-SK	date	{"era":"short","year":"numeric"}	2024 po Kr.
+sk-SK	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+sk-SK	date parts	day[5]literal[. ]month[3]literal[. ]year[2024]
+sk-SK	date range	5. 3. 2024<2009>–<2009>7. 3. 2024
+sk-SK	date range parts	day startRange[5]literal shared[.<2009>–<2009>]day endRange[7]literal shared[. ]month shared[marca]
+sk-SK	time range	15:07<2009>–<2009>16:37
+sk-SK	cardinal	other,one,few,few,other,other,other,many,other
+sk-SK	ordinal	other,other,other,other,other,other,other,other,other
+sk-SK	conjunction	A a<a0>B	A, B a C
+sk-SK	disjunction	A alebo B	A, B alebo C
+sk-SK	unit	A, B	A, B, C
+sk-SK	relative always	pred 1 dňom	o 1 týždeň	pred 5 mesiacmi	o 2,5 hodiny
+sk-SK	relative auto	včera	budúci týždeň	pred 5 mesiacmi	o 2,5 hodiny
+sk-SK	relative parts	literal[pred ]integer minute[1]group minute[<a0>]integer minute[200]literal[ min]
+sk-SK	order	10 9 apfel Apfel äpfel çelik cena cihaz čaj chata ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+sk-SK	order of numbers	9 10 Apfel apfel äpfel çelik cena cihaz čaj chata ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+sk-SK	case	II Iİ ΆΣ SS	ii ıi̇ άς
+hu-HU	number	{}	1<a0>234<a0>567,891
+hu-HU	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+hu-HU	number	{"style":"currency","currency":"EUR"}	1234,50<a0>EUR
+hu-HU	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1234,50<a0>USD
+hu-HU	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 japán jen
+hu-HU	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrán hrivnya
+hu-HU	number	{"notation":"compact"}	15<a0>E
+hu-HU	number	{"notation":"compact","compactDisplay":"long"}	2,5 millió
+hu-HU	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+hu-HU	number	{"notation":"scientific"}	1,2E-4
+hu-HU	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+hu-HU	number range	1000–2500
+hu-HU	date	{}	2024. 03. 05.
+hu-HU	date	{"dateStyle":"full","timeStyle":"long"}	2024. március 5., kedd 15:07:09 CET
+hu-HU	date	{"dateStyle":"long"}	2024. március 5.
+hu-HU	date	{"dateStyle":"medium","timeStyle":"short"}	2024. márc. 5. 15:07
+hu-HU	date	{"dateStyle":"short","timeStyle":"medium"}	2024. 03. 05. 15:07:09
+hu-HU	date	{"weekday":"short","month":"short","day":"numeric"}	márc. 5., K
+hu-HU	date	{"year":"numeric","month":"long"}	2024. március
+hu-HU	date	{"month":"2-digit","day":"2-digit"}	03. 05.
+hu-HU	date	{"hour":"numeric"}	15
+hu-HU	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	du. 03:07
+hu-HU	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+hu-HU	date	{"weekday":"long"}	kedd
+hu-HU	date	{"era":"short","year":"numeric"}	i. sz. 2024.
+hu-HU	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+hu-HU	date parts	year[2024]literal[. ]month[márc.]literal[ ]day[5]literal[.]
+hu-HU	date range	2024. márc. 5–7.
+hu-HU	date range parts	month shared[március]literal shared[ ]day startRange[5]literal shared[–]day endRange[7]literal shared[.]
+hu-HU	time range	15:07–16:37
+hu-HU	cardinal	other,one,other,other,other,other,other,other,other
+hu-HU	ordinal	other,one,other,other,one,other,other,other,other
+hu-HU	conjunction	A és B	A, B és C
+hu-HU	disjunction	A vagy B	A, B vagy C
+hu-HU	unit	A és B	A, B és C
+hu-HU	relative always	1 nappal ezelőtt	1 hét múlva	5 hónappal ezelőtt	2,5 óra múlva
+hu-HU	relative auto	tegnap	következő hét	5 hónappal ezelőtt	2,5 óra múlva
+hu-HU	relative parts	integer minute[1200]literal[ perce]
+hu-HU	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hu-HU	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hu-HU	case	II Iİ ΆΣ SS	ii ıi̇ άς
+ro-RO	number	{}	1.234.567,891
+ro-RO	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+ro-RO	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>EUR
+ro-RO	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1.234,50<a0>USD)
+ro-RO	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 de yeni japonezi
+ro-RO	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 grivne
+ro-RO	number	{"notation":"compact"}	15<a0>K
+ro-RO	number	{"notation":"compact","compactDisplay":"long"}	2,5 milioane
+ro-RO	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+ro-RO	number	{"notation":"scientific"}	1,2E-4
+ro-RO	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+ro-RO	number range	1.000 - 2.500
+ro-RO	date	{}	05.03.2024
+ro-RO	date	{"dateStyle":"full","timeStyle":"long"}	marți, 5 martie 2024 la 15:07:09 CET
+ro-RO	date	{"dateStyle":"long"}	5 martie 2024
+ro-RO	date	{"dateStyle":"medium","timeStyle":"short"}	5 mar. 2024, 15:07
+ro-RO	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.2024, 15:07:09
+ro-RO	date	{"weekday":"short","month":"short","day":"numeric"}	mar., 5 mar.
+ro-RO	date	{"year":"numeric","month":"long"}	martie 2024
+ro-RO	date	{"month":"2-digit","day":"2-digit"}	05.03
+ro-RO	date	{"hour":"numeric"}	15
+ro-RO	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 p.m.
+ro-RO	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+ro-RO	date	{"weekday":"long"}	marți
+ro-RO	date	{"era":"short","year":"numeric"}	2024 d.Hr.
+ro-RO	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+ro-RO	date parts	day[5]literal[ ]month[mar.]literal[ ]year[2024]
+ro-RO	date range	5–7 mar. 2024
+ro-RO	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[martie]
+ro-RO	time range	15:07–16:37
+ro-RO	cardinal	few,one,few,few,few,few,other,few,other
+ro-RO	ordinal	other,one,other,other,other,other,other,other,other
+ro-RO	conjunction	A și B	A, B și C
+ro-RO	disjunction	A sau B	A, B sau C
+ro-RO	unit	A și B	A, B, C
+ro-RO	relative always	acum 1 zi	peste 1 săptămână	acum 5 luni	peste 2,5 ore
+ro-RO	relative auto	ieri	săptămâna viitoare	acum 5 luni	peste 2,5 ore
+ro-RO	relative parts	literal[-]integer minute[1]group minute[.]integer minute[200]literal[ m]
+ro-RO	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+ro-RO	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+ro-RO	case	II Iİ ΆΣ SS	ii ıi̇ άς
+bg-BG	number	{}	1<a0>234<a0>567,891
+bg-BG	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+bg-BG	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+bg-BG	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1234,50<a0>щ.д.)
+bg-BG	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 японски йени
+bg-BG	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 украинска гривня
+bg-BG	number	{"notation":"compact"}	15<a0>хил.
+bg-BG	number	{"notation":"compact","compactDisplay":"long"}	2,5 милиона
+bg-BG	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+bg-BG	number	{"notation":"scientific"}	1,2E-4
+bg-BG	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[щ.д.]
+bg-BG	number range	1000 – 2500
+bg-BG	date	{}	5.03.2024 г.
+bg-BG	date	{"dateStyle":"full","timeStyle":"long"}	вторник, 5 март 2024 г. в 15:07:09 ч. Гринуич+1
+bg-BG	date	{"dateStyle":"long"}	5 март 2024 г.
+bg-BG	date	{"dateStyle":"medium","timeStyle":"short"}	5.03.2024 г., 15:07 ч.
+bg-BG	date	{"dateStyle":"short","timeStyle":"medium"}	5.03.24 г., 15:07:09 ч.
+bg-BG	date	{"weekday":"short","month":"short","day":"numeric"}	вт, 5.03.
+bg-BG	date	{"year":"numeric","month":"long"}	март 2024 г.
+bg-BG	date	{"month":"2-digit","day":"2-digit"}	05.03.
+bg-BG	date	{"hour":"numeric"}	15 ч.
+bg-BG	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 ч. pm
+bg-BG	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 ч. Гринуич+1
+bg-BG	date	{"weekday":"long"}	вторник
+bg-BG	date	{"era":"short","year":"numeric"}	2024 г. сл.Хр.
+bg-BG	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	7:09,04
+bg-BG	date parts	day[5]literal[.]month[03]literal[.]year[2024]literal[ г.]
+bg-BG	date range	5.03. – 7.03.2024 г.
+bg-BG	date range parts	day startRange[5]literal shared[ – ]day endRange[7]literal shared[ ]month shared[март]
+bg-BG	time range	15:07 ч. – 16:37 ч.
+bg-BG	cardinal	other,one,other,other,other,other,other,other,other
+bg-BG	ordinal	other,one,two,few,other,other,one,one,other
+bg-BG	conjunction	A и B	A, B и C
+bg-BG	disjunction	A или B	A, B или C
+bg-BG	unit	A и B	A, B и C
+bg-BG	relative always	преди 1 ден	след 1 седмица	преди 5 месеца	след 2,5 часа
+bg-BG	relative auto	вчера	следващата седмица	преди 5 месеца	след 2,5 часа
+bg-BG	relative parts	literal[пр. ]integer minute[1200]literal[ мин]
+bg-BG	order	10 9 гай ґанок ёлка ель ночь яма apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+bg-BG	order of numbers	9 10 гай ґанок ёлка ель ночь яма Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+bg-BG	case	II Iİ ΆΣ SS	ii ıi̇ άς
+el-GR	number	{}	1.234.567,891
+el-GR	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+el-GR	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+el-GR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1.234,50<a0>$
+el-GR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 γιεν Ιαπωνίας
+el-GR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 γρίβνα Ουκρανίας
+el-GR	number	{"notation":"compact"}	15<a0>χιλ.
+el-GR	number	{"notation":"compact","compactDisplay":"long"}	2,5 εκατομμύρια
+el-GR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+el-GR	number	{"notation":"scientific"}	1,2e-4
+el-GR	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$]
+el-GR	number range	1.000–2.500
+el-GR	date	{}	5/3/2024
+el-GR	date	{"dateStyle":"full","timeStyle":"long"}	Τρίτη 5 Μαρτίου 2024 στις 3:07:09 μ.μ. CET
+el-GR	date	{"dateStyle":"long"}	5 Μαρτίου 2024
+el-GR	date	{"dateStyle":"medium","timeStyle":"short"}	5 Μαρ 2024, 3:07 μ.μ.
+el-GR	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/24, 3:07:09 μ.μ.
+el-GR	date	{"weekday":"short","month":"short","day":"numeric"}	Τρί 5 Μαρ
+el-GR	date	{"year":"numeric","month":"long"}	Μάρτιος 2024
+el-GR	date	{"month":"2-digit","day":"2-digit"}	05/03
+el-GR	date	{"hour":"numeric"}	3 μ.μ.
+el-GR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 μ.μ.
+el-GR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 μ.μ. CET
+el-GR	date	{"weekday":"long"}	Τρίτη
+el-GR	date	{"era":"short","year":"numeric"}	2024 μ.Χ.
+el-GR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+el-GR	date parts	day[5]literal[ ]month[Μαρ]literal[ ]year[2024]
+el-GR	date range	5–7 Μαρ 2024
+el-GR	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[Μαρτίου]
+el-GR	time range	3:07–4:37 μ.μ.
+el-GR	cardinal	other,one,other,other,other,other,other,other,other
+el-GR	ordinal	other,other,other,other,other,other,other,other,other
+el-GR	conjunction	A και B	A, B και C
+el-GR	disjunction	A ή B	A, B ή C
+el-GR	unit	A, B	A, B, C
+el-GR	relative always	πριν από 1 ημέρα	σε 1 εβδομάδα	πριν από 5 μήνες	σε 2,5 ώρες
+el-GR	relative auto	χθες	επόμενη εβδομάδα	πριν από 5 μήνες	σε 2,5 ώρες
+el-GR	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ λ. πριν]
+el-GR	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+el-GR	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+el-GR	case	II Iİ ΑΣ SS	ii ıi̇ άς
+ru-RU	number	{}	1<a0>234<a0>567,891
+ru-RU	number	{"style":"percent","maximumFractionDigits":1}	-25,6<a0>%
+ru-RU	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+ru-RU	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1<a0>234,50<a0>$
+ru-RU	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 японских иен
+ru-RU	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 украинской гривны
+ru-RU	number	{"notation":"compact"}	15<a0>тыс.
+ru-RU	number	{"notation":"compact","compactDisplay":"long"}	2,5 миллиона
+ru-RU	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+ru-RU	number	{"notation":"scientific"}	1,2E-4
+ru-RU	number parts	minusSign[-]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[$]
+ru-RU	number range	1<a0>000–2<a0>500
+ru-RU	date	{}	05.03.2024
+ru-RU	date	{"dateStyle":"full","timeStyle":"long"}	вторник, 5 марта 2024 г. в 15:07:09 GMT+1
+ru-RU	date	{"dateStyle":"long"}	5 марта 2024 г.
+ru-RU	date	{"dateStyle":"medium","timeStyle":"short"}	5 мар. 2024 г., 15:07
+ru-RU	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.2024, 15:07:09
+ru-RU	date	{"weekday":"short","month":"short","day":"numeric"}	вт, 5 мар.
+ru-RU	date	{"year":"numeric","month":"long"}	март 2024 г.
+ru-RU	date	{"month":"2-digit","day":"2-digit"}	05.03
+ru-RU	date	{"hour":"numeric"}	15
+ru-RU	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+ru-RU	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+ru-RU	date	{"weekday":"long"}	вторник
+ru-RU	date	{"era":"short","year":"numeric"}	2024 г. н. э.
+ru-RU	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+ru-RU	date parts	day[5]literal[ ]month[мар.]literal[ ]year[2024]literal[ г.]
+ru-RU	date range	5—7 мар. 2024 г.
+ru-RU	date range parts	day startRange[5]literal shared[—]day endRange[7]literal shared[ ]month shared[марта]
+ru-RU	time range	15:07—16:37
+ru-RU	cardinal	many,one,few,few,many,many,one,other,many
+ru-RU	ordinal	other,other,other,other,other,other,other,other,other
+ru-RU	conjunction	A и B	A, B и C
+ru-RU	disjunction	A или B	A, B или C
+ru-RU	unit	A B	A B C
+ru-RU	relative always	1 день назад	через 1 неделю	5 месяцев назад	через 2,5 часа
+ru-RU	relative auto	вчера	на следующей неделе	5 месяцев назад	через 2,5 часа
+ru-RU	relative parts	literal[-]integer minute[1]group minute[<a0>]integer minute[200]literal[ мин]
+ru-RU	order	10 9 гай ґанок ёлка ель ночь яма apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+ru-RU	order of numbers	9 10 гай ґанок ёлка ель ночь яма Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+ru-RU	case	II Iİ ΆΣ SS	ii ıi̇ άς
+uk-UA	number	{}	1<a0>234<a0>567,891
+uk-UA	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+uk-UA	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>EUR
+uk-UA	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1<a0>234,50<a0>USD
+uk-UA	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 японських єн
+uk-UA	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 української гривні
+uk-UA	number	{"notation":"compact"}	15<a0>тис.
+uk-UA	number	{"notation":"compact","compactDisplay":"long"}	2,5 мільйона
+uk-UA	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+uk-UA	number	{"notation":"scientific"}	1,2Е-4
+uk-UA	number parts	minusSign[-]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+uk-UA	number range	1<a0>000–2<a0>500
+uk-UA	date	{}	05.03.2024
+uk-UA	date	{"dateStyle":"full","timeStyle":"long"}	вівторок, 5 березня 2024 р. о 15:07:09 GMT+1
+uk-UA	date	{"dateStyle":"long"}	5 березня 2024 р.
+uk-UA	date	{"dateStyle":"medium","timeStyle":"short"}	5 бер. 2024 р., 15:07
+uk-UA	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24, 15:07:09
+uk-UA	date	{"weekday":"short","month":"short","day":"numeric"}	вт, 5 бер.
+uk-UA	date	{"year":"numeric","month":"long"}	березень 2024 р.
+uk-UA	date	{"month":"2-digit","day":"2-digit"}	05.03
+uk-UA	date	{"hour":"numeric"}	15
+uk-UA	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 пп
+uk-UA	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+uk-UA	date	{"weekday":"long"}	вівторок
+uk-UA	date	{"era":"short","year":"numeric"}	2024 н. е.
+uk-UA	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+uk-UA	date parts	day[5]literal[ ]month[бер.]literal[ ]year[2024]literal[ р.]
+uk-UA	date range	5–7 бер. 2024 р.
+uk-UA	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[березня]
+uk-UA	time range	15:07–16:37
+uk-UA	cardinal	many,one,few,few,many,many,one,other,many
+uk-UA	ordinal	other,other,other,few,other,other,other,other,other
+uk-UA	conjunction	A і B	A, B і C
+uk-UA	disjunction	A або B	A, B або C
+uk-UA	unit	A і B	A, B і C
+uk-UA	relative always	1 день тому	через 1 тиждень	5 місяців тому	через 2,5 години
+uk-UA	relative auto	учора	наступного тижня	5 місяців тому	через 2,5 години
+uk-UA	relative parts	integer minute[1]group minute[<a0>]integer minute[200]literal[ хв тому]
+uk-UA	order	10 9 гай ґанок ёлка ель ночь яма apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+uk-UA	order of numbers	9 10 гай ґанок ёлка ель ночь яма Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+uk-UA	case	II Iİ ΆΣ SS	ii ıi̇ άς
+sr-RS	number	{}	1.234.567,891
+sr-RS	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+sr-RS	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+sr-RS	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1.234,50<a0>US$)
+sr-RS	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 јапанских јена
+sr-RS	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 украјинских хривњи
+sr-RS	number	{"notation":"compact"}	15<a0>хиљ.
+sr-RS	number	{"notation":"compact","compactDisplay":"long"}	2,5 милиона
+sr-RS	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+sr-RS	number	{"notation":"scientific"}	1,2E-4
+sr-RS	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+sr-RS	number range	1.000–2.500
+sr-RS	date	{}	5. 3. 2024.
+sr-RS	date	{"dateStyle":"full","timeStyle":"long"}	уторак, 5. март 2024. 15:07:09 CET
+sr-RS	date	{"dateStyle":"long"}	5. март 2024.
+sr-RS	date	{"dateStyle":"medium","timeStyle":"short"}	5. 3. 2024. 15:07
+sr-RS	date	{"dateStyle":"short","timeStyle":"medium"}	5. 3. 2024. 15:07:09
+sr-RS	date	{"weekday":"short","month":"short","day":"numeric"}	уто 5. мар
+sr-RS	date	{"year":"numeric","month":"long"}	март 2024.
+sr-RS	date	{"month":"2-digit","day":"2-digit"}	5.3.
+sr-RS	date	{"hour":"numeric"}	15
+sr-RS	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+sr-RS	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+sr-RS	date	{"weekday":"long"}	уторак
+sr-RS	date	{"era":"short","year":"numeric"}	2024. н. е.
+sr-RS	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+sr-RS	date parts	day[5]literal[. ]month[3]literal[. ]year[2024]literal[.]
+sr-RS	date range	5. 3. 2024. – 7. 3. 2024.
+sr-RS	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[. ]month shared[март]
+sr-RS	time range	15:07–16:37
+sr-RS	cardinal	other,one,few,few,other,other,one,other,other
+sr-RS	ordinal	other,other,other,other,other,other,other,other,other
+sr-RS	conjunction	A и B	A, B и C
+sr-RS	disjunction	A или B	A, B или C
+sr-RS	unit	A и B	A, B и C
+sr-RS	relative always	пре 1 дана	за 1 недељу	пре 5 месеци	за 2,5 сати
+sr-RS	relative auto	јуче	следеће недеље	пре 5 месеци	за 2,5 сати
+sr-RS	relative parts	literal[пре ]integer minute[1]group minute[.]integer minute[200]literal[ мин.]
+sr-RS	order	10 9 гай ґанок ёлка ель ночь яма apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+sr-RS	order of numbers	9 10 гай ґанок ёлка ель ночь яма Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë ا ب 가 あ ア 一 丁
+sr-RS	case	II Iİ ΆΣ SS	ii ıi̇ άς
+hr-HR	number	{}	1.234.567,891
+hr-HR	number	{"style":"percent","maximumFractionDigits":1}	−25,6<a0>%
+hr-HR	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+hr-HR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	−1.234,50<a0>USD
+hr-HR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 japanskih jena
+hr-HR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 ukrajinskih hrivnji
+hr-HR	number	{"notation":"compact"}	15<a0>tis.
+hr-HR	number	{"notation":"compact","compactDisplay":"long"}	2,5 milijuna
+hr-HR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+hr-HR	number	{"notation":"scientific"}	1,2E−4
+hr-HR	number parts	minusSign[−]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+hr-HR	number range	1.000 – 2.500
+hr-HR	date	{}	05. 03. 2024.
+hr-HR	date	{"dateStyle":"full","timeStyle":"long"}	utorak, 5. ožujka 2024. u 15:07:09 CET
+hr-HR	date	{"dateStyle":"long"}	5. ožujka 2024.
+hr-HR	date	{"dateStyle":"medium","timeStyle":"short"}	5. ožu 2024. 15:07
+hr-HR	date	{"dateStyle":"short","timeStyle":"medium"}	05. 03. 2024. 15:07:09
+hr-HR	date	{"weekday":"short","month":"short","day":"numeric"}	uto, 5. ožu
+hr-HR	date	{"year":"numeric","month":"long"}	ožujak 2024.
+hr-HR	date	{"month":"2-digit","day":"2-digit"}	05. 03.
+hr-HR	date	{"hour":"numeric"}	15
+hr-HR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+hr-HR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+hr-HR	date	{"weekday":"long"}	utorak
+hr-HR	date	{"era":"short","year":"numeric"}	2024. po. Kr.
+hr-HR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+hr-HR	date parts	day[5]literal[. ]month[ožu]literal[ ]year[2024]literal[.]
+hr-HR	date range	05.<2009>–<2009>07. ožu 2024.
+hr-HR	date range parts	day startRange[5]literal shared[.<2009>–<2009>]day endRange[7]literal shared[. ]month shared[ožujka]
+hr-HR	time range	15:07<2009>–<2009>16:37
+hr-HR	cardinal	other,one,few,few,other,other,one,other,other
+hr-HR	ordinal	other,other,other,other,other,other,other,other,other
+hr-HR	conjunction	A i B	A, B i C
+hr-HR	disjunction	A ili B	A, B ili C
+hr-HR	unit	A i B	A, B i C
+hr-HR	relative always	prije 1 dan	za 1 tjedan	prije 5 mjeseci	za 2,5 sati
+hr-HR	relative auto	jučer	sljedeći tjedan	prije 5 mjeseci	za 2,5 sati
+hr-HR	relative parts	literal[prije ]integer minute[1]group minute[.]integer minute[200]literal[ min]
+hr-HR	order	10 9 apfel Apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hr-HR	order of numbers	9 10 Apfel apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hr-HR	case	II Iİ ΆΣ SS	ii ıi̇ άς
+lt-LT	number	{}	1<a0>234<a0>567,891
+lt-LT	number	{"style":"percent","maximumFractionDigits":1}	−25,6<a0>%
+lt-LT	number	{"style":"currency","currency":"EUR"}	1<a0>234,50<a0>€
+lt-LT	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	−1<a0>234,50<a0>USD
+lt-LT	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1<a0>235 Japonijos jenos
+lt-LT	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrainos grivina
+lt-LT	number	{"notation":"compact"}	15<a0>tūkst.
+lt-LT	number	{"notation":"compact","compactDisplay":"long"}	2,5 milijono
+lt-LT	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+lt-LT	number	{"notation":"scientific"}	1,2×10^−4
+lt-LT	number parts	minusSign[−]integer[1]group[<a0>]integer[234]decimal[,]fraction[50]literal[<a0>]currency[USD]
+lt-LT	number range	1<a0>000–2<a0>500
+lt-LT	date	{}	2024-03-05
+lt-LT	date	{"dateStyle":"full","timeStyle":"long"}	2024 m. kovo 5 d., antradienis 15:07:09 GMT+1
+lt-LT	date	{"dateStyle":"long"}	2024 m. kovo 5 d.
+lt-LT	date	{"dateStyle":"medium","timeStyle":"short"}	2024-03-05 15:07
+lt-LT	date	{"dateStyle":"short","timeStyle":"medium"}	2024-03-05 15:07:09
+lt-LT	date	{"weekday":"short","month":"short","day":"numeric"}	03-05, an
+lt-LT	date	{"year":"numeric","month":"long"}	2024 m. kovas
+lt-LT	date	{"month":"2-digit","day":"2-digit"}	03-05
+lt-LT	date	{"hour":"numeric"}	15
+lt-LT	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 popiet
+lt-LT	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07; GMT+1
+lt-LT	date	{"weekday":"long"}	antradienis
+lt-LT	date	{"era":"short","year":"numeric"}	2024 m. po Kr.
+lt-LT	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+lt-LT	date parts	year[2024]literal[-]month[03]literal[-]day[05]
+lt-LT	date range	2024-03-05<2009>–<2009>2024-03-07
+lt-LT	date range parts	month shared[kovo]literal shared[ ]day startRange[5]literal shared[–]day endRange[7]
+lt-LT	time range	15:07–16:37
+lt-LT	cardinal	other,one,few,few,few,other,one,many,other
+lt-LT	ordinal	other,other,other,other,other,other,other,other,other
+lt-LT	conjunction	A ir B	A, B ir C
+lt-LT	disjunction	A ar B	A, B ar C
+lt-LT	unit	A ir B	A B ir C
+lt-LT	relative always	prieš 1 dieną	po 1 savaitės	prieš 5 mėnesius	po 2,5 valandos
+lt-LT	relative auto	vakar	kitą savaitę	prieš 5 mėnesius	po 2,5 valandos
+lt-LT	relative parts	literal[prieš ]integer minute[1]group minute[<a0>]integer minute[200]literal[ min.]
+lt-LT	order	10 9 apfel Apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+lt-LT	order of numbers	9 10 Apfel apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+lt-LT	case	II Iİ ΆΣ SS	ii ıi̇ άς
+lv-LV	number	{}	1<a0>234<a0>567,891
+lv-LV	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+lv-LV	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+lv-LV	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1234,50<a0>$
+lv-LV	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 Japānas jenas
+lv-LV	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrainas grivna
+lv-LV	number	{"notation":"compact"}	15<a0>tūkst.
+lv-LV	number	{"notation":"compact","compactDisplay":"long"}	2,5 miljoni
+lv-LV	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+lv-LV	number	{"notation":"scientific"}	1,2E-4
+lv-LV	number parts	minusSign[-]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[$]
+lv-LV	number range	1000–2500
+lv-LV	date	{}	5.03.2024.
+lv-LV	date	{"dateStyle":"full","timeStyle":"long"}	otrdiena, 2024. gada 5. marts 15:07:09 CET
+lv-LV	date	{"dateStyle":"long"}	2024. gada 5. marts
+lv-LV	date	{"dateStyle":"medium","timeStyle":"short"}	2024. gada 5. marts 15:07
+lv-LV	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24 15:07:09
+lv-LV	date	{"weekday":"short","month":"short","day":"numeric"}	otrd., 5. marts
+lv-LV	date	{"year":"numeric","month":"long"}	2024. gada. marts
+lv-LV	date	{"month":"2-digit","day":"2-digit"}	05.03.
+lv-LV	date	{"hour":"numeric"}	15
+lv-LV	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 pēcp.
+lv-LV	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 CET
+lv-LV	date	{"weekday":"long"}	Otrdiena
+lv-LV	date	{"era":"short","year":"numeric"}	m.ē. 2024. g.
+lv-LV	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+lv-LV	date parts	year[2024]literal[. gada ]day[5]literal[. ]month[marts]
+lv-LV	date range	2024. gada 5.–7. marts
+lv-LV	date range parts	month shared[marts]literal shared[ ]day startRange[5]literal shared[–]day endRange[7]
+lv-LV	time range	15:07–16:37
+lv-LV	cardinal	zero,one,other,other,other,zero,one,other,zero
+lv-LV	ordinal	other,other,other,other,other,other,other,other,other
+lv-LV	conjunction	A un B	A, B un C
+lv-LV	disjunction	A vai B	A, B vai C
+lv-LV	unit	A un B	A, B un C
+lv-LV	relative always	pirms 1 dienas	pēc 1 nedēļas	pirms 5 mēnešiem	pēc 2,5 stundām
+lv-LV	relative auto	vakar	nākamajā nedēļā	pirms 5 mēnešiem	pēc 2,5 stundām
+lv-LV	relative parts	literal[pirms ]integer minute[1200]literal[<a0>min]
+lv-LV	order	10 9 apfel Apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+lv-LV	order of numbers	9 10 Apfel apfel äpfel çelik cena chata cihaz čaj ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+lv-LV	case	II Iİ ΆΣ SS	ii ıi̇ άς
+et-EE	number	{}	1<a0>234<a0>567,891
+et-EE	number	{"style":"percent","maximumFractionDigits":1}	−25,6%
+et-EE	number	{"style":"currency","currency":"EUR"}	1234,50<a0>€
+et-EE	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(1234,50<a0>$)
+et-EE	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1235 Jaapani jeeni
+et-EE	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukraina grivnat
+et-EE	number	{"notation":"compact"}	15<a0>tuh
+et-EE	number	{"notation":"compact","compactDisplay":"long"}	2,5 miljonit
+et-EE	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99<a0>000
+et-EE	number	{"notation":"scientific"}	1,2×10^−4
+et-EE	number parts	minusSign[−]integer[1234]decimal[,]fraction[50]literal[<a0>]currency[$]
+et-EE	number range	1000‒2500
+et-EE	date	{}	5.3.2024
+et-EE	date	{"dateStyle":"full","timeStyle":"long"}	teisipäev, 5. märts 2024, kell 15:07:09 GMT +1
+et-EE	date	{"dateStyle":"long"}	5. märts 2024
+et-EE	date	{"dateStyle":"medium","timeStyle":"short"}	5. märts 2024, 15:07
+et-EE	date	{"dateStyle":"short","timeStyle":"medium"}	05.03.24, 15:07:09
+et-EE	date	{"weekday":"short","month":"short","day":"numeric"}	T, 5. märts
+et-EE	date	{"year":"numeric","month":"long"}	märts 2024
+et-EE	date	{"month":"2-digit","day":"2-digit"}	05.03
+et-EE	date	{"hour":"numeric"}	15
+et-EE	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+et-EE	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT +1
+et-EE	date	{"weekday":"long"}	teisipäev
+et-EE	date	{"era":"short","year":"numeric"}	2024 pKr
+et-EE	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+et-EE	date parts	day[5]literal[. ]month[märts]literal[ ]year[2024]
+et-EE	date range	5.–7. märts 2024
+et-EE	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[. ]month shared[märts]
+et-EE	time range	15:07–16:37
+et-EE	cardinal	other,one,other,other,other,other,other,other,other
+et-EE	ordinal	other,other,other,other,other,other,other,other,other
+et-EE	conjunction	A ja B	A, B ja C
+et-EE	disjunction	A või B	A, B või C
+et-EE	unit	A, B	A, B, C
+et-EE	relative always	1 päeva eest	1 nädala pärast	5 kuu eest	2,5 tunni pärast
+et-EE	relative auto	eile	järgmine nädal	5 kuu eest	2,5 tunni pärast
+et-EE	relative parts	integer minute[1200]literal[ min eest]
+et-EE	order	10 9 apfel Apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+et-EE	order of numbers	9 10 Apfel apfel čaj çelik cena chata cihaz ñu nube ol zebra Zoë äpfel öl гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+et-EE	case	II Iİ ΆΣ SS	ii ıi̇ άς
+tr-TR	number	{}	1.234.567,891
+tr-TR	number	{"style":"percent","maximumFractionDigits":1}	-%25,6
+tr-TR	number	{"style":"currency","currency":"EUR"}	€1.234,50
+tr-TR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	($1.234,50)
+tr-TR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Japon yeni
+tr-TR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Ukrayna grivnası
+tr-TR	number	{"notation":"compact"}	15<a0>B
+tr-TR	number	{"notation":"compact","compactDisplay":"long"}	2,5 milyon
+tr-TR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+tr-TR	number	{"notation":"scientific"}	1,2E-4
+tr-TR	number parts	minusSign[-]currency[$]integer[1]group[.]integer[234]decimal[,]fraction[50]
+tr-TR	number range	1.000–2.500
+tr-TR	date	{}	5.3.2024
+tr-TR	date	{"dateStyle":"full","timeStyle":"long"}	5 Mart 2024 Salı 15:07:09 GMT+1
+tr-TR	date	{"dateStyle":"long"}	5 Mart 2024
+tr-TR	date	{"dateStyle":"medium","timeStyle":"short"}	5 Mar 2024 15:07
+tr-TR	date	{"dateStyle":"short","timeStyle":"medium"}	5.03.2024 15:07:09
+tr-TR	date	{"weekday":"short","month":"short","day":"numeric"}	5 Mar Sal
+tr-TR	date	{"year":"numeric","month":"long"}	Mart 2024
+tr-TR	date	{"month":"2-digit","day":"2-digit"}	05/03
+tr-TR	date	{"hour":"numeric"}	15
+tr-TR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	ÖS 03:07
+tr-TR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+tr-TR	date	{"weekday":"long"}	Salı
+tr-TR	date	{"era":"short","year":"numeric"}	MS 2024
+tr-TR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+tr-TR	date parts	day[5]literal[ ]month[Mar]literal[ ]year[2024]
+tr-TR	date range	5–7 Mar 2024
+tr-TR	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[Mart]
+tr-TR	time range	15:07–16:37
+tr-TR	cardinal	other,one,other,other,other,other,other,other,other
+tr-TR	ordinal	other,other,other,other,other,other,other,other,other
+tr-TR	conjunction	A ve B	A, B ve C
+tr-TR	disjunction	A veya B	A, B veya C
+tr-TR	unit	A B	A B C
+tr-TR	relative always	1 gün önce	1 hafta sonra	5 ay önce	2,5 saat sonra
+tr-TR	relative auto	dün	gelecek hafta	5 ay önce	2,5 saat sonra
+tr-TR	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ dk. önce]
+tr-TR	order	10 9 apfel Apfel äpfel čaj cena chata cihaz çelik ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+tr-TR	order of numbers	9 10 Apfel apfel äpfel čaj cena chata cihaz çelik ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+tr-TR	case	İI Iİ ΆΣ SS	iı ıi άς
+ar-EG	number	{}	١٬٢٣٤٬٥٦٧٫٨٩١
+ar-EG	number	{"style":"percent","maximumFractionDigits":1}	<61c>-٢٥٫٦٪<61c>
+ar-EG	number	{"style":"currency","currency":"EUR"}	<200f>١٬٢٣٤٫٥٠<a0>€
+ar-EG	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	<61c>-<200f>١٬٢٣٤٫٥٠<a0>US$
+ar-EG	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	١٬٢٣٥ ين ياباني
+ar-EG	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	١٫٠٠ هريفنيا أوكراني
+ar-EG	number	{"notation":"compact"}	١٥<a0>ألف
+ar-EG	number	{"notation":"compact","compactDisplay":"long"}	٢٫٥ مليون
+ar-EG	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	<61c>+٩٩٬٠٠٠
+ar-EG	number	{"notation":"scientific"}	١٫٢أس<61c>-٤
+ar-EG	number parts	literal[<61c>]minusSign[-]literal[<200f>]integer[١]group[٬]integer[٢٣٤]decimal[٫]fraction[٥٠]literal[<a0>]currency[US$]
+ar-EG	number range	١٬٠٠٠–٢٬٥٠٠
+ar-EG	date	{}	٥<200f>/٣<200f>/٢٠٢٤
+ar-EG	date	{"dateStyle":"full","timeStyle":"long"}	الثلاثاء، ٥ مارس ٢٠٢٤ في ٣:٠٧:٠٩ م غرينتش+١
+ar-EG	date	{"dateStyle":"long"}	٥ مارس ٢٠٢٤
+ar-EG	date	{"dateStyle":"medium","timeStyle":"short"}	٠٥<200f>/٠٣<200f>/٢٠٢٤، ٣:٠٧ م
+ar-EG	date	{"dateStyle":"short","timeStyle":"medium"}	٥<200f>/٣<200f>/٢٠٢٤، ٣:٠٧:٠٩ م
+ar-EG	date	{"weekday":"short","month":"short","day":"numeric"}	الثلاثاء، ٥ مارس
+ar-EG	date	{"year":"numeric","month":"long"}	مارس ٢٠٢٤
+ar-EG	date	{"month":"2-digit","day":"2-digit"}	٠٥<200f>/٠٣
+ar-EG	date	{"hour":"numeric"}	٣ م
+ar-EG	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	٠٣:٠٧ م
+ar-EG	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	٣:٠٧ م غرينتش+١
+ar-EG	date	{"weekday":"long"}	الثلاثاء
+ar-EG	date	{"era":"short","year":"numeric"}	٢٠٢٤ م
+ar-EG	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	٠٧:٠٩٫٠٤
+ar-EG	date parts	day[٠٥]literal[<200f>/]month[٠٣]literal[<200f>/]year[٢٠٢٤]
+ar-EG	date range	٥<200f>/٣<200f>/٢٠٢٤ – ٧<200f>/٣<200f>/٢٠٢٤
+ar-EG	date range parts	day startRange[٥]literal shared[–]day endRange[٧]literal shared[ ]month shared[مارس]
+ar-EG	time range	٣:٠٧–٤:٣٧ م
+ar-EG	cardinal	zero,one,two,few,few,many,many,other,other
+ar-EG	ordinal	other,other,other,other,other,other,other,other,other
+ar-EG	conjunction	A وB	A وB وC
+ar-EG	disjunction	A أو B	A أو B أو C
+ar-EG	unit	A وB	A، وB، وC
+ar-EG	relative always	قبل يوم واحد	خلال أسبوع واحد	قبل ٥ أشهر	خلال ٢٫٥ ساعة
+ar-EG	relative auto	أمس	الأسبوع القادم	قبل ٥ أشهر	خلال ٢٫٥ ساعة
+ar-EG	relative parts	literal[قبل ]integer minute[١]group minute[٬]integer minute[٢٠٠]literal[ دقيقة]
+ar-EG	order	10 9 ا ب apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+ar-EG	order of numbers	9 10 ا ب Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+ar-EG	case	II Iİ ΆΣ SS	ii ıi̇ άς
+ar-AE	number	{}	1,234,567.891
+ar-AE	number	{"style":"percent","maximumFractionDigits":1}	<200e>-25.6<200e>%<200e>
+ar-AE	number	{"style":"currency","currency":"EUR"}	<200f>1,234.50<a0>€
+ar-AE	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(<61c>1,234.50<a0>US$)
+ar-AE	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 ين ياباني
+ar-AE	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 هريفنيا أوكراني
+ar-AE	number	{"notation":"compact"}	15<a0>ألف
+ar-AE	number	{"notation":"compact","compactDisplay":"long"}	2.5 مليون
+ar-AE	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	<200e>+99,000
+ar-AE	number	{"notation":"scientific"}	1.2E<200e>-4
+ar-AE	number parts	literal[<200f><200e>]minusSign[-]integer[1]group[,]integer[234]decimal[.]fraction[50]literal[<a0>]currency[US$]
+ar-AE	number range	1,000–2,500
+ar-AE	date	{}	5<200f>/3<200f>/2024
+ar-AE	date	{"dateStyle":"full","timeStyle":"long"}	الثلاثاء، 5 مارس 2024 في 3:07:09 م غرينتش+1
+ar-AE	date	{"dateStyle":"long"}	5 مارس 2024
+ar-AE	date	{"dateStyle":"medium","timeStyle":"short"}	05<200f>/03<200f>/2024، 3:07 م
+ar-AE	date	{"dateStyle":"short","timeStyle":"medium"}	5<200f>/3<200f>/2024، 3:07:09 م
+ar-AE	date	{"weekday":"short","month":"short","day":"numeric"}	الثلاثاء، 5 مارس
+ar-AE	date	{"year":"numeric","month":"long"}	مارس 2024
+ar-AE	date	{"month":"2-digit","day":"2-digit"}	05<200f>/03
+ar-AE	date	{"hour":"numeric"}	3 م
+ar-AE	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 م
+ar-AE	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 م غرينتش+1
+ar-AE	date	{"weekday":"long"}	الثلاثاء
+ar-AE	date	{"era":"short","year":"numeric"}	2024 م
+ar-AE	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+ar-AE	date parts	day[05]literal[<200f>/]month[03]literal[<200f>/]year[2024]
+ar-AE	date range	5<200f>/3<200f>/2024 – 7<200f>/3<200f>/2024
+ar-AE	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[مارس]
+ar-AE	time range	3:07–4:37 م
+ar-AE	cardinal	zero,one,two,few,few,many,many,other,other
+ar-AE	ordinal	other,other,other,other,other,other,other,other,other
+ar-AE	conjunction	A وB	A وB وC
+ar-AE	disjunction	A أو B	A أو B أو C
+ar-AE	unit	A وB	A، وB، وC
+ar-AE	relative always	قبل يوم واحد	خلال أسبوع واحد	قبل 5 أشهر	خلال 2.5 ساعة
+ar-AE	relative auto	أمس	الأسبوع القادم	قبل 5 أشهر	خلال 2.5 ساعة
+ar-AE	relative parts	literal[قبل ]integer minute[1]group minute[,]integer minute[200]literal[ دقيقة]
+ar-AE	order	10 9 ا ب apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+ar-AE	order of numbers	9 10 ا ب Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+ar-AE	case	II Iİ ΆΣ SS	ii ıi̇ άς
+fa-IR	number	{}	۱٬۲۳۴٬۵۶۷٫۸۹۱
+fa-IR	number	{"style":"percent","maximumFractionDigits":1}	<200e>−۲۵٫۶٪
+fa-IR	number	{"style":"currency","currency":"EUR"}	<200e>€۱٬۲۳۴٫۵۰
+fa-IR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(۱٬۲۳۴٫۵۰<a0>$)
+fa-IR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	۱٬۲۳۵ ین ژاپن
+fa-IR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	۱٫۰۰ هریونیای اوکراین
+fa-IR	number	{"notation":"compact"}	۱۵<a0>هزار
+fa-IR	number	{"notation":"compact","compactDisplay":"long"}	۲٫۵ میلیون
+fa-IR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	<200e>+۹۹٬۰۰۰
+fa-IR	number	{"notation":"scientific"}	۱٫۲×۱۰^<200e>−۴
+fa-IR	number parts	literal[<200e>]minusSign[−]literal[<200e>]currency[$]integer[۱]group[٬]integer[۲۳۴]decimal[٫]fraction[۵۰]
+fa-IR	number range	۱٬۰۰۰–۲٬۵۰۰
+fa-IR	date	{}	۱۴۰۲/۱۲/۱۵
+fa-IR	date	{"dateStyle":"full","timeStyle":"long"}	۱۴۰۲ اسفند ۱۵, سه‌شنبه ساعت ۱۵:۰۷:۰۹ (<200e>+۱ گرینویچ)
+fa-IR	date	{"dateStyle":"long"}	۱۵ اسفند ۱۴۰۲
+fa-IR	date	{"dateStyle":"medium","timeStyle":"short"}	۱۵ اسفند ۱۴۰۲، ۱۵:۰۷
+fa-IR	date	{"dateStyle":"short","timeStyle":"medium"}	۱۴۰۲/۱۲/۱۵, ۱۵:۰۷:۰۹
+fa-IR	date	{"weekday":"short","month":"short","day":"numeric"}	سه‌شنبه ۱۵ اسفند
+fa-IR	date	{"year":"numeric","month":"long"}	۱۴۰۲ اسفند
+fa-IR	date	{"month":"2-digit","day":"2-digit"}	۱۲/۱۵
+fa-IR	date	{"hour":"numeric"}	۱۵
+fa-IR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	۰۳:۰۷ ب.ظ.
+fa-IR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	۱۵:۰۷ (<200e>+۱ گرینویچ)
+fa-IR	date	{"weekday":"long"}	سه‌شنبه
+fa-IR	date	{"era":"short","year":"numeric"}	۱۴۰۲ ه‍.ش.
+fa-IR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	۷:۰۹٫۰۴
+fa-IR	date parts	day[۱۵]literal[ ]month[اسفند]literal[ ]year[۱۴۰۲]
+fa-IR	date range	۱۵ تا ۱۷ اسفند ۱۴۰۲
+fa-IR	date range parts	day startRange[۱۵]literal startRange[ ]month startRange[اسفند]literal shared[ تا ]day endRange[۱۷]literal endRange[ ]month endRange[اسفند]
+fa-IR	time range	۱۵:۰۷ تا ۱۶:۳۷
+fa-IR	cardinal	one,one,other,other,other,other,other,other,other
+fa-IR	ordinal	other,other,other,other,other,other,other,other,other
+fa-IR	conjunction	A و B	A،<200f> B، و C
+fa-IR	disjunction	A یا B	A،<200f> B، یا C
+fa-IR	unit	A و B	A،<200f> B، و C
+fa-IR	relative always	۱ روز پیش	۱ هفته بعد	۵ ماه پیش	۲٫۵ ساعت بعد
+fa-IR	relative auto	دیروز	هفتهٔ آینده	۵ ماه پیش	۲٫۵ ساعت بعد
+fa-IR	relative parts	integer minute[۱]group minute[٬]integer minute[۲۰۰]literal[ دقیقه پیش]
+fa-IR	order	10 9 ا ب apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+fa-IR	order of numbers	9 10 ا ب Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма 가 あ ア 一 丁
+fa-IR	case	II Iİ ΆΣ SS	ii ıi̇ άς
+he-IL	number	{}	1,234,567.891
+he-IL	number	{"style":"percent","maximumFractionDigits":1}	<200e>-25.6%
+he-IL	number	{"style":"currency","currency":"EUR"}	<200f>1,234.50<a0><200f>€
+he-IL	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	<200f><200e>-1,234.50<a0><200f>$
+he-IL	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 ין יפני
+he-IL	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 הריבנה אוקראיני
+he-IL	number	{"notation":"compact"}	15K<200f>
+he-IL	number	{"notation":"compact","compactDisplay":"long"}	<200f>2.5 מיליון
+he-IL	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	<200e>+99,000
+he-IL	number	{"notation":"scientific"}	1.2E<200e>-4
+he-IL	number parts	literal[<200f><200e>]minusSign[-]integer[1]group[,]integer[234]decimal[.]fraction[50]literal[<a0><200f>]currency[$]
+he-IL	number range	1,000–2,500
+he-IL	date	{}	5.3.2024
+he-IL	date	{"dateStyle":"full","timeStyle":"long"}	יום שלישי, 5 במרץ 2024 בשעה 15:07:09 GMT<200e>+1<200e>
+he-IL	date	{"dateStyle":"long"}	5 במרץ 2024
+he-IL	date	{"dateStyle":"medium","timeStyle":"short"}	5 במרץ 2024, 15:07
+he-IL	date	{"dateStyle":"short","timeStyle":"medium"}	5.3.2024, 15:07:09
+he-IL	date	{"weekday":"short","month":"short","day":"numeric"}	יום ג׳, 5 במרץ
+he-IL	date	{"year":"numeric","month":"long"}	מרץ 2024
+he-IL	date	{"month":"2-digit","day":"2-digit"}	05.03
+he-IL	date	{"hour":"numeric"}	15
+he-IL	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+he-IL	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT<200e>+1<200e>
+he-IL	date	{"weekday":"long"}	יום שלישי
+he-IL	date	{"era":"short","year":"numeric"}	2024 לספירה
+he-IL	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+he-IL	date parts	day[5]literal[ ב]month[מרץ]literal[ ]year[2024]
+he-IL	date range	5–7 במרץ 2024
+he-IL	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ב]month shared[מרץ]
+he-IL	time range	15:07–16:37
+he-IL	cardinal	other,one,two,other,other,other,other,other,other
+he-IL	ordinal	other,other,other,other,other,other,other,other,other
+he-IL	conjunction	A ו-B	A, B ו-C
+he-IL	disjunction	A או B	A, B או C
+he-IL	unit	A, B	A, B, C
+he-IL	relative always	לפני יום אחד (1)	בעוד שבוע (1)	לפני 5 חודשים	בעוד 2.5 שעות
+he-IL	relative auto	אתמול	בשבוע הבא	לפני 5 חודשים	בעוד 2.5 שעות
+he-IL	relative parts	literal[לפני ]integer minute[1]group minute[,]integer minute[200]literal[ דק׳]
+he-IL	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+he-IL	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+he-IL	case	II Iİ ΆΣ SS	ii ıi̇ άς
+hi-IN	number	{}	12,34,567.891
+hi-IN	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+hi-IN	number	{"style":"currency","currency":"EUR"}	€1,234.50
+hi-IN	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-$1,234.50
+hi-IN	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 जापानी येन
+hi-IN	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 यूक्रेनियन रिव्निया
+hi-IN	number	{"notation":"compact"}	15<a0>हज़ार
+hi-IN	number	{"notation":"compact","compactDisplay":"long"}	25 लाख
+hi-IN	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+hi-IN	number	{"notation":"scientific"}	1.2E-4
+hi-IN	number parts	minusSign[-]currency[$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+hi-IN	number range	1,000–2,500
+hi-IN	date	{}	5/3/2024
+hi-IN	date	{"dateStyle":"full","timeStyle":"long"}	मंगलवार, 5 मार्च 2024 को 3:07:09 pm GMT+1 बजे
+hi-IN	date	{"dateStyle":"long"}	5 मार्च 2024
+hi-IN	date	{"dateStyle":"medium","timeStyle":"short"}	5 मार्च 2024, 3:07 pm
+hi-IN	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/24, 3:07:09 pm
+hi-IN	date	{"weekday":"short","month":"short","day":"numeric"}	मंगल, 5 मार्च
+hi-IN	date	{"year":"numeric","month":"long"}	मार्च 2024
+hi-IN	date	{"month":"2-digit","day":"2-digit"}	05/03
+hi-IN	date	{"hour":"numeric"}	3 pm
+hi-IN	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 pm
+hi-IN	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 pm GMT+1
+hi-IN	date	{"weekday":"long"}	मंगलवार
+hi-IN	date	{"era":"short","year":"numeric"}	2024 ईस्वी
+hi-IN	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+hi-IN	date parts	day[5]literal[ ]month[मार्च]literal[ ]year[2024]
+hi-IN	date range	5–7 मार्च 2024
+hi-IN	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[मार्च]
+hi-IN	time range	3:07–4:37 pm
+hi-IN	cardinal	one,one,other,other,other,other,other,other,other
+hi-IN	ordinal	other,one,two,two,other,other,other,other,other
+hi-IN	conjunction	A और B	A, B और C
+hi-IN	disjunction	A या B	A, B या C
+hi-IN	unit	A और B	A, B और C
+hi-IN	relative always	1 दिन पहले	1 सप्ताह में	5 माह पहले	2.5 घंटे में
+hi-IN	relative auto	कल	अगला सप्ताह	5 माह पहले	2.5 घंटे में
+hi-IN	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ मि॰ पहले]
+hi-IN	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hi-IN	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+hi-IN	case	II Iİ ΆΣ SS	ii ıi̇ άς
+bn-BD	number	{}	১২,৩৪,৫৬৭.৮৯১
+bn-BD	number	{"style":"percent","maximumFractionDigits":1}	-২৫.৬%
+bn-BD	number	{"style":"currency","currency":"EUR"}	১,২৩৪.৫০€
+bn-BD	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(১,২৩৪.৫০<a0>US$)
+bn-BD	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	১,২৩৫ জাপানি ইয়েন
+bn-BD	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	১.০০ ইউক্রেনীয় রিভনিয়া
+bn-BD	number	{"notation":"compact"}	১৫<a0>হা
+bn-BD	number	{"notation":"compact","compactDisplay":"long"}	২৫ লাখ
+bn-BD	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+৯৯,০০০
+bn-BD	number	{"notation":"scientific"}	১.২E-৪
+bn-BD	number parts	minusSign[-]integer[১]group[,]integer[২৩৪]decimal[.]fraction[৫০]literal[<a0>]currency[US$]
+bn-BD	number range	১,০০০–২,৫০০
+bn-BD	date	{}	৫/৩/২০২৪
+bn-BD	date	{"dateStyle":"full","timeStyle":"long"}	মঙ্গলবার, ৫ মার্চ, ২০২৪ এ ৩:০৭:০৯ PM GMT +১
+bn-BD	date	{"dateStyle":"long"}	৫ মার্চ, ২০২৪
+bn-BD	date	{"dateStyle":"medium","timeStyle":"short"}	৫ মার্চ, ২০২৪, ৩:০৭ PM
+bn-BD	date	{"dateStyle":"short","timeStyle":"medium"}	৫/৩/২৪, ৩:০৭:০৯ PM
+bn-BD	date	{"weekday":"short","month":"short","day":"numeric"}	মঙ্গল ৫ মার্চ
+bn-BD	date	{"year":"numeric","month":"long"}	মার্চ ২০২৪
+bn-BD	date	{"month":"2-digit","day":"2-digit"}	০৫-০৩
+bn-BD	date	{"hour":"numeric"}	৩ PM
+bn-BD	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	০৩:০৭ PM
+bn-BD	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	৩:০৭ PM GMT +১
+bn-BD	date	{"weekday":"long"}	মঙ্গলবার
+bn-BD	date	{"era":"short","year":"numeric"}	২০২৪ খ্রি.
+bn-BD	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	০৭:০৯.০৪
+bn-BD	date parts	day[৫]literal[ ]month[মার্চ]literal[, ]year[২০২৪]
+bn-BD	date range	৫–৭ মার্চ, ২০২৪
+bn-BD	date range parts	day startRange[৫]literal shared[–]day endRange[৭]literal shared[ ]month shared[মার্চ]
+bn-BD	time range	৩:০৭–৪:৩৭ PM
+bn-BD	cardinal	one,one,other,other,other,other,other,other,other
+bn-BD	ordinal	other,one,two,two,one,other,other,other,other
+bn-BD	conjunction	A এবং B	A, B এবং C
+bn-BD	disjunction	A বা B	A, B, বা C
+bn-BD	unit	A, B	A, B, C
+bn-BD	relative always	১ দিন আগে	১ সপ্তাহে	৫ মাস আগে	২.৫ ঘণ্টায়
+bn-BD	relative auto	গতকাল	পরের সপ্তাহ	৫ মাস আগে	২.৫ ঘণ্টায়
+bn-BD	relative parts	integer minute[১]group minute[,]integer minute[২০০]literal[ মিনিট আগে]
+bn-BD	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+bn-BD	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+bn-BD	case	II Iİ ΆΣ SS	ii ıi̇ άς
+ta-IN	number	{}	12,34,567.891
+ta-IN	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+ta-IN	number	{"style":"currency","currency":"EUR"}	€<a0>1,234.50
+ta-IN	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	($1,234.50)
+ta-IN	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 ஜப்பானிய யென்
+ta-IN	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 உக்ரைனியன் ஹிரைவ்னியா
+ta-IN	number	{"notation":"compact"}	15K
+ta-IN	number	{"notation":"compact","compactDisplay":"long"}	2.5 மில்லியன்
+ta-IN	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+ta-IN	number	{"notation":"scientific"}	1.2E-4
+ta-IN	number parts	minusSign[-]currency[$]literal[<a0>]integer[1]group[,]integer[234]decimal[.]fraction[50]
+ta-IN	number range	1,000–2,500
+ta-IN	date	{}	5/3/2024
+ta-IN	date	{"dateStyle":"full","timeStyle":"long"}	செவ்வாய், 5 மார்ச், 2024 அன்று 3:07:09 PM GMT+1
+ta-IN	date	{"dateStyle":"long"}	5 மார்ச், 2024
+ta-IN	date	{"dateStyle":"medium","timeStyle":"short"}	5 மார்., 2024, 3:07 PM
+ta-IN	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/24, 3:07:09 PM
+ta-IN	date	{"weekday":"short","month":"short","day":"numeric"}	மார். 5, செவ்.
+ta-IN	date	{"year":"numeric","month":"long"}	மார்ச் 2024
+ta-IN	date	{"month":"2-digit","day":"2-digit"}	05-03
+ta-IN	date	{"hour":"numeric"}	3 PM
+ta-IN	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+ta-IN	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	3:07 PM GMT+1
+ta-IN	date	{"weekday":"long"}	செவ்வாய்
+ta-IN	date	{"era":"short","year":"numeric"}	கி.பி. 2024
+ta-IN	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+ta-IN	date parts	day[5]literal[ ]month[மார்.]literal[, ]year[2024]
+ta-IN	date range	5 – 7 மார்., 2024
+ta-IN	date range parts	month shared[மார்ச்]literal shared[ ]day startRange[5]literal shared[<2009>–<2009>]day endRange[7]
+ta-IN	time range	3:07–4:37 PM
+ta-IN	cardinal	other,one,other,other,other,other,other,other,other
+ta-IN	ordinal	other,other,other,other,other,other,other,other,other
+ta-IN	conjunction	A மற்றும் B	A, B மற்றும் C
+ta-IN	disjunction	A அல்லது B	A, B அல்லது C
+ta-IN	unit	A, B	A, B, C
+ta-IN	relative always	1 நாளுக்கு முன்	1 வாரத்தில்	5 மாதங்களுக்கு முன்	2.5 மணிநேரத்தில்
+ta-IN	relative auto	நேற்று	அடுத்த வாரம்	5 மாதங்களுக்கு முன்	2.5 மணிநேரத்தில்
+ta-IN	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ நி. முன்]
+ta-IN	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+ta-IN	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+ta-IN	case	II Iİ ΆΣ SS	ii ıi̇ άς
+th-TH	number	{}	1,234,567.891
+th-TH	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+th-TH	number	{"style":"currency","currency":"EUR"}	€1,234.50
+th-TH	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+th-TH	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 เยนญี่ปุ่น
+th-TH	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 ฮรีฟเนียยูเครน
+th-TH	number	{"notation":"compact"}	15K
+th-TH	number	{"notation":"compact","compactDisplay":"long"}	2.5 ล้าน
+th-TH	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+th-TH	number	{"notation":"scientific"}	1.2E-4
+th-TH	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+th-TH	number range	1,000-2,500
+th-TH	date	{}	5/3/2567
+th-TH	date	{"dateStyle":"full","timeStyle":"long"}	วันอังคารที่ 5 มีนาคม พ.ศ. 2567 เวลา 15 นาฬิกา 07 นาที 09 วินาที GMT+1
+th-TH	date	{"dateStyle":"long"}	5 มีนาคม 2567
+th-TH	date	{"dateStyle":"medium","timeStyle":"short"}	5 มี.ค. 2567 15:07 น.
+th-TH	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/67 15:07:09
+th-TH	date	{"weekday":"short","month":"short","day":"numeric"}	อังคาร 5 มี.ค.
+th-TH	date	{"year":"numeric","month":"long"}	มีนาคม 2567
+th-TH	date	{"month":"2-digit","day":"2-digit"}	05/03
+th-TH	date	{"hour":"numeric"}	15
+th-TH	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 PM
+th-TH	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+th-TH	date	{"weekday":"long"}	วันอังคาร
+th-TH	date	{"era":"short","year":"numeric"}	พ.ศ. 2567
+th-TH	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+th-TH	date parts	day[5]literal[ ]month[มี.ค.]literal[ ]year[2567]
+th-TH	date range	5–7 มี.ค. 2567
+th-TH	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[มีนาคม]
+th-TH	time range	15:07–16:37
+th-TH	cardinal	other,other,other,other,other,other,other,other,other
+th-TH	ordinal	other,other,other,other,other,other,other,other,other
+th-TH	conjunction	AและB	A B และC
+th-TH	disjunction	A หรือ B	A, B หรือ C
+th-TH	unit	A และ B	A B และ C
+th-TH	relative always	1 วันที่ผ่านมา	ในอีก 1 สัปดาห์	5 เดือนที่ผ่านมา	ในอีก 2.5 ชั่วโมง
+th-TH	relative auto	เมื่อวาน	สัปดาห์หน้า	5 เดือนที่ผ่านมา	ในอีก 2.5 ชั่วโมง
+th-TH	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ นาทีที่แล้ว]
+th-TH	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+th-TH	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+th-TH	case	II Iİ ΆΣ SS	ii ıi̇ άς
+vi-VN	number	{}	1.234.567,891
+vi-VN	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+vi-VN	number	{"style":"currency","currency":"EUR"}	1.234,50<a0>€
+vi-VN	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-1.234,50<a0>US$
+vi-VN	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 yên Nhật
+vi-VN	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 hryvnia Ukraina
+vi-VN	number	{"notation":"compact"}	15<a0>N
+vi-VN	number	{"notation":"compact","compactDisplay":"long"}	2,5 triệu
+vi-VN	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+vi-VN	number	{"notation":"scientific"}	1,2E-4
+vi-VN	number parts	minusSign[-]integer[1]group[.]integer[234]decimal[,]fraction[50]literal[<a0>]currency[US$]
+vi-VN	number range	1.000-2.500
+vi-VN	date	{}	5/3/2024
+vi-VN	date	{"dateStyle":"full","timeStyle":"long"}	lúc 15:07:09 GMT+1 Thứ Ba, 5 tháng 3, 2024
+vi-VN	date	{"dateStyle":"long"}	5 tháng 3, 2024
+vi-VN	date	{"dateStyle":"medium","timeStyle":"short"}	15:07 5 thg 3, 2024
+vi-VN	date	{"dateStyle":"short","timeStyle":"medium"}	15:07:09 5/3/24
+vi-VN	date	{"weekday":"short","month":"short","day":"numeric"}	Thứ 3, 5 thg 3
+vi-VN	date	{"year":"numeric","month":"long"}	tháng 3 năm 2024
+vi-VN	date	{"month":"2-digit","day":"2-digit"}	05-03
+vi-VN	date	{"hour":"numeric"}	15 giờ
+vi-VN	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03:07 CH
+vi-VN	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+vi-VN	date	{"weekday":"long"}	Thứ Ba
+vi-VN	date	{"era":"short","year":"numeric"}	2024 SCN
+vi-VN	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09,04
+vi-VN	date parts	day[5]literal[ ]month[thg 3]literal[, ]year[2024]
+vi-VN	date range	5<2009>–<2009>7 thg 3, 2024
+vi-VN	date range parts	day startRange[5]literal shared[<2009>–<2009>]day endRange[7]literal shared[ ]month shared[tháng 3]
+vi-VN	time range	15:07–16:37
+vi-VN	cardinal	one,one,other,other,other,other,other,other,other
+vi-VN	ordinal	other,one,other,other,other,other,other,other,other
+vi-VN	conjunction	A và B	A, B và C
+vi-VN	disjunction	A hoặc B	A, B hoặc C
+vi-VN	unit	A, B	A, B, C
+vi-VN	relative always	1 ngày trước	sau 1 tuần nữa	5 tháng trước	sau 2,5 giờ nữa
+vi-VN	relative auto	hôm qua	tuần sau	5 tháng trước	sau 2,5 giờ nữa
+vi-VN	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ phút trước]
+vi-VN	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+vi-VN	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+vi-VN	case	II Iİ ΆΣ SS	ii ıi̇ άς
+id-ID	number	{}	1.234.567,891
+id-ID	number	{"style":"percent","maximumFractionDigits":1}	-25,6%
+id-ID	number	{"style":"currency","currency":"EUR"}	€1.234,50
+id-ID	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	-US$1.234,50
+id-ID	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1.235 Yen Jepang
+id-ID	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1,00 Hryvnia Ukraina
+id-ID	number	{"notation":"compact"}	15<a0>rb
+id-ID	number	{"notation":"compact","compactDisplay":"long"}	2,5 juta
+id-ID	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99.000
+id-ID	number	{"notation":"scientific"}	1,2E-4
+id-ID	number parts	minusSign[-]currency[US$]integer[1]group[.]integer[234]decimal[,]fraction[50]
+id-ID	number range	1.000–2.500
+id-ID	date	{}	5/3/2024
+id-ID	date	{"dateStyle":"full","timeStyle":"long"}	Selasa, 05 Maret 2024 pukul 15.07.09 GMT+1
+id-ID	date	{"dateStyle":"long"}	5 Maret 2024
+id-ID	date	{"dateStyle":"medium","timeStyle":"short"}	5 Mar 2024, 15.07
+id-ID	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/24, 15.07.09
+id-ID	date	{"weekday":"short","month":"short","day":"numeric"}	Sel, 5 Mar
+id-ID	date	{"year":"numeric","month":"long"}	Maret 2024
+id-ID	date	{"month":"2-digit","day":"2-digit"}	05/03
+id-ID	date	{"hour":"numeric"}	15
+id-ID	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	03.07 PM
+id-ID	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15.07 GMT+1
+id-ID	date	{"weekday":"long"}	Selasa
+id-ID	date	{"era":"short","year":"numeric"}	2024 M
+id-ID	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07.09,04
+id-ID	date parts	day[5]literal[ ]month[Mar]literal[ ]year[2024]
+id-ID	date range	5–7 Mar 2024
+id-ID	date range parts	day startRange[5]literal shared[–]day endRange[7]literal shared[ ]month shared[Maret]
+id-ID	time range	15.07–16.37
+id-ID	cardinal	other,other,other,other,other,other,other,other,other
+id-ID	ordinal	other,other,other,other,other,other,other,other,other
+id-ID	conjunction	A dan B	A, B, dan C
+id-ID	disjunction	A atau B	A, B, atau C
+id-ID	unit	A, B	A, B, C
+id-ID	relative always	1 hari yang lalu	dalam 1 minggu	5 bulan yang lalu	dalam 2,5 jam
+id-ID	relative auto	kemarin	minggu depan	5 bulan yang lalu	dalam 2,5 jam
+id-ID	relative parts	integer minute[1]group minute[.]integer minute[200]literal[ mnt lalu]
+id-ID	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+id-ID	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア 一 丁
+id-ID	case	II Iİ ΆΣ SS	ii ıi̇ άς
+ja-JP	number	{}	1,234,567.891
+ja-JP	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+ja-JP	number	{"style":"currency","currency":"EUR"}	€1,234.50
+ja-JP	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	($1,234.50)
+ja-JP	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235円
+ja-JP	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00ウクライナ フリヴニャ
+ja-JP	number	{"notation":"compact"}	1.5万
+ja-JP	number	{"notation":"compact","compactDisplay":"long"}	250万
+ja-JP	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+ja-JP	number	{"notation":"scientific"}	1.2E-4
+ja-JP	number parts	minusSign[-]currency[$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+ja-JP	number range	1,000～2,500
+ja-JP	date	{}	2024/3/5
+ja-JP	date	{"dateStyle":"full","timeStyle":"long"}	2024年3月5日火曜日 15:07:09 GMT+1
+ja-JP	date	{"dateStyle":"long"}	2024年3月5日
+ja-JP	date	{"dateStyle":"medium","timeStyle":"short"}	2024/03/05 15:07
+ja-JP	date	{"dateStyle":"short","timeStyle":"medium"}	2024/03/05 15:07:09
+ja-JP	date	{"weekday":"short","month":"short","day":"numeric"}	3月5日(火)
+ja-JP	date	{"year":"numeric","month":"long"}	2024年3月
+ja-JP	date	{"month":"2-digit","day":"2-digit"}	03/05
+ja-JP	date	{"hour":"numeric"}	15時
+ja-JP	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	午後03:07
+ja-JP	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	15:07 GMT+1
+ja-JP	date	{"weekday":"long"}	火曜日
+ja-JP	date	{"era":"short","year":"numeric"}	西暦2024年
+ja-JP	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+ja-JP	date parts	year[2024]literal[/]month[03]literal[/]day[05]
+ja-JP	date range	2024/03/05～2024/03/07
+ja-JP	date range parts	month startRange[03]literal startRange[/]day startRange[05]literal shared[～]month endRange[03]literal endRange[/]day endRange[07]
+ja-JP	time range	15時07分～16時37分
+ja-JP	cardinal	other,other,other,other,other,other,other,other,other
+ja-JP	ordinal	other,other,other,other,other,other,other,other,other
+ja-JP	conjunction	A、B	A、B、C
+ja-JP	disjunction	AまたはB	A、B、またはC
+ja-JP	unit	A B	A B C
+ja-JP	relative always	1 日前	1 週間後	5 か月前	2.5 時間後
+ja-JP	relative auto	昨日	来週	5 か月前	2.5 時間後
+ja-JP	relative parts	integer minute[1]group minute[,]integer minute[200]literal[分前]
+ja-JP	order	10 9 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë あ ア 一 丁 гай ґанок ёлка ель ночь яма ا ب 가
+ja-JP	order of numbers	9 10 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë あ ア 一 丁 гай ґанок ёлка ель ночь яма ا ب 가
+ja-JP	case	II Iİ ΆΣ SS	ii ıi̇ άς
+ko-KR	number	{}	1,234,567.891
+ko-KR	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+ko-KR	number	{"style":"currency","currency":"EUR"}	€1,234.50
+ko-KR	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+ko-KR	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 일본 엔화
+ko-KR	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 우크라이나 그리브나
+ko-KR	number	{"notation":"compact"}	1.5만
+ko-KR	number	{"notation":"compact","compactDisplay":"long"}	250만
+ko-KR	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+ko-KR	number	{"notation":"scientific"}	1.2E-4
+ko-KR	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+ko-KR	number range	1,000~2,500
+ko-KR	date	{}	2024/3/5
+ko-KR	date	{"dateStyle":"full","timeStyle":"long"}	2024년 3월 5일 화요일 오후 3시 7분 9초 GMT+1
+ko-KR	date	{"dateStyle":"long"}	2024년 3월 5일
+ko-KR	date	{"dateStyle":"medium","timeStyle":"short"}	2024. 3. 5. 오후 3:07
+ko-KR	date	{"dateStyle":"short","timeStyle":"medium"}	24. 3. 5. 오후 3:07:09
+ko-KR	date	{"weekday":"short","month":"short","day":"numeric"}	3월 5일 (화)
+ko-KR	date	{"year":"numeric","month":"long"}	2024년 3월
+ko-KR	date	{"month":"2-digit","day":"2-digit"}	03. 05.
+ko-KR	date	{"hour":"numeric"}	오후 3시
+ko-KR	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	오후 03:07
+ko-KR	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	오후 3:07 GMT+1
+ko-KR	date	{"weekday":"long"}	화요일
+ko-KR	date	{"era":"short","year":"numeric"}	AD 2024년
+ko-KR	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+ko-KR	date parts	year[2024]literal[. ]month[3]literal[. ]day[5]literal[.]
+ko-KR	date range	2024. 3. 5. ~ 2024. 3. 7.
+ko-KR	date range parts	month shared[3월]literal shared[ ]day startRange[5]literal shared[일<2009>–<2009>]day endRange[7]literal shared[일]
+ko-KR	time range	오후 3:07~4:37
+ko-KR	cardinal	other,other,other,other,other,other,other,other,other
+ko-KR	ordinal	other,other,other,other,other,other,other,other,other
+ko-KR	conjunction	A 및 B	A, B 및 C
+ko-KR	disjunction	A 또는 B	A, B 또는 C
+ko-KR	unit	A B	A B C
+ko-KR	relative always	1일 전	1주 후	5개월 전	2.5시간 후
+ko-KR	relative auto	어제	다음 주	5개월 전	2.5시간 후
+ko-KR	relative parts	integer minute[1]group minute[,]integer minute[200]literal[분 전]
+ko-KR	order	10 9 가 一 丁 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب あ ア
+ko-KR	order of numbers	9 10 가 一 丁 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب あ ア
+ko-KR	case	II Iİ ΆΣ SS	ii ıi̇ άς
+zh-CN	number	{}	1,234,567.891
+zh-CN	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+zh-CN	number	{"style":"currency","currency":"EUR"}	€1,234.50
+zh-CN	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+zh-CN	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235日元
+zh-CN	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00乌克兰格里夫纳
+zh-CN	number	{"notation":"compact"}	1.5万
+zh-CN	number	{"notation":"compact","compactDisplay":"long"}	250万
+zh-CN	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+zh-CN	number	{"notation":"scientific"}	1.2E-4
+zh-CN	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+zh-CN	number range	1,000-2,500
+zh-CN	date	{}	2024/3/5
+zh-CN	date	{"dateStyle":"full","timeStyle":"long"}	2024年3月5日星期二 GMT+1 15:07:09
+zh-CN	date	{"dateStyle":"long"}	2024年3月5日
+zh-CN	date	{"dateStyle":"medium","timeStyle":"short"}	2024年3月5日 15:07
+zh-CN	date	{"dateStyle":"short","timeStyle":"medium"}	2024/3/5 15:07:09
+zh-CN	date	{"weekday":"short","month":"short","day":"numeric"}	3月5日周二
+zh-CN	date	{"year":"numeric","month":"long"}	2024年3月
+zh-CN	date	{"month":"2-digit","day":"2-digit"}	03/05
+zh-CN	date	{"hour":"numeric"}	15时
+zh-CN	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	下午03:07
+zh-CN	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	GMT+1 15:07
+zh-CN	date	{"weekday":"long"}	星期二
+zh-CN	date	{"era":"short","year":"numeric"}	公元2024年
+zh-CN	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+zh-CN	date parts	year[2024]literal[年]month[3]literal[月]day[5]literal[日]
+zh-CN	date range	2024/3/5 – 2024/3/7
+zh-CN	date range parts	month startRange[3]literal startRange[/]day startRange[5]literal shared[ – ]month endRange[3]literal endRange[/]day endRange[7]
+zh-CN	time range	15:07–16:37
+zh-CN	cardinal	other,other,other,other,other,other,other,other,other
+zh-CN	ordinal	other,other,other,other,other,other,other,other,other
+zh-CN	conjunction	A和B	A、B和C
+zh-CN	disjunction	A或B	A、B或C
+zh-CN	unit	AB	ABC
+zh-CN	relative always	1天前	1周后	5个月前	2.5小时后
+zh-CN	relative auto	昨天	下周	5个月前	2.5小时后
+zh-CN	relative parts	integer minute[1]group minute[,]integer minute[200]literal[分钟前]
+zh-CN	order	10 9 丁 一 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-CN	order of numbers	9 10 丁 一 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-CN	case	II Iİ ΆΣ SS	ii ıi̇ άς
+zh-TW	number	{}	1,234,567.891
+zh-TW	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+zh-TW	number	{"style":"currency","currency":"EUR"}	€1,234.50
+zh-TW	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+zh-TW	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 日圓
+zh-TW	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 烏克蘭格里夫納
+zh-TW	number	{"notation":"compact"}	1.5萬
+zh-TW	number	{"notation":"compact","compactDisplay":"long"}	250萬
+zh-TW	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+zh-TW	number	{"notation":"scientific"}	1.2E-4
+zh-TW	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+zh-TW	number range	1,000-2,500
+zh-TW	date	{}	2024/3/5
+zh-TW	date	{"dateStyle":"full","timeStyle":"long"}	2024年3月5日 星期二 下午3:07:09 [GMT+1]
+zh-TW	date	{"dateStyle":"long"}	2024年3月5日
+zh-TW	date	{"dateStyle":"medium","timeStyle":"short"}	2024年3月5日 下午3:07
+zh-TW	date	{"dateStyle":"short","timeStyle":"medium"}	2024/3/5<2009>下午3:07:09
+zh-TW	date	{"weekday":"short","month":"short","day":"numeric"}	3月5日週二
+zh-TW	date	{"year":"numeric","month":"long"}	2024年3月
+zh-TW	date	{"month":"2-digit","day":"2-digit"}	03/05
+zh-TW	date	{"hour":"numeric"}	下午3時
+zh-TW	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	下午03:07
+zh-TW	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	下午3:07 [GMT+1]
+zh-TW	date	{"weekday":"long"}	星期二
+zh-TW	date	{"era":"short","year":"numeric"}	西元2024年
+zh-TW	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+zh-TW	date parts	year[2024]literal[年]month[3]literal[月]day[5]literal[日]
+zh-TW	date range	2024/3/5至2024/3/7
+zh-TW	date range parts	month startRange[3]literal startRange[/]day startRange[5]literal shared[至]month endRange[3]literal endRange[/]day endRange[7]
+zh-TW	time range	下午3:07至4:37
+zh-TW	cardinal	other,other,other,other,other,other,other,other,other
+zh-TW	ordinal	other,other,other,other,other,other,other,other,other
+zh-TW	conjunction	A和B	A、B和C
+zh-TW	disjunction	A或B	A、B或C
+zh-TW	unit	A B	A B C
+zh-TW	relative always	1 天前	1 週後	5 個月前	2.5 小時後
+zh-TW	relative auto	昨天	下週	5 個月前	2.5 小時後
+zh-TW	relative parts	integer minute[1]group minute[,]integer minute[200]literal[ 分鐘前]
+zh-TW	order	10 9 一 丁 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-TW	order of numbers	9 10 一 丁 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-TW	case	II Iİ ΆΣ SS	ii ıi̇ άς
+zh-HK	number	{}	1,234,567.891
+zh-HK	number	{"style":"percent","maximumFractionDigits":1}	-25.6%
+zh-HK	number	{"style":"currency","currency":"EUR"}	€1,234.50
+zh-HK	number	{"style":"currency","currency":"USD","currencySign":"accounting"}	(US$1,234.50)
+zh-HK	number	{"style":"currency","currency":"JPY","currencyDisplay":"name"}	1,235 日圓
+zh-HK	number	{"style":"currency","currency":"UAH","currencyDisplay":"name"}	1.00 烏克蘭格里夫納
+zh-HK	number	{"notation":"compact"}	15K
+zh-HK	number	{"notation":"compact","compactDisplay":"long"}	2.5M
+zh-HK	number	{"maximumSignificantDigits":2,"signDisplay":"always"}	+99,000
+zh-HK	number	{"notation":"scientific"}	1.2E-4
+zh-HK	number parts	minusSign[-]currency[US$]integer[1]group[,]integer[234]decimal[.]fraction[50]
+zh-HK	number range	1,000-2,500
+zh-HK	date	{}	5/3/2024
+zh-HK	date	{"dateStyle":"full","timeStyle":"long"}	2024年3月5日星期二 下午3:07:09 [GMT+1]
+zh-HK	date	{"dateStyle":"long"}	2024年3月5日
+zh-HK	date	{"dateStyle":"medium","timeStyle":"short"}	2024年3月5日 下午3:07
+zh-HK	date	{"dateStyle":"short","timeStyle":"medium"}	5/3/2024<2009>下午3:07:09
+zh-HK	date	{"weekday":"short","month":"short","day":"numeric"}	3月5日週二
+zh-HK	date	{"year":"numeric","month":"long"}	2024年3月
+zh-HK	date	{"month":"2-digit","day":"2-digit"}	05/03
+zh-HK	date	{"hour":"numeric"}	下午3時
+zh-HK	date	{"hour":"2-digit","minute":"2-digit","hour12":true}	下午03:07
+zh-HK	date	{"hour":"numeric","minute":"numeric","timeZoneName":"short"}	下午3:07 [GMT+1]
+zh-HK	date	{"weekday":"long"}	星期二
+zh-HK	date	{"era":"short","year":"numeric"}	公元2024年
+zh-HK	date	{"minute":"numeric","second":"numeric","fractionalSecondDigits":2}	07:09.04
+zh-HK	date parts	year[2024]literal[年]month[3]literal[月]day[5]literal[日]
+zh-HK	date range	5/3/2024 至 7/3/2024
+zh-HK	date range parts	day startRange[5]literal startRange[/]month startRange[3]literal shared[ 至 ]day endRange[7]literal endRange[/]month endRange[3]
+zh-HK	time range	下午3:07至4:37
+zh-HK	cardinal	other,other,other,other,other,other,other,other,other
+zh-HK	ordinal	other,other,other,other,other,other,other,other,other
+zh-HK	conjunction	A及B	A、B及C
+zh-HK	disjunction	A或B	A、B或C
+zh-HK	unit	A B	A B C
+zh-HK	relative always	1 日前	1 星期後	5 個月前	2.5 小時後
+zh-HK	relative auto	昨日	下星期	5 個月前	2.5 小時後
+zh-HK	relative parts	integer minute[1]group minute[,]integer minute[200]literal[分前]
+zh-HK	order	10 9 一 丁 apfel Apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-HK	order of numbers	9 10 一 丁 Apfel apfel äpfel čaj çelik cena chata cihaz ñu nube ol öl zebra Zoë гай ґанок ёлка ель ночь яма ا ب 가 あ ア
+zh-HK	case	II Iİ ΆΣ SS	ii ıi̇ άς
+en	grapheme	M|r|.| |S|m|i|t|h| |c|a|n|'|t| |p|a|y| |$|3|.|5|0|.| |"|R|e|a|l|l|y|?|"| |s|h|e| |a|s|k|e|d|.
+en	word	[Mr]|.| |[Smith]| |[can't]| |[pay]| |$|[3.50]|.| |"|[Really]|?|"| |[she]| |[asked]|.
+en	sentence	Mr. |Smith can't pay $3.50. |"Really?" |she asked.
+de	grapheme	D|i|e| |S|t|r|a|ß|e| |i|s|t| |z|.| |B|.| |3|,|5| |k|m| |l|a|n|g|.| |J|a|!
+de	word	[Die]| |[Straße]| |[ist]| |[z]|.| |[B]|.| |[3,5]| |[km]| |[lang]|.| |[Ja]|!
+de	sentence	Die Straße ist z. |B. 3,5 km lang. |Ja!
+ru	grapheme	П|р|и|в|е|т|,| |м|и|р|!| |Э|т|о| |т|е|с|т| |–| |5|-|й| |п|о| |с|ч|ё|т|у|.
+ru	word	[Привет]|,| |[мир]|!| |[Это]| |[тест]| |–| |[5]|-|[й]| |[по]| |[счёту]|.
+ru	sentence	Привет, мир! |Это тест – 5-й по счёту.
+ja	grapheme	吾|輩|は|猫|で|あ|る|。|名|前|は|ま|だ|無|い|。
+ja	word	[吾輩]|[は]|[猫]|[で]|[ある]|。|[名前]|[は]|[まだ]|[無い]|。
+ja	sentence	吾輩は猫である。|名前はまだ無い。
+zh	grapheme	我|是|中|国|人|。|今|天|天|气|很|好|。
+zh	word	[我是]|[中国人]|。|[今天]|[天气]|[很好]|。
+zh	sentence	我是中国人。|今天天气很好。
+th	grapheme	ป|ร|ะ|เ|ท|ศ|ไ|ท|ย|ไ|ม่|มี|ก|า|ร|เ|ว้|น|ว|ร|ร|ค
+th	word	[ประเทศไทย]|[ไม่มี]|[การ]|[เว้น]|[วรรค]
+th	sentence	ประเทศไทยไม่มีการเว้นวรรค
+hi	grapheme	न|म|स्ते| |दु|नि|या|।| |क्ष|त्रि|य
+hi	word	[नमस्ते]| |[दुनिया]|।| |[क्षत्रिय]
+hi	sentence	नमस्ते दुनिया। |क्षत्रिय
+ko	grapheme	안|녕|하|세|요| |세|계|.| |좋|네|요|.
+ko	word	[안녕하세요]| |[세계]|.| |[좋네요]|.
+ko	sentence	안녕하세요 세계. |좋네요.
+ar	grapheme	م|ر|ح|ب|ا| |ب|ا|ل|ع|ا|ل|م|.| |ك|ي|ف| |ح|ا|ل|ك|؟
+ar	word	[مرحبا]| |[بالعالم]|.| |[كيف]| |[حالك]|؟
+ar	sentence	مرحبا بالعالم. |كيف حالك؟
+und	grapheme	👨‍👩‍👧‍👦|🇺🇦|🇩🇪|é| |o|k
+und	word	👨‍👩‍👧‍👦|🇺🇦|🇩🇪|[é]| |[ok]
+und	sentence	👨‍👩‍👧‍👦🇺🇦🇩🇪é ok

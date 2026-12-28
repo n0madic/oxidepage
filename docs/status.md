@@ -353,7 +353,7 @@ v1 limits.
   `nonce`; and `navigator.sendBeacon`, `Option()` and the `Crypto` interface.
   Still absent among what pages look for: `crypto.subtle`, a 2D canvas, `Range`
   and `Selection`, `MessageChannel`, `BroadcastChannel`, `trustedTypes`,
-  `WebSocket`, `indexedDB`, `Intl` and `document.createAttribute`.
+  `WebSocket`, `indexedDB` and `document.createAttribute`.
 - **Navigations answer at the commit (ADR-0052)**: done. `Page.navigate`,
   `Page.reload` and `Page.navigateToHistoryEntry` answer once the document has
   been replaced. After `DOMContentLoaded` the event loop finishes the load and
@@ -366,6 +366,14 @@ v1 limits.
   What a redirect takes off a request stays off when a driver answers an auth
   challenge after it, and credentials among a driver's own headers do not follow
   a redirect to another origin.
+- **`Intl` (ADR-0062)**: done but for units of measurement and names of languages and
+  regions. `NumberFormat`, `DateTimeFormat`, `PluralRules`, `Collator`, `ListFormat`,
+  `RelativeTimeFormat`, `Segmenter` and `Locale` are there in windows, frames, isolated
+  worlds and workers, in some 750 locales, and `toLocaleString()`, `localeCompare()`
+  and their like go by them. The texts are those of browsers with few exceptions,
+  checked against node; 1097 of 1131 tests of test262 pass. Not there: `style: 'unit'`
+  (a `RangeError`), `DisplayNames`, `DurationFormat`, 113 locales that CLDR counts
+  as unfinished, and a time zone chosen by a driver.
 - **CSS animations and transitions (ADR-0061)**: done, in real time. An element with
   a `transition` used to keep the style it had before a change for good, invisible
   menus and dialogs among them. Styles, geometry and pictures now have an animation
@@ -1150,8 +1158,8 @@ not a `Target`**. There are no out-of-process iframes and no per-frame sessions
 — one OS thread and one session per page (ADR-0035) — so `Target.setAutoAttach`
 carrying a `sessionId` is accepted and finds no children to attach, and every
 target `Target.getTargets` reports is a page. `Emulation.setTimezoneOverride` and
-`setGeolocationOverride` are refused because there is no `Intl` and no
-Geolocation API to override; `setLocaleOverride` **is** implemented, and moves
+`setGeolocationOverride` are refused because `Date` of QuickJS-NG goes by the time
+zone of the process and there is no Geolocation API to override; `setLocaleOverride` **is** implemented, and moves
 `navigator.languages` and `Accept-Language` together or not at all.
 
 **Same-document navigation.** `Page.navigatedWithinDocument` carries a

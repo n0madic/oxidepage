@@ -30,8 +30,8 @@ pub fn dispatch(connection: &Arc<Connection>, request: &Request) -> CommandResul
         // Deliberate refusals, each because the capability does not exist:
         // pretending otherwise is what P6 forbids.
         "Emulation.setTimezoneOverride" => Err(ProtocolError::server(
-            "Emulation.setTimezoneOverride is not implemented: QuickJS-NG has no ICU, so there \
-             is no Intl and Date follows the process timezone",
+            "Emulation.setTimezoneOverride is not implemented: Date follows the timezone of the \
+             process, and QuickJS-NG has no way to set another for one page",
         )),
         "Emulation.setGeolocationOverride" => Err(ProtocolError::server(
             "Emulation.setGeolocationOverride is not implemented: there is no Geolocation API \

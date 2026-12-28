@@ -23,6 +23,8 @@ oxidepage-js = { workspace = true }
 # load and run over the real network stack.
 tokio = { workspace = true, features = ["rt", "net", "io-util", "macros"] }
 url = { workspace = true }
+# Reads CLDR, which `intl-data` makes the tables of `crates/intl` from.
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

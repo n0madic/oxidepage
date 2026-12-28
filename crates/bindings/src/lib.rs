@@ -24,6 +24,7 @@ mod generated;
 pub mod group;
 mod handlers;
 pub mod imp;
+mod intl;
 mod netdata;
 mod origin;
 pub mod preview;
@@ -532,6 +533,7 @@ fn install_late_globals(cx: &BindCx<'_>) -> Result<(), JsThrow> {
         .run(cx.scope)
         .map_err(JsThrow::from)?;
     let is_window = JsValue::Bool(cx.state.global_kind() == GlobalKind::Window);
+    intl::install(cx.scope).map_err(JsThrow::from)?;
     cx.scope
         .call(&helper, &JsValue::Undefined, &[install_streams, is_window])
         .map_err(JsThrow::from)?;
